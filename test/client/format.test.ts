@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_TOOL_DESC_KEYS, AGENT_TOOL_KEYS, BOOT_STATE_KEYS, CLI_SOURCE_KEYS, dash, effectiveCandidates, EMPTY, formatCandidate, formatDrift, humanizeKey, isMutatingTool, shortenPath, TOKEN_KEYS, WRITE_VIA_KEYS } from '../../src/client/format.js'
+import { APPROVAL_CLASS_DESC_KEYS, APPROVAL_CLASS_KEYS, BOOT_STATE_KEYS, CLI_SOURCE_KEYS, dash, effectiveCandidates, EMPTY, formatCandidate, formatDrift, humanizeKey, shortenPath, TOKEN_KEYS, WRITE_VIA_KEYS } from '../../src/client/format.js'
 import type { CliStatus } from '../../src/shared/contracts.js'
-import { AGENT_TOOL_NAMES, MUTATING_AGENT_TOOLS } from '../../src/shared/contracts.js'
+import { APPROVAL_CLASSES } from '../../src/shared/contracts.js'
 
 describe('dash', () => {
   it('renders scalars', () => {
@@ -44,36 +44,14 @@ describe('humanizeKey', () => {
   })
 })
 
-describe('isMutatingTool', () => {
-  it('matches the contract list exactly', () => {
-    for (const name of AGENT_TOOL_NAMES) {
-      expect(isMutatingTool(name)).toBe(MUTATING_AGENT_TOOLS.includes(name))
-    }
-  })
-
-  it('counts read-only tools as safe', () => {
-    expect(isMutatingTool('status')).toBe(false)
-    expect(isMutatingTool('servers_list')).toBe(false)
-    expect(isMutatingTool('panel_logs')).toBe(false)
-  })
-})
-
-describe('AGENT_TOOL_KEYS', () => {
-  it('has a label key for every tool', () => {
-    for (const name of AGENT_TOOL_NAMES) {
-      expect(typeof AGENT_TOOL_KEYS[name]).toBe('string')
-      expect(AGENT_TOOL_KEYS[name].length).toBeGreaterThan(0)
-    }
-  })
-
-  it('has a description key for every tool', () => {
-    for (const name of AGENT_TOOL_NAMES) {
-      expect(AGENT_TOOL_DESC_KEYS[name]).toMatch(/^agentToolDesc/)
+describe('APPROVAL_CLASS_KEYS', () => {
+  it('has a label and a description key for every class a person can auto-approve', () => {
+    for (const name of APPROVAL_CLASSES) {
+      expect(APPROVAL_CLASS_KEYS[name]).toMatch(/^agentClass/)
+      expect(APPROVAL_CLASS_DESC_KEYS[name]).toMatch(/^agentClassDesc/)
     }
   })
 })
-
-
 
 describe('locale key tables', () => {
   it('covers every write path', () => {

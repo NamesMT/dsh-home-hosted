@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SettingsStore } from '../src/settings.js'
 import { isRecord } from '../src/shared/contracts.js'
 import type { AgentToolName } from '../src/shared/contracts.js'
-import { AGENT_TOOL_NAMES, DEFAULT_SETTINGS, MUTATING_AGENT_TOOLS, SETTINGS_VERSION } from '../src/shared/contracts.js'
+import { APPROVAL_CLASSES, DEFAULT_SETTINGS, SETTINGS_VERSION } from '../src/shared/contracts.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
 
@@ -24,11 +24,12 @@ describe('settings store', () => {
   it('starts with boot autostart off, start-with-dsh on, every tool available and none auto-approved', () => {
     const s = store()
     expect(s.get()).toEqual({
-      version: 3,
+      version: 4,
       autostart: { enabled: false, mechanism: 'auto' },
       manageDsh: false,
       entries: [],
-      panel: { port: null },
+      panel: { port: null, home: null },
+      dshSkill: true,
       authNotice: true,
       reclaimToken: true,
       instancesNotice: true,
@@ -93,10 +94,10 @@ describe('settings store', () => {
     const file = path.join(scratch.path, 'settings.json')
     writeJsonFile(file, {
       version: 2,
-      agentTools: { enabled: true, autoApprove: ['status', 'servers_list'] },
+      agentTools: { enabled: true, autoApprove: ['servers_lifecycle', 'servers_edit'] },
     })
     const s = new SettingsStore(file, 'dsh')
-    expect(s.get().agentTools.autoApprove).toEqual(['status', 'servers_list'])
+    expect(s.get().agentTools.autoApprove).toEqual(['lifecycle', 'config'])
     expect(s.get().instancesNotice).toBe(true)
   })
 
@@ -134,14 +135,14 @@ describe('settings store', () => {
     s.update({ autostart: { enabled: true, mechanism: 'systemd-user' } })
     expect(s.get().autostart).toEqual({ enabled: true, mechanism: 'systemd-user' })
 
-    s.update({ agentTools: { enabled: true, autoApprove: ['status', 'servers_lifecycle'] } })
+    s.update({ agentTools: { enabled: true, autoApprove: ['maintenance', 'lifecycle'] } })
     s.update({ entries: [{ id: 'dsh', autostart: false, onPortConflict: 'block', stopKillPortHolders: false, persistent: false }] })
 
     const file = path.join(path.dirname(s.file), 'settings.json')
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     const reloaded = new SettingsStore(file, 'dsh')
     expect(reloaded.get().autostart.enabled).toBe(true)
-    expect(reloaded.get().agentTools.autoApprove).toEqual(['status', 'servers_lifecycle'])
+    expect(reloaded.get().agentTools.autoApprove).toEqual(['maintenance', 'lifecycle'])
     expect(reloaded.intentFor('dsh')).toEqual({ id: 'dsh', autostart: false, onPortConflict: 'block', stopKillPortHolders: false, persistent: false })
     expect(reloaded.intentFor('other')).toEqual({ id: 'other', autostart: true, onPortConflict: process.platform === 'win32' ? 'kill' : 'follow', stopKillPortHolders: true, persistent: true })
   })
@@ -184,11 +185,11 @@ describe('settings store', () => {
     const s = store()
     const seen: string[][] = []
     const off = s.onChange(next => seen.push([...next.agentTools.autoApprove]))
-    s.update({ agentTools: { enabled: true, autoApprove: ['status', 'not_a_tool' as never] } })
-    expect(s.get().agentTools.autoApprove).toEqual(['status'])
+    s.update({ agentTools: { enabled: true, autoApprove: ['config', 'not_a_class' as never] } })
+    expect(s.get().agentTools.autoApprove).toEqual(['config'])
     expect(seen).toHaveLength(1)
     off()
-    s.update({ agentTools: { enabled: false, autoApprove: ['status'] } })
+    s.update({ agentTools: { enabled: false, autoApprove: ['config'] } })
     expect(seen).toHaveLength(1)
   })
 })
@@ -247,7 +248,7 @@ describe('upgrading an older settings file', () => {
   it('does not read an old allow-list as permission to run without asking', () => {
     scratch = tempDir()
     writeJsonFile(path.join(scratch.path, 'settings.json'), {
-      agentTools: { enabled: true, allow: [...AGENT_TOOL_NAMES] },
+      agentTools: { enabled: true, allow: ['status', 'servers_list', 'servers_lifecycle', 'servers_edit'] },
     })
     const store = new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh')
     expect(store.get().agentTools.autoApprove).toEqual([])
@@ -266,10 +267,10 @@ describe('upgrading an older settings file', () => {
     scratch = tempDir()
     writeJsonFile(path.join(scratch.path, 'settings.json'), {
       version: SETTINGS_VERSION,
-      agentTools: { enabled: true, autoApprove: ['servers_lifecycle', 'not_a_tool'] },
+      agentTools: { enabled: true, autoApprove: ['lifecycle', 'not_a_class'] },
     })
     const store = new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh')
-    expect(store.get().agentTools.autoApprove).toEqual(['servers_lifecycle'])
+    expect(store.get().agentTools.autoApprove).toEqual(['lifecycle'])
   })
 
   it('keeps a stored master switch off as off', () => {
@@ -294,9 +295,24 @@ describe('upgrading an older settings file', () => {
    * cannot quietly arrive pre-approved.
    */
   it('ships with nothing auto-approved', () => {
-    expect(MUTATING_AGENT_TOOLS.length).toBeGreaterThan(0)
-    for (const name of MUTATING_AGENT_TOOLS)
+    expect(APPROVAL_CLASSES.length).toBeGreaterThan(0)
+    for (const name of APPROVAL_CLASSES)
       expect(DEFAULT_SETTINGS.agentTools.autoApprove, `${name} is pre-approved`).not.toContain(name)
+  })
+
+  it('reads the tools a version-3 file auto-approved as the classes their changes belong to', () => {
+    scratch = tempDir()
+    const file = path.join(scratch.path, 'settings.json')
+    writeJsonFile(file, { version: 3, agentTools: { enabled: true, autoApprove: ['servers_lifecycle', 'servers_edit', 'maintenance', 'status'] } })
+    expect(new SettingsStore(file, 'dsh').get().agentTools.autoApprove).toEqual(['lifecycle', 'config', 'maintenance'])
+  })
+
+  it('keeps a chosen panel root, trimmed, and reads a blank one as automatic', () => {
+    const s = store()
+    s.update({ panel: { home: '  /srv/panel ' } })
+    expect(s.get().panel.home).toBe('/srv/panel')
+    s.update({ panel: { home: '   ' } })
+    expect(s.get().panel.home).toBeNull()
   })
 })
 

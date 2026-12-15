@@ -10,8 +10,12 @@ reason.** The rules are in `AGENTS.md`; this is the reasoning and the exact pin.
 range. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
 alone makes it recommend a range the plugin is not built against.
 
-The pin is `^0.20.2`, and `MIN_SUPPORTED_VERSION` is `0.20.0`. This is the first time the floor has
-moved *with* the pin, and the reason is the credential model rather than the config schema.
+The pin is `^0.22.0`, and `MIN_SUPPORTED_VERSION` is `0.22.0`. The agent tools carry no instructions,
+so the skill is how a dsh session learns the panel: 0.22 is the first release whose `skills` writes
+dsh's root (`--target dsh`) and a skill that names this panel's `--home`.
+
+The floor first moved *with* the pin at 0.20, and the reason was the credential model rather than the
+config schema.
 
 **0.20.0 removed both CLI commands this plugin used to manage credentials.** `set-token` and
 `HHOSTED_TOKEN` — how every release from 0.9 to 0.19 enrolled the plugin's own API credential — are
@@ -222,16 +226,20 @@ delivery**, never by "is it still alive".
 - An **absent** optional and an explicit **`null`** are different: `lastAttempt` was spread through
   whenever it was not `undefined`, so a stored `null` — what a cleared optional looks like written
   back — reached the page and took the Boot section down. Non-records are rejected at both ends now.
-- `agentTools.autoApprove` is read strictly as a list of names; unknown ones are dropped. An
-  **absent** value means "ask about everything", which is the default and the safe reading.
+- `agentTools.autoApprove` names **classes of change** (`lifecycle`, `config`, `maintenance`) from
+  version 4; unknown ones are dropped, and an **absent** value means "ask about everything". A
+  version-3 file named tools instead: `servers_lifecycle` reads as `lifecycle`, `servers_edit` as
+  `config`, `maintenance` as `maintenance`, and a read-only tool's name is dropped — so what a person
+  ticked keeps running unasked. This mapping is read on every load, not bound to a version.
+- `panel.home` (absent: automatic) and `dshSkill` (absent: on) arrived in version 4.
 - The pre-`autoApprove` field `allow` is **never** migrated into `autoApprove`. It named which tools
   existed and defaulted to every one of them, so carrying it forward would turn "these are
   available" into "run all of these without asking" — an upgrade would silently stop prompting before
   it changed a server. A file carrying `allow` starts with an empty `autoApprove` and must be
   re-ticked by hand; that cost is the point.
-- Every tool always registers, so renaming one no longer silently disables it for existing installs —
-  but it does change the name a person sees and any script names. `manageDsh` is the only field still
-  bound to `PRE_MERGE_SETTINGS_VERSION`.
+- Every tool always registers; 0.12 replaced the six named tools with `home_hosted_cli` and
+  `home_hosted_api`, so a script that named an old tool must move. `manageDsh` is the only field
+  still bound to `PRE_MERGE_SETTINGS_VERSION`.
 
 ## The page
 

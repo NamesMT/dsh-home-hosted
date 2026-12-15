@@ -4,14 +4,33 @@
  * These are the things a person toggles; the Cordis row config stays for
  * operator overrides only, so neither surface can silently overwrite the other.
  */
-import { AGENT_TOOL_NAMES, DEFAULT_SETTINGS, isOnPortConflict } from './shared/contracts.js'
-import type { AgentToolName, EntryIntent, PluginSettings, SettingsPatch } from './shared/contracts.js'
+import { APPROVAL_CLASSES, DEFAULT_SETTINGS, isOnPortConflict } from './shared/contracts.js'
+import type { ApprovalClass, EntryIntent, PluginSettings, SettingsPatch } from './shared/contracts.js'
 import { isBootMechanismName, isRecord, SETTINGS_VERSION } from './shared/contracts.js'
 import { readJson, writeJsonAtomic } from './util/fsx.js'
 import { defaultIntent } from './home-hosted/entries.js'
 
-function knownTool(value: unknown): value is AgentToolName {
-  return typeof value === 'string' && (AGENT_TOOL_NAMES as readonly string[]).includes(value)
+/**
+ * Before version 4 the list named tools, one per kind of change; each maps onto the class that
+ * tool's changes now belong to, so what a person ticked keeps running without asking.
+ */
+const TOOL_TO_CLASS: Record<string, ApprovalClass> = {
+  servers_lifecycle: 'lifecycle',
+  servers_edit: 'config',
+  maintenance: 'maintenance',
+}
+
+function approvalClass(value: unknown): ApprovalClass | null {
+  if (typeof value !== 'string')
+    return null
+  if ((APPROVAL_CLASSES as readonly string[]).includes(value))
+    return value as ApprovalClass
+  return TOOL_TO_CLASS[value] ?? null
+}
+
+/** A panel home a person typed: trimmed, or `null` for "choose automatically". */
+function panelHome(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 }
 
 function normalizeIntent(value: Partial<EntryIntent> | null | undefined, fallbackId: string): EntryIntent {
@@ -63,7 +82,7 @@ function normalize(raw: Partial<PluginSettings> | null, fallbackEntryId: string)
   const declaredAuto = Array.isArray(raw?.agentTools?.autoApprove) ? raw.agentTools.autoApprove : null
   const autoApprove = declaredAuto === null
     ? [...DEFAULT_SETTINGS.agentTools.autoApprove]
-    : [...new Set(declaredAuto.filter(knownTool))] as AgentToolName[]
+    : [...new Set(declaredAuto.map(approvalClass).filter(value => value !== null))]
   const legacyFile = (typeof raw?.version === 'number' ? raw.version : 1) < PRE_MERGE_SETTINGS_VERSION
   // Only a real attempt is kept. `lastAttempt?: BootAttempt` means *absent or an
   // object*, and spreading anything else through broke that: a file (or an RPC patch)
@@ -90,7 +109,10 @@ function normalize(raw: Partial<PluginSettings> | null, fallbackEntryId: string)
       port: typeof raw?.panel?.port === 'number' && Number.isInteger(raw.panel.port) && raw.panel.port >= 1 && raw.panel.port <= 65535
         ? raw.panel.port
         : null,
+      home: panelHome(raw?.panel?.home),
     },
+    // Absent means on: dsh sessions should know the panel this plugin installs.
+    dshSkill: raw?.dshSkill === undefined ? DEFAULT_SETTINGS.dshSkill : raw.dshSkill === true,
     authNotice: raw?.authNotice === undefined ? DEFAULT_SETTINGS.authNotice : raw.authNotice === true,
     // Absent means on: a stale token is a fault to repair, not a setting to opt into.
     reclaimToken: raw?.reclaimToken === undefined ? DEFAULT_SETTINGS.reclaimToken : raw.reclaimToken === true,
@@ -149,6 +171,7 @@ export class SettingsStore {
       panel: { ...this.current.panel, ...(patch.panel ?? {}) },
       authNotice: patch.authNotice ?? this.current.authNotice,
       reclaimToken: patch.reclaimToken ?? this.current.reclaimToken,
+      dshSkill: patch.dshSkill ?? this.current.dshSkill,
       instancesNotice: patch.instancesNotice ?? this.current.instancesNotice,
       autostartWithDsh: patch.autostartWithDsh ?? this.current.autostartWithDsh,
       uiStyle: patch.uiStyle ?? this.current.uiStyle,

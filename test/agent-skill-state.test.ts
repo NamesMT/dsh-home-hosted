@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SkillTargetView } from '../src/shared/contracts.js'
-import { readSkillTarget, readSkillVersion, skillTargets } from '../src/home-hosted/agent-skill-state.js'
+import { readSkillMetadata, readSkillTarget, readSkillVersion, skillTargets } from '../src/home-hosted/agent-skill-state.js'
 
 /**
  * The plugin only *reads* the agent skill the panel CLI writes. These tests pin the two things that
@@ -32,11 +32,20 @@ function skill(version: string | null): string {
 }
 
 describe('skillTargets', () => {
-  it('names the cross-client root and the one client\'s own, under the given home', () => {
+  it('names dsh\'s own root, the cross-client one and Claude Code\'s, under the homes it is given', () => {
     expect(skillTargets('/home/someone')).toEqual([
+      { id: 'dsh', root: path.join('/home/someone', '.dsh', 'skills') },
       { id: 'agents', root: path.join('/home/someone', '.agents', 'skills') },
       { id: 'claude', root: path.join('/home/someone', '.claude', 'skills') },
     ])
+    expect(skillTargets('/home/someone', '/opt/dsh')[0]).toEqual({ id: 'dsh', root: path.join('/opt/dsh', 'skills') })
+  })
+})
+
+describe('readSkillMetadata', () => {
+  it('reads the panel home a skill points at, JSON-escaped as the CLI writes it', () => {
+    expect(readSkillMetadata('---\nname: home-hosted\nmetadata:\n  home: "C:\\\\Users\\\\me"\n---\n', 'home')).toBe('C:\\Users\\me')
+    expect(readSkillMetadata('---\nname: home-hosted\nmetadata:\n  version: "1"\n---\n', 'home')).toBeNull()
   })
 })
 
@@ -122,6 +131,6 @@ describe('the shared shape', () => {
   it('reports exactly the fields the page renders, so a rename breaks here first', () => {
     const home = scratch()
     const view: SkillTargetView = readSkillTarget({ id: 'agents', root: path.join(home, '.agents', 'skills') })
-    expect(Object.keys(view).sort()).toEqual(['file', 'id', 'installed', 'installedVersion', 'root'])
+    expect(Object.keys(view).sort()).toEqual(['file', 'id', 'installed', 'installedHome', 'installedVersion', 'root'])
   })
 })

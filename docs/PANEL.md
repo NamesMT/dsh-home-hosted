@@ -166,7 +166,7 @@ non-loopback panel unable to bind.
 
 **An agent never receives the text.** The page and the model are different audiences with different
 blast radii: the person's own machine and own panel, versus something that may summarise a payload
-into a transcript, a log or another tool call. `home_hosted_status` answers the whole status object,
+into a transcript, a log or another tool call. the `status` endpoint answers the whole status object,
 so its result is passed through `redactForAgent`, which drops `firstRunPassword.password` and keeps
 `state` — an agent advising a locked-out user still has to tell "the page shows it" apart from "the
 page offers a reset". This is the same posture as the panel's API token, which every status surface
@@ -289,7 +289,7 @@ can still carry `ok: false` — the page reads the payload's `detail`/`output` r
 A panel that is up but misbehaving is exactly when its API is hardest to reach: the token may be
 stale, `writeVia` may be `file`, and the thing that explains the symptom is what the panel printed
 while starting. So `panel.console` reads `<root>/.hh/.logs/home-hosted.log` off disk — no session, no
-API token, no CLI, and no dependence on the panel answering — and the `panel_logs` agent tool exposes
+API token, no CLI, and no dependence on the panel answering — and `home_hosted_cli` with `["logs"]` exposes
 it. It reads one rotation too (`<log>.1`), because the end of the file that just rotated away is
 usually where a crash is, and it matches `home-hosted logs` line for line (verified against a real
 panel at every count).

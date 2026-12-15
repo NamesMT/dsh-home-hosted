@@ -23,21 +23,23 @@ import type { NodeInterpreterSource } from './node-interpreter.js'
 /**
  * The range the plugin ships and is tested against. `dependencies['home-hosted']` must match.
  */
-export const EXPECTED_RANGE = '^0.21.0'
+export const EXPECTED_RANGE = '^0.22.0'
 
 /**
  * Oldest release whose API, config schema and CLI this plugin relies on.
  *
  * Equal to the pinned range. It used to be 0.20.0, on the reading that everything worked there
  * except the agent skill — but a release the plugin cannot fully drive is not one it supports, and
- * that exception leaked into the docs, the tool descriptions and this file. 0.21 brought the
- * `skills` subcommand the plugin's own agent skill runs, so it is a real floor, not a convenience.
+ * that exception leaked into the docs, the tool descriptions and this file. 0.22 brought the
+ * `skills --target dsh` root and `--target agents,claude` the plugin installs through, and the
+ * skill that names this panel's `--home`; the agent tools teach nothing themselves, so a CLI
+ * without them leaves dsh sessions unable to drive the panel.
  *
  * 0.20.0 is where the credential model this plugin depends on arrived: `set-token` and
  * `HHOSTED_TOKEN` were removed, and a panel authenticates a bearer value as `<accountId>:<secret>`.
  * That reason still holds — it is just no longer the binding one.
  */
-export const MIN_SUPPORTED_VERSION = '0.21.0'
+export const MIN_SUPPORTED_VERSION = '0.22.0'
 
 export type CliPreference = 'pinned' | 'global'
 

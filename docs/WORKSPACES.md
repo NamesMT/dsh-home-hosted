@@ -61,17 +61,13 @@ place (`instancesNow()`), because a provider that only read a snapshot would nev
 started while this dsh was already running.
 
 The agent is told rather than left to guess: with more than one panel found, `instancesNotice` adds one
-runtime-context line naming the managed panel and the others (`ctx.systemPrompt.context`). Every tool
-also takes an optional `instance` (a state root or URL); a mutating call that names none asks which
-panel it means, through `ctx.userQuestions`, after the approval gate so a call the session may not make
-prompts for nothing. The question is asked only when a human channel can answer — no answerer, or a
-delegated child — and an unexpected ask failure is refused rather than treated as consent, because
-changing a panel the user never confirmed is the outcome this exists to prevent. Its wording is English
-like every other host-side message: the locale service is a browser-side seat, and first-party host
-plugins ask in English too.
+runtime-context line naming the managed panel and the others (`ctx.systemPrompt.context`). The agent
+tools act on the managed panel; `home_hosted_cli` reaches another one when its words carry that
+panel's `--home`, and such a change always asks first, whatever is auto-approved
+([agent tools](AGENT-TOOLS.md)).
 
-A call that names another panel is no dead end. The plugin asks how to reach it, offering every way
-that endpoint has, least invasive first:
+An RPC caller names another panel with `home` on the payload, and picks how to reach it with `via`.
+Every way an endpoint has, least invasive first:
 
 - `file` edits that panel's workspace config file
   (`.hh/<workspace>/servers.config.json`, its default workspace unless the call names another) — no
@@ -93,7 +89,7 @@ written disabled and then flipped — the same two-phase add the managed path us
 another panel lives beside the managed one, under its own slot (`panel-tokens/<slot>.token`, 0600),
 minted on first use of that mechanism and never shared with the managed panel's token.
 
-Machine-wide and self-referential endpoints are the exception: `home_hosted_status` describes the panel
+Machine-wide and self-referential endpoints are the exception: `status` describes the panel
 this plugin manages (its payload already lists the others), and the OS boot entry is one entry for that
 same panel. Those refuse a `home` rather than ignoring it, so a caller is never left believing it aimed
 a boot entry at a panel it did not.

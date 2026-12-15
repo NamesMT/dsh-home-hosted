@@ -10,7 +10,7 @@
  * panel's. The distinction is worth a card of its own: the panel's autostart outlives dsh and can
  * need elevation, while these only change what the plugin does while dsh runs.
  */
-import { MUTATING_AGENT_TOOLS } from '../shared/contracts.js'
+import { APPROVAL_CLASSES } from '../shared/contracts.js'
 import type { BootMechanism } from '../shared/contracts.js'
 import { IconPower, IconTerminal } from './icons.js'
 import type { SectionProps } from './props.js'
@@ -64,7 +64,7 @@ export function PluginSettingsSection({ t, status, run, updateSettings, busy, ui
     <Section
       icon={<IconTerminal />}
       title={t('pluginSettingsTitle')}
-      action={<Chip>{t('agentCount', { enabled: agentAutoApprovedCount(status), total: MUTATING_AGENT_TOOLS.length })}</Chip>}
+      action={<Chip>{t('agentCount', { enabled: agentAutoApprovedCount(status), total: APPROVAL_CLASSES.length })}</Chip>}
     >
       {/*
         The plugin's own behaviour first: it is what a person comes to this page for, and the
@@ -96,7 +96,7 @@ export function PluginSettingsSection({ t, status, run, updateSettings, busy, ui
         this panel?" — answered for a wider audience: the tools only reach a model inside dsh.
       */}
       <Subsection title={t('skillsTitle')}>
-        <SkillsSettingsBody run={run} busy={busy} />
+        <SkillsSettingsBody t={t} status={status} run={run} busy={busy} updateSettings={updateSettings} />
       </Subsection>
     </Section>
   )

@@ -282,7 +282,7 @@ alive, so its plan carries the old mechanism's removal.
 ## Where the entry's own output goes
 
 A boot-run panel's output does **not** go to the panel's own console
-(`<home>/.hh/.logs/home-hosted.log`, which `panel_logs` reads and `docs/PANEL.md` describes).
+(`<home>/.hh/.logs/home-hosted.log`, which `home-hosted logs` reads and `docs/PANEL.md` describes).
 Each mechanism sends it somewhere different, and the status line now names where:
 
 | mechanism | where the output goes |

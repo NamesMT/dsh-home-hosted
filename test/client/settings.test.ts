@@ -57,10 +57,10 @@ describe('diffSettings', () => {
   })
 
   it('replaces the whole auto-applied list when one tool is ticked', () => {
-    const base = settings({ agentTools: { enabled: true, autoApprove: ['servers_lifecycle'] } })
-    const next = settings({ agentTools: { enabled: true, autoApprove: ['servers_lifecycle', 'servers_edit'] } })
+    const base = settings({ agentTools: { enabled: true, autoApprove: ['lifecycle'] } })
+    const next = settings({ agentTools: { enabled: true, autoApprove: ['lifecycle', 'config'] } })
     expect(diffSettings(base, next)).toEqual({
-      agentTools: { autoApprove: ['servers_lifecycle', 'servers_edit'] },
+      agentTools: { autoApprove: ['lifecycle', 'config'] },
     })
   })
 
@@ -90,27 +90,26 @@ describe('diffSettings', () => {
   })
 
   it('sends the panel port on its own', () => {
-    expect(diffSettings(settings(), settings({ panel: { port: 3999 } }))).toEqual({ panel: { port: 3999 } })
+    expect(diffSettings(settings(), settings({ panel: { port: 3999, home: null } }))).toEqual({ panel: { port: 3999 } })
   })
 
   it('sends an explicit null port when the field is cleared', () => {
-    expect(diffSettings(settings({ panel: { port: 3999 } }), settings({ panel: { port: null } })))
+    expect(diffSettings(settings({ panel: { port: 3999, home: null } }), settings({ panel: { port: null, home: null } })))
       .toEqual({ panel: { port: null } })
   })
 })
 
 describe('toggleAllowed', () => {
-  it('adds a tool and keeps AGENT_TOOL_NAMES order', () => {
-    expect(toggleAllowed(['servers_list', 'status'], 'servers_lifecycle', true))
-      .toEqual(['status', 'servers_list', 'servers_lifecycle'])
+  it('adds a class and keeps APPROVAL_CLASSES order', () => {
+    expect(toggleAllowed(['maintenance'], 'lifecycle', true)).toEqual(['lifecycle', 'maintenance'])
   })
 
-  it('removes a tool', () => {
-    expect(toggleAllowed(['status', 'servers_list'], 'status', false)).toEqual(['servers_list'])
+  it('removes a class', () => {
+    expect(toggleAllowed(['lifecycle', 'config'], 'lifecycle', false)).toEqual(['config'])
   })
 
   it('is idempotent', () => {
-    expect(toggleAllowed(['status'], 'status', true)).toEqual(['status'])
-    expect(toggleAllowed(['status'], 'status', false)).toEqual([])
+    expect(toggleAllowed(['config'], 'config', true)).toEqual(['config'])
+    expect(toggleAllowed(['config'], 'config', false)).toEqual([])
   })
 })

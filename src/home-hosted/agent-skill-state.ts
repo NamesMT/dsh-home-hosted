@@ -18,17 +18,16 @@ const SKILL_FOLDER = 'home-hosted'
 const SKILL_FILE = 'SKILL.md'
 
 /**
- * The roots home-hosted writes.
- *
- * `agents` is the cross-client convention every spec-following client scans; `claude` is the folder
- * one client's own documentation names, written only when the person asks for it. Both are offered
- * so the page can report what is installed everywhere, not just where `skills` defaults to.
+ * The roots home-hosted writes. `agents` is the cross-client root, `claude` the one Claude Code
+ * reads instead, and `dsh` DeepSeek Harness's own (`$DSH_HOME/skills`) — the one this plugin
+ * installs on its own. `dshHome` is passed in so a test never reads the real one.
  */
-export const SKILL_TARGET_IDS = ['agents', 'claude'] as const
+export const SKILL_TARGET_IDS = ['dsh', 'agents', 'claude'] as const
 export type SkillTargetId = (typeof SKILL_TARGET_IDS)[number]
 
-export function skillTargets(home: string = os.homedir()): Array<{ id: SkillTargetId, root: string }> {
+export function skillTargets(home: string = os.homedir(), dshHome: string = path.join(home, '.dsh')): Array<{ id: SkillTargetId, root: string }> {
   return [
+    { id: 'dsh', root: path.join(dshHome, 'skills') },
     { id: 'agents', root: path.join(home, '.agents', 'skills') },
     { id: 'claude', root: path.join(home, '.claude', 'skills') },
   ]
@@ -42,6 +41,11 @@ export function skillTargets(home: string = os.homedir()): Array<{ id: SkillTarg
  * indentation is not fixed, because a person may reformat the file and the version is still theirs.
  */
 export function readSkillVersion(content: string): string | null {
+  return readSkillMetadata(content, 'version')
+}
+
+/** One indented `metadata.<key>` value, unquoted; `null` when absent or empty. */
+export function readSkillMetadata(content: string, key: 'version' | 'home'): string | null {
   const normalised = content.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
   if (!normalised.startsWith('---\n'))
     return null
@@ -49,14 +53,22 @@ export function readSkillVersion(content: string): string | null {
   if (end === -1)
     return null
   const frontmatter = normalised.slice(4, end)
-  const match = /^[ \t]+version:/m.exec(frontmatter)
+  const match = new RegExp(`^[ \\t]+${key}:`, 'm').exec(frontmatter)
   if (match === null)
     return null
   const value = (frontmatter.slice(match.index + match[0].length).split('\n', 1)[0] ?? '').trim()
-  const quote = value[0]
-  const unwrapped = quote === '"' || quote === '\''
-    ? (value.endsWith(quote) && value.length >= 2 ? value.slice(1, -1) : value.slice(1))
-    : value
+  let unwrapped = value
+  if (value.startsWith('"')) {
+    try {
+      unwrapped = String(JSON.parse(value))
+    }
+    catch {
+      unwrapped = value.slice(1, value.endsWith('"') && value.length >= 2 ? -1 : undefined)
+    }
+  }
+  else if (value.startsWith('\'')) {
+    unwrapped = value.slice(1, value.endsWith('\'') && value.length >= 2 ? -1 : undefined)
+  }
   const trimmed = unwrapped.trim()
   return trimmed.length === 0 ? null : trimmed
 }
@@ -77,5 +89,6 @@ export function readSkillTarget(target: { id: SkillTargetId, root: string }): Sk
     file,
     installed: content !== null,
     installedVersion: content === null ? null : readSkillVersion(content),
+    installedHome: content === null ? null : readSkillMetadata(content, 'home'),
   }
 }

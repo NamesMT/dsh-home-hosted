@@ -112,6 +112,51 @@ export function controlNoteFor(
 }
 
 /** Draft-then-commit numeric field: empty means `null`, invalid reverts. */
+/**
+ * The panel's state root. Blank means automatic; Enter or Apply commits, because a change reloads
+ * the plugin onto another panel and must not happen on a stray blur.
+ */
+function HomeField({ value, current, label, hint, applyLabel, disabled, onChange }: {
+  value: string | null
+  /** The root in use, shown as the placeholder of a blank field. */
+  current: string
+  label: string
+  hint: string
+  applyLabel: string
+  disabled: boolean
+  onChange: (home: string | null) => void
+}) {
+  const [draft, setDraft] = useState(value ?? '')
+  useEffect(() => {
+    setDraft(value ?? '')
+  }, [value])
+  const next = draft.trim() === '' ? null : draft.trim()
+  const commit = (): void => {
+    if (next !== value) onChange(next)
+  }
+
+  return (
+    <div className="hh-field-block">
+      <div className="hh-field">
+        <label className="hh-field-label" htmlFor="hh-panel-home">{label}</label>
+        <input
+          id="hh-panel-home"
+          className="hh-input"
+          type="text"
+          spellCheck={false}
+          value={draft}
+          placeholder={current}
+          disabled={disabled}
+          onChange={event => setDraft(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') commit() }}
+        />
+        <Button disabled={disabled || next === value} onClick={commit}>{applyLabel}</Button>
+      </div>
+      <Hint>{hint}</Hint>
+    </div>
+  )
+}
+
 function PortField({ value, label, hint, invalidLabel, placeholder, disabled, onChange }: {
   value: number | null
   label: string
@@ -439,6 +484,16 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
         placeholder={panel.configPort == null ? undefined : String(panel.configPort)}
         disabled={panel.reachable || busy !== null}
         onChange={port => updateSettings(current => ({ ...current, panel: { ...current.panel, port } }))}
+      />
+
+      <HomeField
+        value={status.settings.panel?.home ?? null}
+        current={status.panelRoot ?? ''}
+        label={t('panelHomeField')}
+        hint={status.panelRootSource === 'env' ? t('panelHomeEnv') : t('panelHomeHint')}
+        applyLabel={t('panelHomeApply')}
+        disabled={status.panelRootSource === 'env' || busy !== null}
+        onChange={home => updateSettings(current => ({ ...current, panel: { ...current.panel, home } }))}
       />
 
       {status.panelRootSource !== 'legacy' ? null : <Hint>{t('panelRootLegacy')}</Hint>}

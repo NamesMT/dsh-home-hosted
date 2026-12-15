@@ -1,6 +1,5 @@
 /** Pure display helpers: no React, no locale state, easy to unit test. */
-import type { AgentToolName, BootState, CliCandidate, CliSource, CliStatus, TokenState } from '../shared/contracts.js'
-import { MUTATING_AGENT_TOOLS } from '../shared/contracts.js'
+import type { ApprovalClass, BootState, CliCandidate, CliSource, CliStatus, TokenState } from '../shared/contracts.js'
 
 /** Placeholder for an absent value. */
 export const EMPTY = '—'
@@ -35,29 +34,18 @@ export function humanizeKey(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** Whether a tool changes state (and therefore asks for approval). */
-export function isMutatingTool(name: AgentToolName): boolean {
-  return MUTATING_AGENT_TOOLS.includes(name)
+/** Locale key for each kind of change a person can auto-approve. */
+export const APPROVAL_CLASS_KEYS: Record<ApprovalClass, string> = {
+  lifecycle: 'agentClassLifecycle',
+  config: 'agentClassConfig',
+  maintenance: 'agentClassMaintenance',
 }
 
-/** Locale key for each agent tool's display label. */
-export const AGENT_TOOL_KEYS: Record<AgentToolName, string> = {
-  status: 'agentToolStatus',
-  servers_list: 'agentToolServersList',
-  servers_lifecycle: 'agentToolServersLifecycle',
-  servers_edit: 'agentToolServersEdit',
-  maintenance: 'agentToolMaintenance',
-  panel_logs: 'agentToolPanelLogs',
-}
-
-/** Locale key for each agent tool's one-line description (the detailed cards). */
-export const AGENT_TOOL_DESC_KEYS: Record<AgentToolName, string> = {
-  status: 'agentToolDescStatus',
-  servers_list: 'agentToolDescServersList',
-  servers_lifecycle: 'agentToolDescServersLifecycle',
-  servers_edit: 'agentToolDescServersEdit',
-  maintenance: 'agentToolDescMaintenance',
-  panel_logs: 'agentToolDescPanelLogs',
+/** Locale key for each class's one-line description (the detailed cards). */
+export const APPROVAL_CLASS_DESC_KEYS: Record<ApprovalClass, string> = {
+  lifecycle: 'agentClassDescLifecycle',
+  config: 'agentClassDescConfig',
+  maintenance: 'agentClassDescMaintenance',
 }
 
 /** Locale key for a write path. */

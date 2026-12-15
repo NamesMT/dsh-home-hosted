@@ -14,6 +14,8 @@ export interface RunOptions {
   timeoutMs?: number
   /** Cap on each captured stream; a chatty command is truncated, not buffered forever. */
   maxBytes?: number
+  /** Written to the child's stdin, which is then closed; without it stdin is ignored. */
+  input?: string
 }
 
 export interface RunResult {
@@ -73,8 +75,10 @@ export async function run(command: string, args: string[] = [], options: RunOpti
         env: { ...process.env, ...options.env },
         shell: false,
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       })
+      if (options.input !== undefined)
+        child.stdin?.end(options.input)
     }
     catch (error) {
       finish({ error: error instanceof Error ? error.message : String(error) })

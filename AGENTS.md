@@ -103,15 +103,19 @@ nobody reads is worse than a long file.
   to run the latest 0.7.x once before installing this — the refusal says so.
 - **The settings file is versioned** (`SETTINGS_VERSION`). Migrate on **read**, never in `update()`;
   see [COMPATIBILITY](.agentDocs/COMPATIBILITY.md) for the `autoApprove` rule.
-- **A mutating agent tool runs without asking only when it is in `agentTools.autoApprove`**, and then
-  only for a session that is not `danger-full-access`; it fails closed when the sandbox cannot be
-  read. A read-only action never asks. Every tool registers — `agentTools.enabled` is the one master
-  switch — so a new tool is available on upgrade and starts unticked.
-- **A panel is a state root**: the plugin drives exactly one, discovery names the others, and a call
-  naming another asks the user first, then reaches it by editing that panel's config file, running the
-  CLI against its state root, or minting a token and using its API — three mechanisms, of which
-  `FOREIGN_MECHANISMS` lists **which apply per endpoint**, least invasive first. An endpoint that names
-  none cannot be aimed at another panel at all.
+- **The agent tools are gates, not features.** `home_hosted_cli` and `home_hosted_api` classify a
+  call (`planCli`/`planApi`: read, or a change in `lifecycle`/`config`/`maintenance`) and run it;
+  what to run is the home-hosted skill's job, installed into dsh's root while `dshSkill` is on. A
+  change asks unless its class is in `agentTools.autoApprove` or the session is
+  `danger-full-access`, and fails closed without an approval service. Stopping the harness entry,
+  stopping the whole panel, or naming another panel's `--home` asks regardless. Never add a
+  per-operation tool: teach it in the panel's skill instead.
+- **A panel is a state root**: the plugin drives exactly one — chosen in settings (`panel.home`),
+  else resolved, with `$HHOSTED_HOME` winning — and discovery names the others. An agent reaches
+  another only through the CLI tool with that panel's `--home`, which always asks. An RPC caller
+  names it with `home` and reaches it by its config file, its CLI or a minted token —
+  `FOREIGN_MECHANISMS` lists **which apply per endpoint**, least invasive first. Changing
+  `panel.home` reloads the plugin (`ctx.fiber.restart()`): every module holds the root it started with.
 - **Invent no capability over the panel's control route, and open no unauthenticated `/api` route** to
   get around it: `/_hh` belongs to the pinned dependency, token-plus-loopback.
 - **Desktop is a second surface**: the harness entry is refused there (`DESKTOP_ENTRY_UNSUPPORTED`) and
@@ -156,12 +160,9 @@ nobody reads is worse than a long file.
   enforced, and a literal `t('…')` key that does not exist is a test failure).
 - **A refused mutation is `ok: false` inside a successful envelope**: read the payload, not just
   `envelope.ok`, and surface it.
-- **Only `home-hosted@^0.20.2` is supported, and the floor is `0.20.0`** — a 0.19.x panel is one this
-  plugin cannot drive, not a lesser-supported one. 0.20.0 removed the two CLI commands this plugin
-  enrolled and reset credentials with (`set-token`/`HHOSTED_TOKEN`, `set-password`/`HHOSTED_PASSWORD`)
-  and made a bearer value `<id>:<secret>`, so no enrolment path satisfies both sides of that line.
-  This is the one case where the floor moves with the pin.
-  See [COMPATIBILITY](.agentDocs/COMPATIBILITY.md).
+- **Only `home-hosted@^0.22.0` is supported, and the floor is `0.22.0`**: the agent tools teach
+  nothing themselves, so a CLI without the skill's `--target dsh` root and `--home`-carrying text
+  leaves dsh sessions unable to drive the panel. See [COMPATIBILITY](.agentDocs/COMPATIBILITY.md).
 - **The panel console is a first-class diagnostic** (`panel.console`): read from disk, so it needs no
   session, no token and no answering panel, and matches `home-hosted logs` line for line.
 
@@ -246,7 +247,8 @@ deliberately excludes `.agentDocs/`.
 
 - **Endpoint**: `contracts.ts` (endpoint + payload) → `service.ts` dispatch → `src/client/api.ts` when
   the page needs it.
-- **Agent tool**: `contracts.ts` (`AgentToolName`, mutating set) → a spec in `tools.ts` → locale labels.
+- **What an agent may do**: nothing here — the panel's CLI, API and skill. A new kind of call is a
+  row in `planCli`/`planApi` (`tools.ts`) and `test/tools.test.ts`.
 - **Panel inventory**: `src/home-hosted/instances.ts` (which roots exist) → `service.instances()`
   (cache) → `instances-notice.ts` (what the agent is told) · `tools.ts` (which panel a call may hit).
 - **Boot mechanism**: a provider in `src/boot/<mechanism>.ts` → the list in `ladder.ts` → `test/boot`.

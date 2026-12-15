@@ -40,8 +40,7 @@ still let a member vanish.
 - **Compare sibling branches against each other** — `getServer`/`freePort` validated and the
   foreign-file path did not (`src/home-hosted/panel.ts`).
 - **`Number.parseInt` takes a *prefix*** (`0x10` → 0, the "whole log" sentinel): require
-  `/^[+-]?\d+$/` plus `Number.isSafeInteger`, and refuse rather than default (`parsePasswd`, the
-  `panel_logs` tool's `lines`).
+  `/^[+-]?\d+$/` plus `Number.isSafeInteger`, and refuse rather than default (`parsePasswd`).
 - **A nullable measurement read as "no objection" accepts anything.** `supported` was
   `version === null || compareVersions(version, MIN_SUPPORTED_VERSION) >= 0`, so a copy that could not
   name itself was *promoted* to supported — and on Windows `where hh` answers `C:\Windows\hh.exe`, the

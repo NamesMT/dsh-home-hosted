@@ -87,45 +87,38 @@ the server management, not the thing this plugin is.
 |---|---|
 | 🖥️ **Servers, set up by prompt** | Add, edit, start, stop and restart entries — Gitea, Jellyfin, FTP, a compose stack. Written through the panel's API, so nothing restarts behind your back. |
 | 🏠 **The whole home-hosted panel** | Not just servers: [BYOU](https://github.com/NamesMT/home-hosted#-bring-your-own-ui-byou) custom UIs, [workspaces](https://github.com/NamesMT/home-hosted#-workspaces), a [reverse proxy](https://github.com/NamesMT/home-hosted/blob/main/docs/REVERSE_PROXY.md) with automatic HTTPS, [backups](https://github.com/NamesMT/home-hosted#-backups) (zip or AES-256), [notifications](https://github.com/NamesMT/home-hosted/blob/main/docs/NOTIFICATIONS.md), [dynamic DNS](https://github.com/NamesMT/home-hosted/blob/main/docs/DDNS.md), health probes, live logs and host vitals. |
-| 🤖 **Agent tools** | On by default, session permissions still gate every write. |
+| 🤖 **Agent tools** | Two thin tools plus the home-hosted skill; reads run at once, changes ask unless you auto-approve their kind. |
 | 🚀 **Boot autostart** | *Highlight:* installs, verifies and removes the OS entry, so the panel starts at boot. Opt in per machine. |
 | 🧭 **Token warnings that mean something** | A missing or refused API token is called out on the page, with one click to mint a working one. |
-| 🪟 **Knows the other panels** | Several panels on one machine? The agent is told which one this plugin manages, and asks before touching another. |
+| 🪟 **Knows the other panels** | Several panels on one machine? The agent is told which one this plugin manages, and a change to another one asks first. Pick the managed panel's state directory in **Panel**. |
 
 ## 🤖 Agent tools
 
+Two small tools, and a skill that says what to do with them:
+
 | Tool | Does |
 |---|---|
-| `home_hosted_status` | The panel, its workspaces with counts, its boot entry, and the managed entries |
-| `home_hosted_servers_list` | The servers one workspace declares, with status, pid and url |
-| `home_hosted_servers_lifecycle` | `start` · `stop` · `restart` |
-| `home_hosted_servers_edit` | `create` · `update` · `delete` |
-| `home_hosted_maintenance` | `boot-install` · `boot-uninstall` · `ui-status` · `ui-update` · `ui-revert` · `ui-switch` · `skill-status` · `skill-install` · `skill-uninstall` |
-| `home_hosted_panel_logs` | The panel's own console output. Needs no API token, so it works when the panel is up but not answering. |
+| `home_hosted_cli` | Runs a home-hosted CLI command against the managed panel: `["ls"]`, `["start","web"]`, `["logs","web","--lines","100"]` |
+| `home_hosted_api` | Calls the managed panel's HTTP API with this plugin's token, for what the CLI does not offer (changing or removing a server) |
 
-Every server tool names its `workspace`, because an id is only unique inside one.
+The plugin installs the home-hosted [Agent Skills](https://agentskills.io) folder into dsh's own
+skills root (`$DSH_HOME/skills`) when it starts, so a dsh session already knows the commands; the
+tools carry no instructions of their own and cost a few lines of context.
 
-Mutating tools ask for approval by default when the session is not `danger-full-access`; ticking one
-in **Agent tools** skips that. Read-only tools never ask. The entry schema names no fields: an agent
-that needs `health` or `dependsOn` reads the skill below.
+The tools are the approval gate. A read never asks. A change asks unless you tick its kind under
+**Agent tools** — *start, stop, restart*, *declare and change servers*, or *panel upkeep* — and the
+session is below Full access. Stopping the harness this session runs as, stopping the whole panel, or
+changing another panel always asks. The call runs host-side, outside the session's file sandbox.
 
-<sub>A refused token is re-enrolled on the spot and the tool retries — see **automatic regeneration** below.</sub>
-<sub>Every tool takes an optional `instance` (a panel's `--home` or URL). Omit it for the panel this plugin manages; with several panels found the call asks which one you mean, and naming another panel asks first too — then reaches it by editing its config file, running the CLI against it, or minting a token and using its API.</sub>
+<sub>A refused token is re-enrolled on the spot and the call retries once — see **automatic regeneration** below.</sub>
 
 ## 🔌 Agents outside dsh
 
-The tools above only reach a model running *inside* dsh. An agent in Claude Code, Codex, Cursor,
-Copilot or Gemini CLI finds nothing about the panel unless something tells it the panel exists — so
-the panel publishes an [Agent Skills](https://agentskills.io) folder that any spec-following client
-lists and loads when a task matches:
-
-```sh
-home-hosted skills          # one install covers every agent on the machine
-```
-
-**Settings → Home Hosted → Agent skill** shows whether it is installed and at which release, and
-installs or removes it through the panel CLI, so the copy on disk is the one the CLI would write.
-A new session picks it up; nothing about the running dsh is involved.
+An agent in Claude Code, Codex, Cursor, Copilot or Gemini CLI finds nothing about the panel unless
+its own skills root holds the skill. **Settings → Home Hosted → Agent skill → Install for other
+agents** writes it to `~/.agents/skills` and `~/.claude/skills` through the panel CLI (the same as
+`home-hosted skills`); that choice reaches beyond dsh, so it is never made for you. The panel keeps
+every installed copy current after an upgrade.
 
 That is what makes the panel the shared memory between sessions: a fresh agent, from any client,
 asks the panel what servers exist and what state they are in, instead of rediscovering the machine.

@@ -2,45 +2,50 @@
 
 What the model is given, and what gates it.
 
-Related: [server entries](ENTRIES.md)
+Related: [server entries](ENTRIES.md) · [workspaces and several panels](WORKSPACES.md)
 
-## Tools, and what merges into what
+## Two gates, one skill
 
-`servers_lifecycle` carries start/stop/restart, `servers_edit` carries create/update/delete,
-`maintenance` carries the panel's own upkeep (boot entry, UI, agent skill), `panel_logs` reads the
-panel's console, and `status` is the read-only way to see every workspace and its servers.
+`home_hosted_cli` runs a home-hosted CLI command and `home_hosted_api` calls the panel's `/api`,
+both against the panel this plugin manages (the CLI gets `--home` added; the API gets this plugin's
+token). They know nothing about servers, jobs or workspaces: what to run is taught by the
+home-hosted agent skill, which the plugin installs into dsh's own skills root while **Teach dsh
+sessions** is on, and which the panel keeps current after an upgrade. A new panel feature reaches the
+agent through the skill and the CLI, with no release of this plugin.
 
-Every tool registers. Two gates decide whether a mutating call runs: this plugin's own
-`agentTools.autoApprove` (a ticked tool skips the prompt) and then the session's permission mode, so
-below Full access an unticked tool still asks and still fails closed.
+`agentTools.enabled` is the one master switch, for a person who wants the tokens back.
 
-Every tool is registered; `agentTools.enabled` is the one master switch, for a person who wants the
-tokens back. There is no per-tool removal: a tool that is absent cannot be discovered, and the whole
-set costs about 540 characters of description.
+## What asks, and what never runs
 
-`maintenance` is the one tool whose effect reaches beyond this dsh session — it installs the Agent
-Skills folder that agents *outside* dsh scan to discover the panel. Its `ui-status` and `skill-status`
-actions are read-only (`READ_ONLY_ACTIONS`), because the page asks on open and a status read must not
-prompt.
+Each call is classified before it runs:
 
-## Writing a tool description
+| | CLI | API |
+| --- | --- | --- |
+| **read** — never asks | `status`, `ls`, `usage`, `logs`, `job ls/runs/log`, `secret ls`, `backup list`, `skills status`, `--help`, any `--dry-run` | every JSON `GET` |
+| **lifecycle** | `start`, `stop`, `restart <id>`, `free-port`, `deploy`, `job run/stop`, `up`, `down`, `restart` | `POST …/start\|stop\|restart\|free-port\|deploy\|clear-logs`, `POST /api/jobs/<id>/run\|stop` |
+| **config** | `add`, `import`, `migrate`, `secret set/unset`, `job enable/disable` | writes under `/api/servers`, `/api/jobs`, `/api/workspaces`, DDNS, notifications |
+| **maintenance** | `backup`, `skills`, `account`, `token`, `ui-*`, `setup-temp` | everything else (settings, auth, backups, proxy, TLS) |
 
-A description is read at the approval prompt, so each is one line a person can glance at: what the
-tool does, and only the consequence they could not predict (restarting this session's own entry ends
-it; installing an entry stops the panel). Mechanics belong in the argument schemas and the docs.
+A change asks the approval service unless its class is in `agentTools.autoApprove` — or the session
+is already `danger-full-access`, which granted exactly what the prompt would ask (asking anyway fails
+a Full-access run against an auto-rejecting channel). Below Full access with no approval service, it
+fails closed and says so.
 
-Structured parameters are declared as objects, never as `type: 'json'`: an author-only `json` node
-projects to a schema with no `type` at all, and the runtime then delivers something the handler
-cannot read. A declared object is validated before the handler runs, so a wrong shape is rejected
-with the parameter named. Tests call handlers directly, so they cannot catch either mistake — read
-the projected schema when adding a parameter.
+These ask even when their class is auto-approved, because ticking a class does not say yes to them:
 
-## Approvals follow the session's sandbox
+- stopping, restarting, freeing the port of or deploying the **harness entry** this session runs as
+  (in the default workspace) — it ends the session;
+- `down` and a bare `restart`: the whole panel and everything it supervises;
+- a CLI call whose `--home` names **another panel**.
 
-A mutating agent tool asks the approval service only when the calling session is *not* already
-`danger-full-access` (`ctx.sandboxPolicy.resolve({ session })`). Asking anyway makes a Full-access
-run fail whenever the deployment's approvals auto-reject, because the session has already granted
-exactly what the tool is asking about.
+Refused outright, with what to do instead: removing the harness entry over the API, `--follow` and
+`up --foreground` (they never return), `mcp`, `init`, `service install/uninstall` (the boot entry is
+this plugin's), `secret set` without `--stdin`, a stream or file route, anything outside `/api/`.
 
-Below full access the tool still asks and still fails closed, and the refusal names the mode and the
-remedy.
+`up`, `down` and a bare `restart` go through whoever supervises the panel (the boot entry, else the
+CLI), exactly as the page's Start and Stop do.
+
+## Output
+
+The CLI answers `exit <code>` then its output; the API answers compact JSON. Both keep the last 12,000
+characters, and both withhold panel secrets (`hh_…`) and the first-run password.

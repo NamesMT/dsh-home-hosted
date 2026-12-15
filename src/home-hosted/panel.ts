@@ -156,6 +156,11 @@ export class PanelClient {
     return parsed as T
   }
 
+  /** Any `/api` call, answered as the panel's JSON; a refusal throws a `PanelError`. */
+  async raw(method: string, path: string, body?: unknown): Promise<unknown> {
+    return await this.request<unknown>(method, path, body)
+  }
+
   async listServers(workspace?: string): Promise<ServerEntryView[]> {
     const answer = await this.request<{ servers: ApiServerView[] }>('GET', this.ws('/api/servers', workspace))
     return answer.servers.map(server => this.view(server, workspace))

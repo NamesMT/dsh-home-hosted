@@ -39,18 +39,23 @@ export function dshHome(): string {
  * panel root means two plugins editing one workspace config and one boot
  * entry. So each instance normally gets its own root beside its own state.
  *
- * An explicit `$HHOSTED_HOME` is an instruction and always wins. So is a panel
- * already living at the machine-wide default: an upgrade must never point a
+ * An explicit `$HHOSTED_HOME` is an instruction and always wins; then the root a
+ * person chose in settings (`chosen`). So is a panel already living at the
+ * machine-wide default: an upgrade must never point a
  * running panel somewhere else, or it would look like every server vanished.
  */
 export function resolveHomeHostedHome(
   stateDir: string,
   env: NodeJS.ProcessEnv = process.env,
   homeDir: string = os.homedir(),
-): { home: string, source: 'env' | 'legacy' | 'instance' } {
+  chosen: string | null = null,
+): { home: string, source: 'env' | 'setting' | 'legacy' | 'instance' } {
   const configured = env.HHOSTED_HOME?.trim()
   if (configured)
     return { home: resolveUnder(configured, homeDir), source: 'env' }
+  // The person picked a root on the page: it is theirs to choose, and it wins over every guess.
+  if (chosen !== null && chosen.trim().length > 0)
+    return { home: resolveUnder(chosen.trim(), homeDir), source: 'setting' }
   const state = resolveUnder(stateDir, homeDir)
   const own = path.join(state, 'panel')
   // Once this instance has a root of its own, it stays there: a root it has

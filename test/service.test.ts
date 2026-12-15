@@ -745,8 +745,8 @@ describe('home-hosted service', () => {
   it('toggles agent tools through settings.update and reflects boot installs', async () => {
     const { service, settings } = await harness()
     // The setting a person can change is which tools run without asking, not which exist.
-    await service.call('settings.update', { patch: { agentTools: { enabled: true, autoApprove: ['servers_lifecycle'] } } })
-    expect(settings.get().agentTools).toMatchObject({ enabled: true, autoApprove: ['servers_lifecycle'] })
+    await service.call('settings.update', { patch: { agentTools: { enabled: true, autoApprove: ['lifecycle'] } } })
+    expect(settings.get().agentTools).toMatchObject({ enabled: true, autoApprove: ['lifecycle'] })
 
     const installed = await service.call('boot.install', {}) as { result: { ok: boolean } }
     expect(installed.result.ok).toBe(true)
@@ -1276,20 +1276,54 @@ console.error('the panel state root is unreadable'); process.exit(1)
   it('installs through the panel CLI\'s own skills command, so its metadata.version is written', async () => {
     const { service, cliCalls } = await harness()
     await service.skillsManage('install')
-    // Recorded argv starts with the CLI itself; the command is what follows it.
     const install = cliCalls.map(call => call.args).find(args => args.includes('skills'))
     expect(install).toBeDefined()
-    // The command, aimed at this panel's state root — not a hand-written folder.
-    expect(install?.slice(1, 2)).toEqual(['skills'])
+    // The command, aimed at this panel's state root and at the roots other agents read — dsh's own
+    // root is the `dshSkill` setting's, never this button's.
+    const at = install!.indexOf('skills')
+    expect(install!.slice(at, at + 4)).toEqual(['skills', 'install', '--target', 'agents,claude'])
     expect(install).toContain('--home')
-    expect(install).not.toContain('uninstall')
   })
 
   it('removes it through the same command, with `uninstall`', async () => {
     const { service, cliCalls } = await harness()
     await service.skillsManage('uninstall')
+    const removal = cliCalls.map(call => call.args).find(args => args.includes('skills'))
+    const at = removal!.indexOf('skills')
+    expect(removal!.slice(at, at + 4)).toEqual(['skills', 'uninstall', '--target', 'agents,claude'])
+  })
+
+  it('installs dsh\'s own copy at startup, and removes it when the setting goes off', async () => {
+    const { service, settings, cliCalls } = await harness()
+    await service.ensureDshSkill()
     const install = cliCalls.map(call => call.args).find(args => args.includes('skills'))
-    expect(install?.slice(1, 3)).toEqual(['skills', 'uninstall'])
+    expect(install).toEqual(expect.arrayContaining(['install', '--target', 'dsh', '--home']))
+    const env = cliCalls.find(call => call.args.includes('skills'))!.env
+    const homeDir = (service as unknown as { options: { homeDir: string } }).options.homeDir
+    expect(env.DSH_HOME).toBe(path.join(homeDir, '.dsh'))
+
+    // A copy that already points at this panel is left alone: one file read, no command.
+    const file = path.join(homeDir, '.dsh', 'skills', 'home-hosted', 'SKILL.md')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, `---\nname: home-hosted\nmetadata:\n  version: "0.22.0"\n  home: ${JSON.stringify(service.panelHome())}\n---\n`)
+    cliCalls.length = 0
+    await service.ensureDshSkill()
+    expect(cliCalls).toEqual([])
+
+    settings.update({ dshSkill: false })
+    await service.ensureDshSkill()
+    expect(cliCalls.map(call => call.args).find(args => args.includes('skills'))).toEqual(expect.arrayContaining(['uninstall', '--target', 'dsh']))
+  })
+
+  it('runs an agent\'s CLI command against the managed root unless it names another', async () => {
+    const { service, cliCalls } = await harness()
+    await service.runCli(['add', 'api', '--', 'node', 'server.js'])
+    const args = cliCalls.at(-1)!.args
+    // Before the command: after `--` it would be the server's own argument.
+    expect(args.slice(args.indexOf('--home'), args.indexOf('--home') + 3)).toEqual(['--home', service.panelHome(), 'add'])
+    expect(args.slice(-3)).toEqual(['--', 'node', 'server.js'])
+    await service.runCli(['ls', '--home', '/elsewhere'])
+    expect(cliCalls.at(-1)!.args.filter(word => word === '--home')).toHaveLength(1)
   })
 
   /**

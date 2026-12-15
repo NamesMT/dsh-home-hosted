@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { AgentsSettingsBody } from '../../src/client/section-agents.js'
-import { AGENT_TOOL_NAMES, MUTATING_AGENT_TOOLS } from '../../src/shared/contracts.js'
+import { APPROVAL_CLASSES } from '../../src/shared/contracts.js'
 import { PanelSection } from '../../src/client/section-panel.js'
 import { en } from '../../src/client/locales.js'
 import type { SectionProps } from '../../src/client/props.js'
@@ -116,19 +116,12 @@ describe('the agent switches while a settings write is in flight', () => {
     const idle = disabledCount(null)
     const during = disabledCount('settings')
     expect(during).toBeGreaterThan(idle)
-    // Every mutating tool's checkbox plus the toggles above them. A read-only tool's box is
-    // disabled at rest (it never asks), so the count is the mutating ones plus those.
-    expect(during - idle).toBeGreaterThanOrEqual(MUTATING_AGENT_TOOLS.length)
+    // Every class's checkbox plus the toggles above them.
+    expect(during - idle).toBeGreaterThanOrEqual(APPROVAL_CLASSES.length)
   })
 
-  it('leaves the mutating checkboxes enabled when nothing is being written', () => {
-    // A read-only tool's checkbox is disabled on purpose — it never asks, so ticking it would mean
-    // nothing. What must be tickable at rest is exactly the tools a person can auto-approve.
+  it('leaves every class checkbox enabled when nothing is being written', () => {
     const idle = markup(null)
-    const mutatingBoxes = MUTATING_AGENT_TOOLS.length
-    const readOnlyBoxes = AGENT_TOOL_NAMES.length - mutatingBoxes
-    // Read-only boxes are the only ones disabled while idle.
-    expect(idle.match(/disabled=""/g)?.length ?? 0).toBe(readOnlyBoxes)
-    expect(mutatingBoxes).toBeGreaterThan(0)
+    expect(idle.match(/disabled=""/g)?.length ?? 0).toBe(0)
   })
 })

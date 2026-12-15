@@ -73,7 +73,7 @@ Read before touching the settings page's state, or a sentence the host sends the
   success, and leaves both the person and the plugin locked out. The account is always named.
 - **A secret shown on the page is a secret you just widened the audience for.** The first-run
   password is read from disk for the panel section (`PanelStatus.firstRunPassword`), and
-  `home_hosted_status` answers that same status object — so the text would have reached every agent
+  the `status` endpoint answers that same status object — so the text would have reached every agent
   that called it. The fix is a redaction on the agent path only (`redactForAgent` in `src/tools.ts`):
   keep `state`, drop `password`. Two lessons worth keeping. The page and the model are different
   audiences, and "the page needs it" never implies "the tool should return it" — the panel's own API

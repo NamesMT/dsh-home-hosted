@@ -95,6 +95,7 @@ export interface SettingsPatch {
   panel?: Partial<PluginSettings['panel']>
   authNotice?: boolean
   reclaimToken?: boolean
+  dshSkill?: boolean
   instancesNotice?: boolean
   autostartWithDsh?: boolean
   uiStyle?: UiStyle
@@ -456,12 +457,14 @@ export type SkillsAction = 'status' | 'install' | 'uninstall'
  * anything that writes.
  */
 export interface SkillTargetView {
-  /** `agents` (~/.agents/skills, the cross-client root) or `claude` (~/.claude/skills). */
+  /** `agents` (~/.agents/skills), `claude` (~/.claude/skills) or `dsh` ($DSH_HOME/skills). */
   id: string
   root: string
   file: string
   installed: boolean
   installedVersion: string | null
+  /** The panel home the installed skill points at; `null` when it names none. */
+  installedHome: string | null
 }
 
 export interface SkillsResult {
@@ -635,39 +638,29 @@ export interface BootStatus {
 // ---------------------------------------------------------------------------
 
 /**
- * The list is the source and the type is derived from it, for the reason `RPC_ENDPOINT_NAMES` and
- * `BOOT_MECHANISM_NAMES` record: `readonly AgentToolName[]` forces every *entry* to name a real
- * tool without requiring that every tool is present.
- *
- * Measured, because the union looked safe: adding a member to the union alone produced **three**
- * `Record<AgentToolName, …>` errors (the tool specs, and two label maps), so the union is
- * exhaustiveness-checked — but **removing** a name from this list produced **zero** errors. The
- * omission is not cosmetic: `knownTool` validates the settings allow-list against it, so a tool
- * left out of the list would be refused when a person selected it, and the picker counts it away.
+ * The agent tools: two thin gates. `cli` runs a home-hosted CLI command against the managed panel,
+ * `api` calls its HTTP API with this plugin's token. What to run comes from the home-hosted skill the
+ * plugin installs for dsh; the tools only decide whether to ask first, and run it.
  */
-export const AGENT_TOOL_NAMES = [
-  'status',
-  'servers_list',
-  'servers_lifecycle',
-  'servers_edit',
-  'maintenance',
-  'panel_logs',
-] as const
+export const AGENT_TOOL_NAMES = ['cli', 'api'] as const
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number]
 
 /**
- * Tools that change something. They ask for approval only when the calling
- * session is not already `danger-full-access`.
+ * What a call changes, which is what a person auto-approves. A read never asks. Ticking a class
+ * says "do not ask me before this kind of change"; a call on another panel, or one that would stop
+ * the session's own harness, still asks.
+ *
+ * - `lifecycle`: start, stop, restart, free a port, deploy, run or stop a job;
+ * - `config`: declare, change or remove servers and jobs, their secrets, imports and migrations;
+ * - `maintenance`: the panel itself — its UI, backups, accounts and tokens, skills, settings.
  */
-export const MUTATING_AGENT_TOOLS: readonly AgentToolName[] = [
-  'servers_lifecycle',
-  'servers_edit',
-  'maintenance',
-]
+export const APPROVAL_CLASSES = ['lifecycle', 'config', 'maintenance'] as const
+
+export type ApprovalClass = (typeof APPROVAL_CLASSES)[number]
 
 /** The shape this release writes; a file without it was written by 0.1.x. */
-export const SETTINGS_VERSION = 3
+export const SETTINGS_VERSION = 4
 
 export type UiStyle = 'detailed' | 'compact'
 
@@ -694,12 +687,23 @@ export interface PluginSettings {
    */
   agentTools: {
     enabled: boolean
-    autoApprove: AgentToolName[]
+    autoApprove: ApprovalClass[]
   }
-  /** Port the panel should listen on; `null` keeps whatever the config holds. */
   panel: {
+    /** Port the panel should listen on; `null` keeps whatever the config holds. */
     port: number | null
+    /**
+     * The panel's state root (`--home`); `null` picks it automatically (this instance's own root, or
+     * an established `~/.home-hosted`). `$HHOSTED_HOME` still wins. A change reloads the plugin.
+     */
+    home: string | null
   }
+  /**
+   * Install the home-hosted agent skill into dsh's own skills root (`$DSH_HOME/skills`) when the
+   * plugin starts, so a dsh session knows how to drive the panel. On by default; other agents get
+   * it only from the page's explicit install.
+   */
+  dshSkill: boolean
   /** Point dsh web's sign-in page at the panel log that holds the tokenised URL. */
   authNotice: boolean
   /**
@@ -753,7 +757,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   entries: [],
   // Every tool on by default; the session's own permission mode is what gates them.
   agentTools: { enabled: true, autoApprove: [] },
-  panel: { port: null },
+  panel: { port: null, home: null },
+  dshSkill: true,
   authNotice: true,
   reclaimToken: true,
   instancesNotice: true,
@@ -799,7 +804,7 @@ export interface HomeHostedStatus {
   /** The panel root this plugin instance drives, so a second install is visible. */
   panelRoot?: string
   /** How that root was chosen; `legacy` means an existing `~/.home-hosted` panel was adopted. */
-  panelRootSource?: 'env' | 'legacy' | 'instance'
+  panelRootSource?: 'env' | 'setting' | 'legacy' | 'instance'
   /** The OS boot artifact name this state root owns. */
   bootUnitName?: string
   /** Every home-hosted panel found on this machine, the managed one first. */

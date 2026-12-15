@@ -129,8 +129,10 @@ function foreignView(entry: ServerEntry, workspace: string): ServerEntryView {
 
 export interface HomeHostedServiceOptions {
   home: string
-  /** How that root was chosen: an explicit env var, an adopted legacy panel, or this instance's own. */
-  panelHomeSource?: 'env' | 'legacy' | 'instance'
+  /** How that root was chosen: an env var, the person's setting, an adopted legacy panel, or this instance's own. */
+  panelHomeSource?: 'env' | 'setting' | 'legacy' | 'instance'
+  /** Test seam: DeepSeek Harness's home (`$DSH_HOME`), where its skills root lives. */
+  dshHome?: string
   stateDir: string
   homeHostedCommand?: string
   defaultEntryId: string
@@ -561,7 +563,7 @@ export class HomeHostedService extends Service {
     }
   }
 
-  private async cliExec(args: string[], env: Record<string, string | undefined>) {
+  private async cliExec(args: string[], env: Record<string, string | undefined>, timeoutMs = 30_000, input?: string) {
     if (this.options.execCli !== undefined)
       return await this.options.execCli(args, env)
     const { resolution } = await this.cli()
@@ -574,7 +576,7 @@ export class HomeHostedService extends Service {
     const argv = await launchArgv(launch, args, this.options.nodeInterpreter ?? nodeInterpreter)
     if (argv === null)
       throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
-    return await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs: 30_000 })
+    return await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs, ...(input === undefined ? {} : { input }) })
   }
 
   // -------------------------------------------------------------------------
@@ -1077,26 +1079,43 @@ export class HomeHostedService extends Service {
    * and downloads it, so nothing here has to reimplement a GitHub lookup or
    * guess which release belongs to the running panel.
    */
+  /** The skills roots, read from the same homes the CLI below is told to write. */
+  private skillHomes(): { userHome: string, dshHome: string } {
+    const userHome = this.options.homeDir ?? os.homedir()
+    return { userHome, dshHome: this.options.dshHome ?? (this.options.homeDir === undefined ? dshHome() : path.join(userHome, '.dsh')) }
+  }
+
+  private readSkills(): SkillTargetView[] {
+    const { userHome, dshHome: dsh } = this.skillHomes()
+    return skillTargets(userHome, dsh).map(entry => readSkillTarget(entry))
+  }
+
+  /**
+   * Run the panel CLI's `skills` command for this panel. `HOME` and `DSH_HOME` decide which roots
+   * it writes, exactly as they decide what `readSkills` reads; the panel root rides in `--home`.
+   */
+  private async runSkillsCli(words: string[]): Promise<{ ok: boolean, output: string }> {
+    const home = this.options.home
+    const { userHome, dshHome: dsh } = this.skillHomes()
+    const full = ['skills', ...words, '--home', home]
+    const env = { ...process.env, HHOSTED_HOME: home, HOME: userHome, USERPROFILE: userHome, DSH_HOME: dsh }
+    const result = await this.cliExec(full, env, 120_000)
+    return { ok: result.code === 0, output: failureOutput(result) ?? '' }
+  }
+
   /**
    * The agent skill home-hosted publishes, so a coding agent on this machine finds the panel.
    *
-   * `status` reads the two roots the CLI writes and never runs anything, so it is safe to call on
-   * every page load. `install`/`uninstall` run the panel CLI's own `skills` command instead of
-   * writing the folder here: that keeps one copy of the target list and the `metadata.version`
-   * format, so the page's "older release" reading and the CLI's own refresh always agree.
+   * `status` reads the roots and never runs anything. `install`/`uninstall` act on the roots other
+   * agents read (`agents`, `claude`) — the machine-wide choice the page offers. dsh's own root is
+   * {@link ensureDshSkill}'s, driven by the `dshSkill` setting. Both run the panel CLI's own `skills`
+   * command, so the target list and the file format have one owner.
    */
-  async skillsManage(action: SkillsAction, target?: string): Promise<SkillsResult> {
-    const home = target ?? this.options.home
+  async skillsManage(action: SkillsAction): Promise<SkillsResult> {
     const cli = await this.cli()
     const version = cli?.resolution.status.version ?? null
-    // One home for both halves: the reader below and the CLI this runs must agree on where the
-    // skill lives, or an install reports success while the page keeps saying nothing is installed.
-    // The same seam discovery uses, so a test reads a scratch home and never the real one.
-    const userHome = this.options.homeDir ?? os.homedir()
-    const read = (): SkillTargetView[] => skillTargets(userHome).map(entry => readSkillTarget(entry))
-
     if (action === 'status') {
-      const targets = read()
+      const targets = this.readSkills()
       const installed = targets.filter(entry => entry.installed)
       return {
         ok: true,
@@ -1107,34 +1126,71 @@ export class HomeHostedService extends Service {
           : `installed for ${installed.map(entry => entry.id).join(', ')}`,
       }
     }
-
-    const launch = cli?.resolution.launch ?? null
-    if (launch === null)
-      throw new HomeHostedError(cli?.resolution.status.detail ?? 'no home-hosted CLI could be resolved', 'CLI_NOT_FOUND')
-    const words = ['skills', ...(action === 'uninstall' ? ['uninstall'] : []), '--home', home]
-    const full = [...launch.args, ...words]
-    // `HOME` decides which skills root the CLI writes, exactly as it does for `os.homedir()` in the
-    // reader above; the panel root rides in `HHOSTED_HOME`. Without this the CLI writes the real
-    // home's skill while the page reads a different one.
-    const env = { ...process.env, HHOSTED_HOME: home, HOME: userHome, USERPROFILE: userHome }
-    const argv = await launchArgv(launch, words, this.options.nodeInterpreter ?? nodeInterpreter)
-    if (argv === null)
-      throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
-    const result = this.options.execCli !== undefined
-      ? await this.options.execCli(full, env)
-      : await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs: 120_000 })
-    const output = failureOutput(result) ?? ''
-    const targets = read()
-
+    const result = await this.runSkillsCli([action, '--target', 'agents,claude'])
     return {
-      ok: result.code === 0,
-      targets,
+      ok: result.ok,
+      targets: this.readSkills(),
       version,
-      output,
-      detail: result.code === 0
-        ? (action === 'uninstall' ? 'the agent skill was removed' : 'the agent skill is installed, for a new session to find')
+      output: result.output,
+      detail: result.ok
+        ? (action === 'uninstall' ? 'the agent skill was removed for other agents' : 'the agent skill is installed for other agents, for a new session to find')
         : `the ${action} did not run`,
     }
+  }
+
+  /** The last dsh-skill attempt, for the page: `null` until one ran. */
+  dshSkillOutcome: { ok: boolean, detail: string } | null = null
+
+  /**
+   * Keep dsh's own skill in step with the `dshSkill` setting: installed and pointing at this panel
+   * while it is on, gone while it is off. Runs at startup and when the setting changes; a copy that
+   * is already right costs one file read. Once installed, the panel itself keeps it current.
+   */
+  async ensureDshSkill(): Promise<void> {
+    const want = this.options.settings.get().dshSkill
+    const target = this.readSkills().find(entry => entry.id === 'dsh')
+    const pointsHere = target?.installedHome != null && path.resolve(target.installedHome) === path.resolve(this.options.home)
+    // On: a copy naming this panel is already right (one naming none predates the stamp, and is
+    // rewritten). Off: only a copy this panel could have written is removed.
+    if (want ? pointsHere : target?.installed !== true || !(pointsHere || target.installedHome === null))
+      return
+    try {
+      const result = await this.runSkillsCli(want ? ['install', '--target', 'dsh'] : ['uninstall', '--target', 'dsh'])
+      this.dshSkillOutcome = {
+        ok: result.ok,
+        detail: result.ok ? (want ? 'installed for dsh' : 'removed from dsh') : result.output || 'the panel CLI refused',
+      }
+    }
+    catch (error) {
+      this.dshSkillOutcome = { ok: false, detail: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /**
+   * Run a CLI command for an agent, against this panel. `--home` is added unless the caller named
+   * another panel. A tool, not the page, is the caller: the tool asked whatever needed asking.
+   */
+  async runCli(args: readonly string[], stdin?: string): Promise<RunResult> {
+    const home = this.options.home
+    const named = args.includes('--home')
+    // First, as a global flag: after a `--` it would become the declared server's own argument.
+    const words = named ? [...args] : ['--home', home, ...args]
+    return await this.cliExec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }) }, 150_000, stdin)
+  }
+
+  /** The managed panel's state root. */
+  panelHome(): string {
+    return this.options.home
+  }
+
+  /** The entry the running harness is, in the managed workspace: a tool never stops it unasked. */
+  harnessEntryId(): string {
+    return this.options.defaultEntryId
+  }
+
+  /** One call on the managed panel's `/api`, with this plugin's token. */
+  async apiRequest(method: string, apiPath: string, body?: unknown): Promise<unknown> {
+    return await (await this.requireClient()).raw(method, apiPath, body)
   }
 
   async uiManage(action: UiAction, options: { file?: string, asset?: string, repo?: string, tag?: string } = {}, target?: string): Promise<UiResult> {

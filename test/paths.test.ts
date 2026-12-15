@@ -122,3 +122,12 @@ describe('the boot artifact one state root owns', () => {
     expect(bootUnitName(first)).toBe(bootUnitName(first))
   })
 })
+
+describe('a panel root chosen in settings', () => {
+  it('wins over every guess, resolves ~ against the home, and still yields to $HHOSTED_HOME', () => {
+    const home = '/home/someone'
+    expect(resolveHomeHostedHome('/state', {}, home, '~/panels/main')).toEqual({ home: path.join(home, 'panels', 'main'), source: 'setting' })
+    expect(resolveHomeHostedHome('/state', { HHOSTED_HOME: '/env/panel' }, home, '/chosen')).toEqual({ home: path.resolve('/env/panel'), source: 'env' })
+    expect(resolveHomeHostedHome('/state', {}, home, null).source).not.toBe('setting')
+  })
+})

@@ -46,11 +46,11 @@ export function apply(ctx: Context, config?: ConfigShape): void {
   const stateDir = pluginStateDir(resolved.stateDir)
   ensureDir(stateDir, 0o700)
 
+  const settings = new SettingsStore(path.join(stateDir, 'settings.json'), resolved.defaultEntryId)
+
   // Per state root, not per machine: a second dsh install must not adopt, edit
   // or autostart the first one's panel. The page reports which root this is.
-  const panel = resolveHomeHostedHome(stateDir)
-
-  const settings = new SettingsStore(path.join(stateDir, 'settings.json'), resolved.defaultEntryId)
+  const panel = resolveHomeHostedHome(stateDir, process.env, undefined, settings.get().panel.home)
   const service = new HomeHostedService(ctx, {
     home: panel.home,
     panelHomeSource: panel.source,
@@ -63,6 +63,18 @@ export function apply(ctx: Context, config?: ConfigShape): void {
   })
 
   registerRpc(ctx, service)
+
+  // Every module holds the panel root this run resolved, so a new one is a reload, not a patch.
+  // Deferred, so the settings write that asked for it answers the page first.
+  ctx.effect(() => settings.onChange((next) => {
+    if (resolveHomeHostedHome(stateDir, process.env, undefined, next.panel.home).home === panel.home)
+      return
+    setTimeout(() => {
+      void ctx.fiber.restart().catch(() => {
+        // a disposed fiber is already reloading
+      })
+    }, 250)
+  }), 'dsh-home-hosted: reload on a new panel root')
   registerAgentTools(ctx, service, settings)
   // Read per assembly, so the setting takes effect without re-registering —
   // and re-measured there, so a panel started while this dsh runs is noticed
@@ -106,4 +118,28 @@ export function apply(ctx: Context, config?: ConfigShape): void {
     }, START_WITH_DSH_DELAY_MS)
     return () => clearTimeout(timer)
   }, 'dsh-home-hosted: start the panel with dsh')
+
+  /**
+   * Give dsh sessions the home-hosted skill, so they know how to drive this panel. Only dsh's own
+   * root: other agents get it from the page's explicit install. The panel keeps an installed copy
+   * current from then on.
+   */
+  ctx.effect(() => {
+    const timer = setTimeout(() => {
+      void service.ensureDshSkill().catch(() => {
+        // recorded on the service; the page's skills section reports it
+      })
+    }, START_WITH_DSH_DELAY_MS)
+    let last = settings.get().dshSkill
+    const off = settings.onChange((next) => {
+      if (next.dshSkill === last)
+        return
+      last = next.dshSkill
+      void service.ensureDshSkill().catch(() => {})
+    })
+    return () => {
+      clearTimeout(timer)
+      off()
+    }
+  }, 'dsh-home-hosted: the dsh skill')
 }

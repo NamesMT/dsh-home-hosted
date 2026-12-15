@@ -3,8 +3,8 @@
  * actually changed, so a save never round-trips untouched live state back to
  * the host (which would freeze values that are still inheriting defaults).
  */
-import type { AgentToolName, PluginSettings, SettingsPatch } from '../shared/contracts.js'
-import { AGENT_TOOL_NAMES, isRecord } from '../shared/contracts.js'
+import type { ApprovalClass, PluginSettings, SettingsPatch } from '../shared/contracts.js'
+import { APPROVAL_CLASSES, isRecord } from '../shared/contracts.js'
 
 export type { SettingsPatch } from '../shared/contracts.js'
 
@@ -49,14 +49,14 @@ export function diffSettings(base: PluginSettings, next: PluginSettings): Settin
   ) as SettingsPatch
 }
 
-/** Add or remove one tool from the allow list, keeping {@link AGENT_TOOL_NAMES} order. */
+/** Add or remove one class from the auto-approve list, keeping {@link APPROVAL_CLASSES} order. */
 export function toggleAllowed(
-  allow: readonly AgentToolName[],
-  name: AgentToolName,
+  allow: readonly ApprovalClass[],
+  name: ApprovalClass,
   enabled: boolean,
-): AgentToolName[] {
+): ApprovalClass[] {
   const set = new Set(allow)
   if (enabled) set.add(name)
   else set.delete(name)
-  return AGENT_TOOL_NAMES.filter(candidate => set.has(candidate))
+  return APPROVAL_CLASSES.filter(candidate => set.has(candidate))
 }
