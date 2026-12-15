@@ -1,6 +1,20 @@
 # Changelog
 
 
+## v0.11.1
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.11.0...v0.11.1)
+
+### 🩹 Fixes
+
+- **ui:** Readable panel output, a claim-port action, and the settings order ([36e31d6](https://github.com/NamesMT/dsh-home-hosted/commit/36e31d6))
+- **port:** Read every lsof -Fpc block, not just well-paired ones ([776b211](https://github.com/NamesMT/dsh-home-hosted/commit/776b211))
+- **port:** A successful command reports a null error, not undefined ([5d1aa5c](https://github.com/NamesMT/dsh-home-hosted/commit/5d1aa5c))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.11.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.10.3...v0.11.0)
