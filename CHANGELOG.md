@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.10.1
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.10.0...v0.10.1)
+
+### 🩹 Fixes
+
+- **auth:** Send the account id with the secret, as 0.20 requires ([ce86631](https://github.com/NamesMT/dsh-home-hosted/commit/ce86631))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.10.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.9.15...v0.10.0)
