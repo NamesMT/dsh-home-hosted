@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.10.3
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.10.2...v0.10.3)
+
+### 🩹 Fixes
+
+- **ui:** Name the account the first-run password belongs to ([5cf4791](https://github.com/NamesMT/dsh-home-hosted/commit/5cf4791))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.10.2
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.10.1...v0.10.2)
