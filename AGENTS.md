@@ -160,9 +160,9 @@ nobody reads is worse than a long file.
   enforced, and a literal `t('…')` key that does not exist is a test failure).
 - **A refused mutation is `ok: false` inside a successful envelope**: read the payload, not just
   `envelope.ok`, and surface it.
-- **Only `home-hosted@^0.22.0` is supported, and the floor is `0.22.0`**: the agent tools teach
-  nothing themselves, so a CLI without the skill's `--target dsh` root and `--home`-carrying text
-  leaves dsh sessions unable to drive the panel. See [COMPATIBILITY](.agentDocs/COMPATIBILITY.md).
+- **Only `home-hosted@^0.22.1` is supported, and the floor is `0.22.1`**: the agent tools teach
+  nothing themselves, so a CLI without the skill's `--target dsh` root, its `--home`-carrying text and
+  the `edit`/`rm` commands the CLI tool names leaves dsh sessions unable to drive the panel. See [COMPATIBILITY](.agentDocs/COMPATIBILITY.md).
 - **The panel console is a first-class diagnostic** (`panel.console`): read from disk, so it needs no
   session, no token and no answering panel, and matches `home-hosted logs` line for line.
 

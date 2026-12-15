@@ -10,9 +10,11 @@ reason.** The rules are in `AGENTS.md`; this is the reasoning and the exact pin.
 range. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
 alone makes it recommend a range the plugin is not built against.
 
-The pin is `^0.22.0`, and `MIN_SUPPORTED_VERSION` is `0.22.0`. The agent tools carry no instructions,
+The pin is `^0.22.1`, and `MIN_SUPPORTED_VERSION` is `0.22.1`. The agent tools carry no instructions,
 so the skill is how a dsh session learns the panel: 0.22 is the first release whose `skills` writes
-dsh's root (`--target dsh`) and a skill that names this panel's `--home`.
+dsh's root (`--target dsh`) and a skill that names this panel's `--home`, and 0.22.1 adds the
+commands the CLI tool's own description names (`edit`, `rm`, `show`, `job add|edit|rm`,
+`workspace`), so every server change goes through the CLI tool.
 
 The floor first moved *with* the pin at 0.20, and the reason was the credential model rather than the
 config schema.

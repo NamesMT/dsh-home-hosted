@@ -23,7 +23,7 @@ import type { NodeInterpreterSource } from './node-interpreter.js'
 /**
  * The range the plugin ships and is tested against. `dependencies['home-hosted']` must match.
  */
-export const EXPECTED_RANGE = '^0.22.0'
+export const EXPECTED_RANGE = '^0.22.1'
 
 /**
  * Oldest release whose API, config schema and CLI this plugin relies on.
@@ -39,7 +39,7 @@ export const EXPECTED_RANGE = '^0.22.0'
  * `HHOSTED_TOKEN` were removed, and a panel authenticates a bearer value as `<accountId>:<secret>`.
  * That reason still holds — it is just no longer the binding one.
  */
-export const MIN_SUPPORTED_VERSION = '0.22.0'
+export const MIN_SUPPORTED_VERSION = '0.22.1'
 
 export type CliPreference = 'pinned' | 'global'
 
