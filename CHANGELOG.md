@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.11.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.10.3...v0.11.0)
+
+### 🚀 Enhancements
+
+- **ui:** Group panel settings and start the panel with dsh ([c618a82](https://github.com/NamesMT/dsh-home-hosted/commit/c618a82))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.10.3
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.10.2...v0.10.3)
