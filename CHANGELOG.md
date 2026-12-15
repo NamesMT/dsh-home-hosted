@@ -1,6 +1,19 @@
 # Changelog
 
 
+## v0.10.2
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.10.1...v0.10.2)
+
+### 🩹 Fixes
+
+- **auth:** Mint an account, not a token, so the panel can verify it ([1e08156](https://github.com/NamesMT/dsh-home-hosted/commit/1e08156))
+- **auth:** Rotate the secret instead of revoking the account ([63a73ed](https://github.com/NamesMT/dsh-home-hosted/commit/63a73ed))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.10.1
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.10.0...v0.10.1)
