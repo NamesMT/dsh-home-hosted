@@ -7,7 +7,7 @@ import type { BootMechanism, BootStatus, HomeHostedStatus, InstanceView, ServerE
 import { findEntry, readConfig } from '../src/home-hosted/config-file.js'
 import { panelConfigSchema } from '../src/home-hosted/panel-schema.js'
 import { DEFAULT_WORKSPACE, globalSettingsFile, hhDir, installedUiRecordFile, runFile, secretsFile, serversFile } from '../src/home-hosted/layout.js'
-import { readStoredToken, storeToken, tokenSlot } from '../src/home-hosted/token.js'
+import { MANAGED_TOKEN_NAME, readStoredToken, storeToken, tokenSlot } from '../src/home-hosted/token.js'
 import { panelConsolePath } from '../src/home-hosted/panel-console.js'
 import { EXPECTED_RANGE } from '../src/home-hosted/resolve.js'
 import { launcherPath, readLauncherRecord } from '../src/home-hosted/launcher.js'
@@ -174,9 +174,10 @@ async function harness(options: {
     execCli: options.execCli === null ? undefined : options.execCli ?? (async (args, env): Promise<RunResult> => {
       cliCalls.push({ args, env })
       // The one CLI shape this fake answers with a credential. Since home-hosted 0.20.0 that is
-      // `token create --json` (returning `{ id, token }` on stdout), not `set-token` with the
-      // plaintext in `HHOSTED_TOKEN` — that command and variable were removed.
-      const minting = args[0] === 'token' && args[1] === 'create'
+      // `account create --json`, returning `{ id, secret }` on stdout. Not `set-token` with the
+      // plaintext in `HHOSTED_TOKEN` — removed — and not `token create`, whose `apiTokens[]` entry
+      // has no account behind it, so bearer auth (which reads `accounts[]` only) always refuses it.
+      const minting = args[0] === 'account' && args[1] === 'create'
       if (!minting) {
         writeJsonFile(secretsFile(home), { version: 2 })
         return { command: fakeCli, args, code: 0, signal: null, stdout: '', stderr: '', timedOut: false, error: null }
@@ -189,7 +190,7 @@ async function harness(options: {
         args,
         code: 0,
         signal: null,
-        stdout: JSON.stringify({ id: 'dsh-home-hosted', name: 'dsh-home-hosted', scopes: [], token: minted }),
+        stdout: JSON.stringify({ id: 'dsh-home-hosted', secret: minted }),
         stderr: '',
         timedOut: false,
         error: null,
@@ -544,8 +545,8 @@ describe('home-hosted service', () => {
     expect(listed.map(entry => [entry.id, entry.status])).toEqual([['web', 'running']])
     // The token was enrolled through the CLI against that state root, and kept
     // under its own slot, not the managed panel's.
-    // Minted through the CLI against that state root (0.20: `token create --json`).
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
+    // Minted through the CLI against that state root (0.20: `account create --json`).
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'create'])
     expect(cliCalls[0]?.args).toContain(other)
     expect(readStoredToken(path.join(path.dirname(home), 'state'), tokenSlot(other))).not.toBeNull()
     expect(fs.existsSync(path.join(path.dirname(home), 'state', 'panel-token'))).toBe(false)
@@ -631,7 +632,7 @@ describe('home-hosted service', () => {
 
     // The token was minted once, through the CLI, and never sent to the browser.
     expect(cliCalls).toHaveLength(1)
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'create'])
     expect(cliCalls[0]?.args).toContain(path.join(scratch!.path, 'home'))
   })
 
@@ -1966,10 +1967,16 @@ describe('reclaiming the panel token', () => {
     const minted = readStoredToken(state)
     expect(minted).not.toBeNull()
     expect(minted).not.toBe('old-refused-token')
-    // One mint replaces the hash the panel refuses (0.20: `token create --json`).
-    expect(cliCalls).toHaveLength(1)
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
-    expect(cliCalls[0]?.args).toContain(home)
+    /**
+     * One mint replaces the hash the panel refuses (0.20: `account create --json`), and both
+     * credential kinds carrying this plugin's own id are cleared first — a stale account makes the
+     * panel verify against a hash this plugin does not hold (`TOKEN_RECLAIM_UNVERIFIED`).
+     */
+    expect(cliCalls).toHaveLength(3)
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'revoke'])
+    expect(cliCalls[1]?.args.slice(0, 2)).toEqual(['token', 'revoke'])
+    expect(cliCalls[2]?.args.slice(0, 2)).toEqual(['account', 'create'])
+    expect(cliCalls[2]?.args).toContain(home)
 
     // The panel refused the old token and now accepts the new one: a real write lands.
     expect(panel.requests.some(request => request.path === '/api/servers' && !request.authorized)).toBe(true)
@@ -1989,8 +1996,12 @@ describe('reclaiming the panel token', () => {
     expect((await service.status()).panel.token).toBe('stale')
 
     const status = await service.call('panel.reclaimToken', {}) as HomeHostedStatus
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
-    expect(cliCalls[0]?.args).toContain(home)
+    // The clear names this plugin's own id and never the foreign one, which must survive.
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'revoke'])
+    expect(cliCalls[0]?.args).toContain(MANAGED_TOKEN_NAME)
+    expect(cliCalls.some(call => call.args.includes('foreign'))).toBe(false)
+    expect(cliCalls[2]?.args.slice(0, 2)).toEqual(['account', 'create'])
+    expect(cliCalls[2]?.args).toContain(home)
     expect(status.panel.token).toBe('enrolled')
     expect(status.panel.tokenVerified).toBe(true)
     expect(status.panel.writeVia).toBe('api')

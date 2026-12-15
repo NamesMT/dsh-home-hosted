@@ -212,17 +212,24 @@ async function runCli(exec: CliExecutor, args: string[], env: Record<string, str
 }
 
 /**
- * The `token create` argv.
+ * The `account create` argv.
  *
  * `--home` is passed explicitly rather than relying on `HHOSTED_HOME` alone: the panel this
  * plugin manages is a state root it chose, and a stray environment variable must not redirect a
  * credential write into another home.
+ *
+ * **An account, not a token.** home-hosted 0.20 authenticates a bearer value against
+ * `accounts[]` only (`accountFromBearer` -> `verifyAccountSecret` -> `account(id)`), while
+ * `token create` writes an `apiTokens[]` entry and no account. Measured on a live 0.20.2 panel:
+ * `account create probe` -> `Bearer probe:<secret>` **200**; `token create dsh-home-hosted` ->
+ * `Bearer dsh-home-hosted:<secret>` **401**, still 401 after a full panel restart, with
+ * `account ls` listing no such account. A token therefore cannot authenticate at all, and
+ * re-minting one never heals — which is exactly the `TOKEN_RECLAIM_UNVERIFIED` loop.
  */
 function createArgs(home: string): string[] {
   return [
-    'token',
+    'account',
     'create',
-    '--name',
     MANAGED_TOKEN_NAME,
     '--scope',
     MANAGED_TOKEN_SCOPES.join(','),
@@ -233,7 +240,7 @@ function createArgs(home: string): string[] {
 }
 
 /**
- * The credential to store, from the one JSON document `token create --json` prints.
+ * The credential to store, from the one JSON document `account create --json` prints.
  *
  * **`<id>:<secret>`, not the bare secret.** home-hosted 0.20.0 authenticates a bearer value by
  * splitting it on the first colon into an account id and its secret (`accountFromBearer`), and
@@ -242,9 +249,12 @@ function createArgs(home: string): string[] {
  * perfectly when the id is put back in front of it. Measured on the real panel: `Bearer
  * <secret>` → 401, `Bearer <id>:<secret>` → 200.
  *
+ * `account create --json` prints `{ id, secret }` while `token create` prints `{ id, token }`.
+ * Both are accepted, so the shape is read by what the document contains rather than assumed —
+ * a credential becomes usable whichever command produced it.
+ *
  * The id is the CLI's own (`dsh-home-hosted` normally), not `MANAGED_TOKEN_NAME` spelled here:
- * the panel slugs ids from the name and may hand back `dsh-home-hosted-2` when a person already
- * owns the name, and the value that authenticates is the id the panel actually allocated.
+ * the value that authenticates is the id the panel actually allocated.
  */
 function mintedCredential(stdout: string): string | null {
   let parsed: unknown
@@ -257,23 +267,44 @@ function mintedCredential(stdout: string): string | null {
   }
   if (parsed === null || typeof parsed !== 'object')
     return null
-  const { id, token } = parsed as { id?: unknown, token?: unknown }
-  if (typeof id !== 'string' || id.length === 0 || typeof token !== 'string' || token.length === 0)
+  const { id, secret, token } = parsed as { id?: unknown, secret?: unknown, token?: unknown }
+  const value = typeof secret === 'string' && secret.length > 0 ? secret : token
+  if (typeof id !== 'string' || id.length === 0 || typeof value !== 'string' || value.length === 0)
     return null
-  return `${id}:${token}`
+  return `${id}:${value}`
 }
 
 /**
- * Mint the plugin's token, replacing one that already occupies its id.
+ * Mint the plugin's account credential, replacing one that already occupies its id.
  *
- * `token create` refuses a name that already exists (measured on 0.20.2: exit 1, `a token named
+ * `account create` refuses an id that already exists (measured on 0.20.2: `an account with the id
  * "dsh-home-hosted" already exists`). That is not an error worth surfacing as one: it is exactly
  * the state after the plugin's state directory was cleared, or after a re-enrol where the panel
- * still holds the old hash. Revoking **by this plugin's own id** and minting again is the
+ * still holds the old hash. Revoking **by this plugin's own id** and creating again is the
  * recovery, and it is safe because that id is this plugin's alone.
  */
 async function mintToken(exec: CliExecutor, home: string, options: { knownOwn: boolean }): Promise<{ token: string | null, failure?: string }> {
   const env = { ...process.env, HHOSTED_HOME: home }
+
+  /**
+   * On the reclaim path, clear both credential kinds for this plugin's own id before minting.
+   *
+   * Doing this only after a duplicate failure is not enough, which is what produced
+   * `TOKEN_RECLAIM_UNVERIFIED` on 0.20.2. An earlier release minted **tokens**, and a token for
+   * this id may still sit in `apiTokens[]` beside the account that actually authenticates; a
+   * leftover `dsh-home-hosted` token is dead weight at best and, once migrated into `accounts[]`,
+   * a conflicting hash at worst. Clearing both makes the state unambiguous: afterwards the only
+   * credential carrying this id is the one this plugin is about to create and store.
+   *
+   * An entry that is already absent is the state this aims for, so its refusal is not an error.
+   * Both calls name this plugin's own id and nothing else.
+   */
+  if (options.knownOwn) {
+    await runCli(exec, ['account', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
+    // Best effort: a token left by an older release holds nothing this plugin can use any more.
+    await runCli(exec, ['token', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
+  }
+
   const first = await runCli(exec, createArgs(home), env)
   if (first.result !== undefined) {
     const token = mintedCredential(first.result.stdout)
@@ -289,10 +320,8 @@ async function mintToken(exec: CliExecutor, home: string, options: { knownOwn: b
   /**
    * A duplicate is only **ours** to revoke when the caller can prove it.
    *
-   * The panel slugs a token's id from its name (and appends `-2` only on collision), so a person
-   * who happens to have a token *named* `dsh-home-hosted` occupies the very id this plugin would
-   * revoke. Their credential is `read`-only and entirely legitimate; destroying it to install ours
-   * is data loss, not recovery.
+   * A person may legitimately own a credential with the id `dsh-home-hosted`. Destroying theirs to
+   * install ours is data loss, not recovery.
    *
    * Nothing available here can tell the two apart — the panel keeps only a hash. What separates
    * them is the caller: `reclaimToken` runs only after the panel has *refused* the plaintext this
@@ -302,15 +331,15 @@ async function mintToken(exec: CliExecutor, home: string, options: { knownOwn: b
   if (!options.knownOwn)
     return {
       token: null,
-      failure: `a token with the id "${MANAGED_TOKEN_NAME}" already exists and this plugin does not hold it; `
+      failure: `a credential with the id "${MANAGED_TOKEN_NAME}" already exists and this plugin does not hold it; `
         + `if it is yours, rename or revoke it, or store its value in this plugin's state directory`,
     }
 
-  // Revoke the duplicate, then mint once more. A revoke that fails is reported as the original
-  // problem, since the id is still taken and nothing was replaced.
-  const revoked = await runCli(exec, ['token', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
+  // Clear the duplicate account, then mint once more. A revoke that fails is reported as the
+  // original problem, since the id is still taken and nothing was replaced.
+  const revoked = await runCli(exec, ['account', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
   if (revoked.result === undefined)
-    return { token: null, failure: `its token already exists and revoking it failed: ${revoked.failure ?? 'the CLI did not answer'}` }
+    return { token: null, failure: `its credential already exists and revoking it failed: ${revoked.failure ?? 'the CLI did not answer'}` }
 
   const second = await runCli(exec, createArgs(home), env)
   if (second.result === undefined)

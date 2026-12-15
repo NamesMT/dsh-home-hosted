@@ -324,24 +324,31 @@ oversight.
 ## Credentials
 
 home-hosted keeps only a credential's hash, so one this plugin did not create can never be
-recovered. On the first write with none enrolled, the plugin mints its own **named API token** with
-`home-hosted token create --name dsh-home-hosted --scope read,lifecycle,config,proxy,admin --json`,
+recovered. On the first write with none enrolled, the plugin creates its own **named account** with
+`home-hosted account create dsh-home-hosted --scope read,lifecycle,config,proxy,admin --json`,
 reads the value out of the one JSON document on stdout, and keeps it 0600 in its own state directory.
 It is never rendered, logged, or embedded in a unit file.
 
-**Why a token and not an account** (the two things 0.20.0 offers). A token is the API half only: it
-never signs in to the UI, and it can be minted with **no panel running**, which is exactly when this
-plugin enrols. An account is a person's way in, holds a password that signs in to the panel, and
-`account create` prints its secret to a terminal — an agent minting one would be handing itself a
-login rather than an API key. The scope set is named explicitly because `token create` requires it,
-and this plugin drives the whole panel, so it asks for all five.
+**Why an account and not a token** (the two things 0.20.0 offers) — decided by measurement, not by
+intent. A token is the API half only and never signs in to the UI, which is what this plugin wants,
+but a token **cannot authenticate at all**: bearer auth resolves `<id>:<secret>` through
+`accountFromBearer` -> `verifyAccountSecret` -> `account(id)`, which reads `accounts[]` only, and
+`token create` writes an `apiTokens[]` entry without one. Measured on a live 0.20.2 panel:
+`account create probe` -> `Bearer probe:<secret>` **200**; `token create dsh-home-hosted` ->
+`Bearer dsh-home-hosted:<secret>` **401**, still 401 after a full panel restart, with `account ls`
+listing no such account. Earlier releases of this plugin minted tokens on that assumption, which is
+why credential enrolment looped on `TOKEN_RECLAIM_UNVERIFIED`: every reclaim minted another
+credential the panel could never accept. The sign-in password an account also carries is not a
+practical concern here — the secret is generated, never printed by this plugin, and 0600 in its own
+state directory — so the account is the only workable choice. The scope set is named explicitly
+because `account create` requires it, and this plugin drives the whole panel, so it asks for all five.
 
 Two facts about that CLI are load-bearing, read out of its source and then proved against the real
 binary rather than guessed from `--help`. A bearer value is **`<id>:<secret>`**, split on the first
 colon, and a bare token is refused (measured: `Bearer dsh-home-hosted:<token>` answers 200, the same
-value without the id answers 401). And `token create` **refuses a name that already exists** — which
+value without the id answers 401). And `account create` **refuses an id that already exists** — which
 is the state after this plugin's state directory is cleared while the panel still holds the hash — so
-a duplicate is healed by revoking its own id and minting once more, never by reporting a hard failure.
+a duplicate is healed by revoking its own id and creating once more, never by reporting a hard failure.
 Every command also peels `--home <dir>` off and turns it into `HHOSTED_HOME`, which is what makes the
 secrets file, `run.json` and every workspace's config live under the directory this plugin passes, so
 plugin and CLI always agree on where state is. A workspace-scoped command (`start`, `stop`) also takes
@@ -353,13 +360,14 @@ file, while a panel that never answered leaves the state `unknown` — a timeout
 `tokenVerified` records whether a proof actually happened.
 
 A refused token, or a hash this plugin never had, is replaced by `panel.reclaimToken`: the same
-`token create` that revokes its own duplicate id when one is there, proved against the panel before the
-refreshed status is returned. It is one step and not a revoke-then-mint pair, because `token create`
-already replaces the hash when its own id is taken and clearing first would leave a window in which
-the panel has no credential at all. Every token operation on one state directory is serialised; two
-concurrent mints used to leave the stored plaintext and the panel's hash disagreeing, and nothing could
-ever recover. A failed write replaced nothing, so the previously stored token is kept — it may still be
-the panel's.
+`account create` that revokes its own duplicate id when one is there, proved against the panel before
+the refreshed status is returned. The reclaim path clears **both** credential kinds for its own id
+first — the account, and any token an earlier release left in `apiTokens[]` — so the only credential
+carrying the id afterwards is the one it just created and stored; leftovers were how a stale hash kept
+shadowing a fresh mint. Every token operation on one state directory is serialised; two concurrent
+mints used to leave the stored plaintext and the panel's hash disagreeing, and nothing could ever
+recover. A failed write replaced nothing, so the previously stored token is kept — it may still be the
+panel's.
 
 Only a panel that was never started is refused: a missing or refused token is itself a common reason
 the panel cannot be reached, so requiring it to answer would make the repair impossible in exactly the

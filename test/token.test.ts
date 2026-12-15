@@ -25,13 +25,22 @@ function ok(stdout = ''): RunResult {
   return { command: 'home-hosted', args: [], code: 0, signal: null, stdout, stderr: '', timedOut: false, error: null }
 }
 
-/** What `token create --json` prints for the token this plugin owns. */
-function mintedDocument(token = 'minted-token', id = MANAGED_TOKEN_NAME): string {
+/** What `account create --json` prints for the credential this plugin owns. */
+function mintedDocument(secret = 'minted-token', id = MANAGED_TOKEN_NAME): string {
+  return JSON.stringify({ id, secret })
+}
+
+/**
+ * The shape an older release relied on, and the reason `TOKEN_RECLAIM_UNVERIFIED` existed: reading
+ * only `token` off the document turned a `{ id, secret }` answer into "the CLI answered without a
+ * token in its JSON", so a correct enrolment was reported as a failure.
+ */
+function legacyTokenDocument(token = 'minted-token', id = MANAGED_TOKEN_NAME): string {
   return JSON.stringify({ id, name: MANAGED_TOKEN_NAME, scopes: [...MANAGED_TOKEN_SCOPES], token })
 }
 
 describe('panel API token', () => {
-  it('mints one with `token create`, and stores it 0600', async () => {
+  it('mints one with `account create`, and stores it 0600', async () => {
     const { home, state } = dirs()
     const calls: Array<{ args: string[], env: Record<string, string | undefined> }> = []
     const result = await ensureToken({
@@ -46,11 +55,15 @@ describe('panel API token', () => {
     expect(result.enrolled).toBe(true)
     expect(result.token).toBe('dsh-home-hosted:minted-token')
     expect(calls).toHaveLength(1)
-    // `token create --json` — the 0.20 replacement for `set-token`, which no longer exists.
-    expect(calls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
+    /**
+     * `account create --json`, not `token create`. 0.20 verifies a bearer value against
+     * `accounts[]` only, and a token has no account behind it, so a minted token can never
+     * authenticate — measured on a live 0.20.2 panel as 401 even after a restart.
+     */
+    expect(calls[0]?.args.slice(0, 2)).toEqual(['account', 'create'])
     expect(calls[0]?.args).toContain('--json')
-    expect(calls[0]?.args).toContain('--name')
     expect(calls[0]?.args).toContain(MANAGED_TOKEN_NAME)
+    expect(calls[0]?.args).not.toContain('--name')
     expect(calls[0]?.args).toContain(MANAGED_TOKEN_SCOPES.join(','))
     // `--home` is explicit, so a stray HHOSTED_HOME cannot redirect a credential write.
     expect(calls[0]?.args).toContain('--home')
@@ -59,6 +72,30 @@ describe('panel API token', () => {
     expect(calls[0]?.env.HHOSTED_TOKEN).toBeUndefined()
     expect(readStoredToken(state)).toBe('dsh-home-hosted:minted-token')
     expect(fs.statSync(storedTokenPath(state)).mode & 0o777).toBe(0o600)
+  })
+
+  /**
+   * The bug that made `TOKEN_RECLAIM_UNVERIFIED` permanent.
+   *
+   * `account create --json` prints `{ id, secret }`. Reading only a `token` field turned a
+   * perfectly good credential into "the CLI answered without a token in its JSON", so the plugin
+   * reported failure on every attempt while the panel held a credential nobody could ever use.
+   */
+  it('reads the `secret` field `account create` prints, not just a `token` field', async () => {
+    const { home, state } = dirs()
+    const result = await ensureToken({ home, stateDir: state, exec: async () => ok(mintedDocument('account-secret')) })
+
+    expect(result.enrolled).toBe(true)
+    expect(result.token).toBe('dsh-home-hosted:account-secret')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:account-secret')
+  })
+
+  it('still accepts the `token` field an older `token create` printed', async () => {
+    const { home, state } = dirs()
+    const result = await ensureToken({ home, stateDir: state, exec: async () => ok(legacyTokenDocument('legacy-secret')) })
+
+    expect(result.token).toBe('dsh-home-hosted:legacy-secret')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:legacy-secret')
   })
 
   /**
@@ -172,13 +209,13 @@ describe('panel API token', () => {
       stateDir: state,
       exec: async (args) => {
         seen.push(args)
-        return { ...ok(), code: 1, stderr: `a token named "${MANAGED_TOKEN_NAME}" already exists` }
+        return { ...ok(), code: 1, stderr: `an account with the id "${MANAGED_TOKEN_NAME}" already exists` }
       },
     })
     expect(result.token).toBeNull()
     expect(result.detail).toContain('does not hold it')
     // Never a revoke: that would delete whatever occupies the id, including somebody's own token.
-    expect(seen.map(args => args.slice(0, 2)), 'a revoke must not be issued here').toEqual([['token', 'create']])
+    expect(seen.map(args => args.slice(0, 2)), 'a revoke must not be issued here').toEqual([['account', 'create']])
   })
 
   /**
@@ -205,7 +242,22 @@ describe('panel API token', () => {
       },
     })
     expect(result.token).toBe('dsh-home-hosted:recovered')
-    expect(seen.map(args => args.slice(0, 2))).toEqual([['token', 'create'], ['token', 'revoke'], ['token', 'create']])
+    /**
+     * Here the only account is this plugin's own id, which is exactly the "cleared state directory"
+     * case above, so `ensureToken` claims it and clears it like the reclaim path does. The guard
+     * that keeps a person's credential safe runs earlier: a *foreign* account makes
+     * `credentialEnrolled` true and returns before any revoke (covered by its own test).
+     *
+     * Both credential kinds are cleared — the account that authenticates and any token an older
+     * release left behind — and both name this plugin's own id.
+     */
+    expect(seen.map(args => args.slice(0, 2))).toEqual([
+      ['account', 'revoke'],
+      ['token', 'revoke'],
+      ['account', 'create'],
+      ['account', 'revoke'],
+      ['account', 'create'],
+    ])
     expect(readStoredToken(state)).toBe('dsh-home-hosted:recovered')
   })
 
@@ -230,9 +282,22 @@ describe('panel API token', () => {
     })
 
     expect(result.token).toBe('dsh-home-hosted:fresh-token')
-    expect(seen.map(args => args.slice(0, 2))).toEqual([['token', 'create'], ['token', 'revoke'], ['token', 'create']])
-    // The revoke names this plugin's own id and nothing else.
-    expect(seen[1]?.[2]).toBe(MANAGED_TOKEN_NAME)
+    /**
+     * The reclaim path clears both credential kinds for its own id **first**, unconditionally: a
+     * stale account can carry a hash the panel verifies against, and a token left by an older
+     * release is dead weight. Then the ordinary duplicate path runs, which clears the account once
+     * more before creating.
+     */
+    expect(seen.map(args => args.slice(0, 2))).toEqual([
+      ['account', 'revoke'],
+      ['token', 'revoke'],
+      ['account', 'create'],
+      ['account', 'revoke'],
+      ['account', 'create'],
+    ])
+    // Every revoke names this plugin's own id and nothing else.
+    for (const args of seen.filter(call => call[1] === 'revoke'))
+      expect(args[2]).toBe(MANAGED_TOKEN_NAME)
     expect(readStoredToken(state)).toBe('dsh-home-hosted:fresh-token')
   })
 
@@ -296,6 +361,69 @@ describe('panel API token', () => {
 })
 
 describe('reclaiming a refused panel token', () => {
+  /**
+   * The state a reclaim used to walk into, measured on home-hosted 0.20.2.
+   *
+   * `token revoke` and `token create` are separate CLI calls, and the running panel reads the file
+   * between them: it mirrors the token into `accounts[]` on read. A revoke-then-create therefore
+   * leaves BOTH `accounts[]` and `apiTokens[]` holding the id, with **different** hashes, because
+   * the account mirror was taken from the revoked token. `accountFromBearer` verifies against
+   * `accounts[]` only, so the fresh token is refused and the plugin reports
+   * `TOKEN_RECLAIM_UNVERIFIED` — forever, since every later reclaim repeats the same sequence.
+   *
+   * The repair that works is the one that makes the state unambiguous: revoke the *account* for
+   * this plugin's own id too, so nothing shadows the token that is about to be minted.
+   */
+  it('clears a shadowing account for its own id before minting again', async () => {
+    const { home, state } = dirs()
+    storeToken(state, 'stale-token')
+    const seen: string[][] = []
+    const result = await reclaimToken({
+      home,
+      stateDir: state,
+      exec: async (args) => {
+        seen.push(args)
+        if (args[1] === 'revoke')
+          return ok(JSON.stringify({ id: MANAGED_TOKEN_NAME, revoked: true }))
+        if (args[1] === 'create' && seen.filter(call => call[1] === 'create').length === 1)
+          return { ...ok(), code: 1, stderr: `a token named "${MANAGED_TOKEN_NAME}" already exists` }
+        return ok(mintedDocument('fresh-token'))
+      },
+    })
+
+    expect(result.token).toBe('dsh-home-hosted:fresh-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:fresh-token')
+    // Both credentials are cleared for this plugin's own id, and only ever for it.
+    expect(seen).toContainEqual(['account', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home])
+    expect(seen).toContainEqual(['token', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home])
+    // The account is cleared before the token, so no mirror can be taken of a half-cleared state.
+    expect(seen.findIndex(call => call[0] === 'account')).toBeLessThan(seen.findIndex(call => call[0] === 'token' && call[1] === 'revoke'))
+    for (const args of seen.filter(call => call[1] === 'revoke'))
+      expect(args[2]).toBe(MANAGED_TOKEN_NAME)
+  })
+
+  it('does not fail when the shadowing account is already gone', async () => {
+    const { home, state } = dirs()
+    storeToken(state, 'stale-token')
+    const result = await reclaimToken({
+      home,
+      stateDir: state,
+      exec: async (args) => {
+        // The clear runs first and finds nothing, which is the state it was aiming for.
+        if (args[0] === 'account' && args[1] === 'revoke')
+          return { ...ok(), code: 1, stderr: `no account with the id "${MANAGED_TOKEN_NAME}"` }
+        if (args[1] === 'revoke')
+          return ok(JSON.stringify({ id: MANAGED_TOKEN_NAME, revoked: true }))
+        // Then the create runs against a free id, so it succeeds on the first attempt.
+        return ok(mintedDocument('fresh-token'))
+      },
+    })
+
+    // An absent account is the state the clear was aiming for, not a reason to stop.
+    expect(result.token).toBe('dsh-home-hosted:fresh-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:fresh-token')
+  })
+
   it('mints a fresh one and stores it 0600, keeping the old value until it succeeds', async () => {
     const { home, state } = dirs()
     storeToken(state, 'old-token')
@@ -310,19 +438,24 @@ describe('reclaiming a refused panel token', () => {
   it('keeps the old token when the CLI refuses, so nothing is half-written', async () => {
     const { home, state } = dirs()
     storeToken(state, 'old-token')
-    let called = 0
+    const called: string[][] = []
     const result = await reclaimToken({
       home,
       stateDir: state,
-      exec: async () => {
-        called += 1
+      exec: async (args) => {
+        called.push(args)
         return { ...ok(), code: 1, stderr: 'token create refused' }
       },
     })
 
     expect(result.token).toBeNull()
     expect(result.detail).toContain('token create refused')
-    expect(called).toBe(1)
+    // Both clears are attempted first, then one create. Neither retries.
+    expect(called.map(args => args.slice(0, 2))).toEqual([
+      ['account', 'revoke'],
+      ['token', 'revoke'],
+      ['account', 'create'],
+    ])
     // Nothing was replaced, so the stored plaintext is still the panel's.
     expect(readStoredToken(state)).toBe('dsh-home-hosted:old-token')
   })
@@ -346,8 +479,10 @@ describe('reclaiming a refused panel token', () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     const order: string[] = []
-    const exec = async (): Promise<RunResult> => {
-      order.push('mint')
+    const exec = async (args: string[]): Promise<RunResult> => {
+      // Only the mint is counted: the account clear is a precondition, not part of the write.
+      if (args[0] === 'token')
+        order.push('mint')
       await gate
       return ok(mintedDocument())
     }
