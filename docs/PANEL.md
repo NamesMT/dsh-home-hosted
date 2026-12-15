@@ -123,6 +123,16 @@ screen with no way to pass it. So `PanelStatus.firstRunPassword` reads the same 
 session, no token and no answering panel, which is the point: a locked-out person is exactly when
 none of those are available.
 
+**The account id is shown beside it, because a password alone is not a way in.** The panel signs
+in with `{ id, secret }`, and one home holds several credentials at once — this plugin creates its
+own `dsh-home-hosted` account for API access — so a page showing only `hh` leaves a person to guess
+the id, and the nearest guess is the plugin's own account, which refuses that password. Measured on
+a live 0.20.2 panel: `default:hh` → **200**, `dsh-home-hosted:hh` → **401**. The id comes from the
+credential record itself (`accounts[].id`), falling back to `default` for the pre-0.15 top-level
+`password` shape that carries no id, since `migrateLegacyAccounts` files that one under `default`
+too. The id is not a secret — `account ls` prints it — so it is shown to the user *and* survives
+agent redaction, which withholds only the text.
+
 Two states, because the advice differs and only one is a password:
 
 - **`recorded`** — the text is on disk; the page shows it and says to change it under Global

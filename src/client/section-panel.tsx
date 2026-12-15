@@ -267,15 +267,24 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
             <Note tone="warn" title={t('panelFirstRunPasswordTitle')}>
               {panel.firstRunPassword.state === 'recorded'
                 ? (
-                    <>
-                      <p>{t('panelFirstRunPasswordBody')}</p>
-                      <CommandBox
-                        text={panel.firstRunPassword.password}
-                        copyLabel={t('copy')}
-                        copiedLabel={t('copied')}
-                      />
-                      <p>{t('panelFirstRunPasswordChange')}</p>
-                    </>
+                  <>
+                    <p>{t('panelFirstRunPasswordBody')}</p>
+                    {/*
+                      The account id, because a password is not a way in on its own. The panel signs
+                      in with `{ id, secret }` and one home holds several credentials — this plugin
+                      adds its own `dsh-home-hosted` account — so showing `hh` alone left someone to
+                      guess the id, and the nearest guess is the plugin's, which refuses it.
+                    */}
+                    <Spec label={t('panelFirstRunPasswordAccount')}>
+                      <Code>{panel.firstRunPassword.account}</Code>
+                    </Spec>
+                    <CommandBox
+                      text={panel.firstRunPassword.password}
+                      copyLabel={t('copy')}
+                      copiedLabel={t('copied')}
+                    />
+                    <p>{t('panelFirstRunPasswordChange', { account: panel.firstRunPassword.account })}</p>
+                  </>
                   )
                 : (
                     <>

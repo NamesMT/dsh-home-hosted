@@ -666,7 +666,7 @@ export class HomeHostedService extends Service {
       token,
       tokenVerified,
       ...(password.state === 'recorded' || password.state === 'unrecorded'
-        ? { firstRunPassword: password.state === 'recorded' ? { state: 'recorded' as const, password: password.password } : { state: 'unrecorded' as const } }
+        ? { firstRunPassword: password.state === 'recorded' ? { state: 'recorded' as const, account: password.account, password: password.password } : { state: 'unrecorded' as const } }
         : {}),
       detail: answered
         ? (token === 'enrolled'

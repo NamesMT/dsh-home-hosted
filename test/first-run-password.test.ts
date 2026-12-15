@@ -57,7 +57,9 @@ describe('the first-run password', () => {
   it('reads the text while the generated password is still in use', () => {
     // The real record shape, captured from a live 0.13.0 panel.
     const root = homeWith({ password: { algo: 'scrypt', salt: 'x', hash: 'y', isDefault: true, initial: 'ab12-cd34-ef56' } })
-    expect(firstRunPassword(root)).toEqual({ state: 'recorded', password: 'ab12-cd34-ef56' })
+    // `account` is what the page must show: `hh` alone is a password with no id, and the panel's
+    // credentials share one id namespace where guessing is wrong more often than right.
+    expect(firstRunPassword(root)).toEqual({ state: 'recorded', account: 'default', password: 'ab12-cd34-ef56' })
   })
 
   it('reports `unrecorded` when the text is gone, rather than a blank password', () => {
@@ -82,7 +84,7 @@ describe('the first-run password', () => {
    */
   it('recovers the legacy `hh` from a pre-0.12 home', () => {
     const record = passwordRecord('hh', { isDefault: true, initial: false })
-    expect(firstRunPassword(homeWith({ password: record }))).toEqual({ state: 'recorded', password: 'hh' })
+    expect(firstRunPassword(homeWith({ password: record }))).toEqual({ state: 'recorded', account: 'default', password: 'hh' })
     // And a hash of something else with no text is genuinely unrecorded.
     const other = passwordRecord('a-password-nobody-kept', { isDefault: true, initial: false })
     expect(firstRunPassword(homeWith({ password: other }))).toEqual({ state: 'unrecorded' })
@@ -106,7 +108,7 @@ describe('the first-run password', () => {
       password: null,
       accounts: [{ id: 'default', isDefault: true, initial: 'a1b2-c3d4-e5f6', enabled: true }],
     })
-    expect(firstRunPassword(root)).toEqual({ state: 'recorded', password: 'a1b2-c3d4-e5f6' })
+    expect(firstRunPassword(root)).toEqual({ state: 'recorded', account: 'default', password: 'a1b2-c3d4-e5f6' })
   })
 
   it('prefers the account the panel flags over a stale `password` record', () => {
@@ -115,7 +117,7 @@ describe('the first-run password', () => {
       password: { isDefault: true, initial: 'legacy-one' },
       accounts: [{ id: 'default', isDefault: true, initial: 'account-one', enabled: true }],
     })
-    expect(firstRunPassword(root)).toEqual({ state: 'recorded', password: 'account-one' })
+    expect(firstRunPassword(root)).toEqual({ state: 'recorded', account: 'default', password: 'account-one' })
   })
 
   it('reports `own` from the accounts[] shape once a person sets their own secret', () => {
@@ -126,7 +128,7 @@ describe('the first-run password', () => {
 
   it('recovers the legacy `hh` from an accounts[] record, verifying the hash', () => {
     const record = { ...passwordRecord('hh'), id: 'default', isDefault: true, enabled: true }
-    expect(firstRunPassword(homeWith({ accounts: [record] }))).toEqual({ state: 'recorded', password: 'hh' })
+    expect(firstRunPassword(homeWith({ accounts: [record] }))).toEqual({ state: 'recorded', account: 'default', password: 'hh' })
     // A record whose hash is not `hh` proves nothing and must not claim it.
     const other = { ...passwordRecord('something-else'), id: 'default', isDefault: true, enabled: true }
     expect(firstRunPassword(homeWith({ accounts: [other] }))).toEqual({ state: 'unrecorded' })

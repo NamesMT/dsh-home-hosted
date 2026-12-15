@@ -377,13 +377,18 @@ export interface PanelStatus {
 /**
  * What `get /api/auth/session` cannot tell a client, read from disk instead.
  *
- * `recorded` carries the text; `unrecorded` means the generated password is still in use but its
- * text is gone (a `global:secrets` restore carries the hash, not always the text), so nobody can
- * read it back and the page must not offer an empty field for it. That case gets a button that
- * runs the panel's own `set-password` (`panel.resetPassword`) instead of a command to copy.
+ * `recorded` carries the text **and the account id it belongs to**. The id is not decoration: the
+ * panel signs in with `{ id, secret }`, and one home can hold several credentials — this plugin
+ * adds its own `dsh-home-hosted` account — so a password shown alone invites a wrong guess at
+ * which account to use.
+ *
+ * `unrecorded` means the generated password is still in use but its text is gone (a
+ * `global:secrets` restore carries the hash, not always the text), so nobody can read it back and
+ * the page must not offer an empty field for it. That case gets a button that runs the panel's own
+ * `account reset` (`panel.resetPassword`) instead of a command to copy.
  */
 export type FirstRunPasswordView =
-  | { state: 'recorded', password: string }
+  | { state: 'recorded', account: string, password: string }
   | { state: 'unrecorded' }
 
 /**

@@ -969,6 +969,18 @@ describe('what an agent may see of the panel password', () => {
     expect(seen.panel.home).toBe('/h')
   })
 
+  /**
+   * The account id is **not** a secret — `account ls` prints it to anyone — and an agent advising a
+   * locked-out person needs it to say which account to sign in as. Only the text is withheld.
+   */
+  it('keeps the account id, which is not a secret', () => {
+    const seen = redactForAgent({ panel: { firstRunPassword: { state: 'recorded', account: 'default', password: 'ab12-cd34-ef56' } } }) as {
+      panel: { firstRunPassword: Record<string, unknown> }
+    }
+    expect(JSON.stringify(seen)).not.toContain('ab12-cd34-ef56')
+    expect(seen.panel.firstRunPassword).toEqual({ state: 'recorded', account: 'default' })
+  })
+
   it('leaves the unrecorded state, which carries no secret', () => {
     const seen = redactForAgent({ panel: { firstRunPassword: { state: 'unrecorded' } } }) as {
       panel: { firstRunPassword: Record<string, unknown> }

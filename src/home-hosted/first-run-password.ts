@@ -35,9 +35,17 @@ import { scryptSync, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import { secretsFile } from './layout.js'
 
-/** What the first-run password is, as this machine can report it. */
+/**
+ * What the first-run password is, as this machine can report it.
+ *
+ * `recorded` carries the **account id** as well as the text. A password alone is not a way in: the
+ * panel signs in with `{ id, secret }`, and a home can hold several credentials at once — this very
+ * plugin adds one for its own API access. Showing only `hh` left a person to guess the id, and the
+ * nearest guess is the plugin's own `dsh-home-hosted`, which refuses it. The id is not a secret
+ * (it is what `account ls` prints), so reporting it costs nothing.
+ */
 export type FirstRunPassword =
-  | { state: 'recorded', password: string }
+  | { state: 'recorded', account: string, password: string }
   | { state: 'unrecorded' }
   | { state: 'own' }
   /** The file is missing or unreadable — a panel that never started, or a foreign root. */
@@ -62,6 +70,7 @@ interface SecretRecord {
   cost?: unknown
   isDefault?: unknown
   initial?: unknown
+  id?: unknown
 }
 
 /**
@@ -116,12 +125,19 @@ export function firstRunPassword(home: string): FirstRunPassword {
   // `isDefault` goes false and any stored text is history, not something to show.
   if (password.isDefault !== true)
     return { state: 'own' }
+  /**
+   * The panel's boot account is `default`; a pre-0.15 home kept the same credential in a top-level
+   * `password` object with no id at all, and `migrateLegacyAccounts` files it under `default` too.
+   * So `default` is the right fallback — it is what the panel will accept, measured on a live
+   * 0.20.2 root where `POST /api/auth/login {"id":"default","secret":"hh"}` answers 200.
+   */
+  const account = typeof password.id === 'string' && password.id.length > 0 ? password.id : 'default'
   const initial = password.initial
   // The panel's own order: the stored text first, then the legacy constant, verified.
   if (typeof initial === 'string' && initial.length > 0)
-    return { state: 'recorded', password: initial }
+    return { state: 'recorded', account, password: initial }
   if (verifies(LEGACY_DEFAULT_PASSWORD, password))
-    return { state: 'recorded', password: LEGACY_DEFAULT_PASSWORD }
+    return { state: 'recorded', account, password: LEGACY_DEFAULT_PASSWORD }
   return { state: 'unrecorded' }
 }
 
