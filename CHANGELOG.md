@@ -1,6 +1,48 @@
 # Changelog
 
 
+## v0.12.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.11.1...v0.12.0)
+
+### 🚀 Enhancements
+
+- **skills:** Reach agents outside dsh with the panel's agent skill ([b08eb36](https://github.com/NamesMT/dsh-home-hosted/commit/b08eb36))
+- **tools:** ⚠️  Ticked means auto-approved, and the entry schema names no fields ([cf3a650](https://github.com/NamesMT/dsh-home-hosted/commit/cf3a650))
+- ⚠️  Two thin agent tools, a dsh-only skill, and a chosen panel root ([055c5c8](https://github.com/NamesMT/dsh-home-hosted/commit/055c5c8))
+
+### 🩹 Fixes
+
+- **skills:** Tell the panel CLI which home to write the skill into ([6342259](https://github.com/NamesMT/dsh-home-hosted/commit/6342259))
+- Raise the supported floor, and close the gaps an independent review found ([cb27ca2](https://github.com/NamesMT/dsh-home-hosted/commit/cb27ca2))
+- **token:** Mint the plugin's own token beside a person's account ([f7bd947](https://github.com/NamesMT/dsh-home-hosted/commit/f7bd947))
+- **tools:** Gate show/edit/rm/workspace, and never read a server's --home as a panel's ([7978fd6](https://github.com/NamesMT/dsh-home-hosted/commit/7978fd6))
+
+### 📖 Documentation
+
+- **package:** Lead with continuity, not with creation ([874b3b2](https://github.com/NamesMT/dsh-home-hosted/commit/874b3b2))
+- **readme:** Name the panel CLI a working agent skill needs ([0d25f74](https://github.com/NamesMT/dsh-home-hosted/commit/0d25f74))
+- State rules, not the history of how each one was learned ([fab59f6](https://github.com/NamesMT/dsh-home-hosted/commit/fab59f6))
+
+### 🏡 Chore
+
+- **deps:** ⚠️  Pin home-hosted ^0.21.0 ([bc18713](https://github.com/NamesMT/dsh-home-hosted/commit/bc18713))
+
+### ✅ Tests
+
+- **skills:** Pin the words the skill section shows ([1b7b7a0](https://github.com/NamesMT/dsh-home-hosted/commit/1b7b7a0))
+- **settings:** Restore the manageDsh migration cases, and say what the skill install does ([2cc4688](https://github.com/NamesMT/dsh-home-hosted/commit/2cc4688))
+
+#### ⚠️ Breaking Changes
+
+- **tools:** ⚠️  Ticked means auto-approved, and the entry schema names no fields ([cf3a650](https://github.com/NamesMT/dsh-home-hosted/commit/cf3a650))
+- ⚠️  Two thin agent tools, a dsh-only skill, and a chosen panel root ([055c5c8](https://github.com/NamesMT/dsh-home-hosted/commit/055c5c8))
+- **deps:** ⚠️  Pin home-hosted ^0.21.0 ([bc18713](https://github.com/NamesMT/dsh-home-hosted/commit/bc18713))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.11.1
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.11.0...v0.11.1)
