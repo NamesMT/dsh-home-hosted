@@ -1,6 +1,35 @@
 # Changelog
 
 
+## v0.10.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.9.15...v0.10.0)
+
+### 🚀 Enhancements
+
+- **auth:** ⚠️  Enrol through token create, and reset the right account ([dc67a00](https://github.com/NamesMT/dsh-home-hosted/commit/dc67a00))
+- **media:** Generate the README's GIF from the page's own shapes ([75c4fe9](https://github.com/NamesMT/dsh-home-hosted/commit/75c4fe9))
+
+### 🩹 Fixes
+
+- **auth:** Never revoke a credential this plugin cannot claim ([55c7cc5](https://github.com/NamesMT/dsh-home-hosted/commit/55c7cc5))
+
+### 💅 Refactors
+
+- **auth:** Drop the dead generator and restate the CLI executor once ([4c58e68](https://github.com/NamesMT/dsh-home-hosted/commit/4c58e68))
+
+### 📖 Documentation
+
+- Record what home-hosted 0.20.0 moved and what it did not ([8d48a05](https://github.com/NamesMT/dsh-home-hosted/commit/8d48a05))
+
+#### ⚠️ Breaking Changes
+
+- **auth:** ⚠️  Enrol through token create, and reset the right account ([dc67a00](https://github.com/NamesMT/dsh-home-hosted/commit/dc67a00))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.9.15
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.9.14...v0.9.15)
