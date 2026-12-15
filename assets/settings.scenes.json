@@ -1,0 +1,31 @@
+{
+  "note": "Generated beside assets/settings.gif by scripts/render-media.mjs. Captions are checked in CI.",
+  "width": 984,
+  "height": 613,
+  "scenes": [
+    {
+      "caption": "Where the panel is: port, URL, and the pinned version"
+    },
+    {
+      "caption": "Panel: the CLI that runs it, pinned or global"
+    },
+    {
+      "caption": "The port the panel holds, and when it may change"
+    },
+    {
+      "caption": "Runtime details: where $HHOSTED_HOME points"
+    },
+    {
+      "caption": "Three facts first: the panel, autostart, the dsh entry"
+    },
+    {
+      "caption": "Servers: the entries the panel supervises"
+    },
+    {
+      "caption": "Each entry expands to its configuration and raw config"
+    },
+    {
+      "caption": "Home Hosted, under Settings"
+    }
+  ]
+}

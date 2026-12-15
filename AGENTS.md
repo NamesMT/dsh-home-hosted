@@ -41,6 +41,7 @@ of them. Depth goes behind a pointer, never pasted twice.
 
 ```sh
 pnpm typecheck && pnpm test && pnpm build   # what CI runs (Linux)
+pnpm media                                  # regenerate assets/settings.gif (+ its scene manifest)
 pnpm build:host | pnpm build:client         # one half at a time
 pnpm exec vitest run test/client -t <name>  # focused run
 gh workflow run release.yml -f version=0.4.0 # release; see Releasing
@@ -211,6 +212,12 @@ nobody reads is worse than a long file.
 
 - **Concise first read**, depth behind collapsible `<details>` spoilers, and **visuals for skimmers** —
   this repo's media is `assets/` (referenced by raw GitHub URL so it renders on npm too).
+- **The README's GIF is generated, never captured by hand.** `pnpm media` (`scripts/render-media.mjs`)
+  draws each scene from the plugin's own status/candidate/entry shapes in DSH's palette, rasterizes
+  it, and assembles `assets/settings.gif` plus `assets/settings.scenes.json`. CI runs it with
+  `--check` and fails when the committed media disagrees with the source. Change a scene or a caption
+  and re-run it in the same commit; the alt text calls it an illustration, so do not describe it as a
+  screenshot.
 - **Docs ship with the change.** A user-visible change updates the docs describing it in the *same
   commit*. A stale doc is a bug like stale code.
 - **A user-facing change also lands in `.agentDocs/` when it changes a rule or a trap** — but keep the
