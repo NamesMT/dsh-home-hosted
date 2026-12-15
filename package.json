@@ -1,7 +1,7 @@
 {
   "name": "dsh-home-hosted",
   "version": "0.11.1",
-  "description": "DeepSeek Harness (dsh) plugin: prompt your home servers into existence through home-hosted — Gitea, Jellyfin, anything — and manage the panel, the entries and boot autostart from dsh.",
+  "description": "DeepSeek Harness (dsh) plugin for home-hosted: your agents create, start and repair this machine's servers, and a fresh session from any agent finds the same ones running.",
   "type": "module",
   "license": "MIT",
   "publishConfig": {
@@ -35,7 +35,11 @@
     "homelab",
     "agent-tools",
     "cordis",
-    "typescript"
+    "typescript",
+    "ai-agents",
+    "agent-skills",
+    "coding-agent",
+    "agent-tooling"
   ],
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
