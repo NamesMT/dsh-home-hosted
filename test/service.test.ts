@@ -86,8 +86,8 @@ async function harness(options: {
   panel?: StubPanel
   panelVersion?: string
   cli?: string
-  /** Called with each plaintext the CLI is handed, as a real `set-token` would
-   *  enrol its hash: the stub panel then accepts that token. */
+  /** Called with the plaintext `token create --json` prints, as the real CLI would mint it:
+   *  the stub panel then accepts that token. */
   onEnroll?: (token: string) => void
   /** Replaces the default CLI seam; `null` runs the resolved CLI for real. */
   execCli?: ((args: string[], env: Record<string, string | undefined>) => Promise<RunResult>) | null
@@ -173,13 +173,27 @@ async function harness(options: {
     bootPlatform: options.bootPlatform,
     execCli: options.execCli === null ? undefined : options.execCli ?? (async (args, env): Promise<RunResult> => {
       cliCalls.push({ args, env })
-      if (env.HHOSTED_TOKEN === undefined)
+      // The one CLI shape this fake answers with a credential. Since home-hosted 0.20.0 that is
+      // `token create --json` (returning `{ id, token }` on stdout), not `set-token` with the
+      // plaintext in `HHOSTED_TOKEN` — that command and variable were removed.
+      const minting = args[0] === 'token' && args[1] === 'create'
+      if (!minting) {
         writeJsonFile(secretsFile(home), { version: 2 })
-      else
-        writeJsonFile(secretsFile(home), { version: 2, apiToken: { hint: 'abcd', hash: 'x' } })
-      if (env.HHOSTED_TOKEN !== undefined)
-        options.onEnroll?.(env.HHOSTED_TOKEN)
-      return { command: fakeCli, args, code: 0, signal: null, stdout: '', stderr: '', timedOut: false, error: null }
+        return { command: fakeCli, args, code: 0, signal: null, stdout: '', stderr: '', timedOut: false, error: null }
+      }
+      const minted = `minted-${cliCalls.length}`
+      writeJsonFile(secretsFile(home), { version: 2, accounts: [{ id: 'dsh-home-hosted', enabled: true }] })
+      options.onEnroll?.(minted)
+      return {
+        command: fakeCli,
+        args,
+        code: 0,
+        signal: null,
+        stdout: JSON.stringify({ id: 'dsh-home-hosted', name: 'dsh-home-hosted', scopes: [], token: minted }),
+        stderr: '',
+        timedOut: false,
+        error: null,
+      }
     }),
   })
 
@@ -530,7 +544,9 @@ describe('home-hosted service', () => {
     expect(listed.map(entry => [entry.id, entry.status])).toEqual([['web', 'running']])
     // The token was enrolled through the CLI against that state root, and kept
     // under its own slot, not the managed panel's.
-    expect(cliCalls[0]?.args).toEqual(['--home', other, 'set-token'])
+    // Minted through the CLI against that state root (0.20: `token create --json`).
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
+    expect(cliCalls[0]?.args).toContain(other)
     expect(readStoredToken(path.join(path.dirname(home), 'state'), tokenSlot(other))).not.toBeNull()
     expect(fs.existsSync(path.join(path.dirname(home), 'state', 'panel-token'))).toBe(false)
   })
@@ -615,7 +631,8 @@ describe('home-hosted service', () => {
 
     // The token was minted once, through the CLI, and never sent to the browser.
     expect(cliCalls).toHaveLength(1)
-    expect(cliCalls[0]?.args).toEqual(['--home', path.join(scratch!.path, 'home'), 'set-token'])
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
+    expect(cliCalls[0]?.args).toContain(path.join(scratch!.path, 'home'))
   })
 
   it('detects drift after someone edits the entry by hand', async () => {
@@ -1949,9 +1966,10 @@ describe('reclaiming the panel token', () => {
     const minted = readStoredToken(state)
     expect(minted).not.toBeNull()
     expect(minted).not.toBe('old-refused-token')
-    // One write replaces the hash the panel refuses.
-    expect(cliCalls.map(call => call.args)).toEqual([['--home', home, 'set-token']])
-    expect(cliCalls[0]?.env.HHOSTED_TOKEN).toBe(minted)
+    // One mint replaces the hash the panel refuses (0.20: `token create --json`).
+    expect(cliCalls).toHaveLength(1)
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
+    expect(cliCalls[0]?.args).toContain(home)
 
     // The panel refused the old token and now accepts the new one: a real write lands.
     expect(panel.requests.some(request => request.path === '/api/servers' && !request.authorized)).toBe(true)
@@ -1963,14 +1981,16 @@ describe('reclaiming the panel token', () => {
   it('clears a foreign token home-hosted already holds, and ends with a working one', async () => {
     const panel = await withPanel({ acceptAnyToken: false })
     const { home, state, service, cliCalls } = await harness({ panel, onEnroll: token => { panel.token = token } })
-    // home-hosted holds a hash this plugin never had, and the stored plaintext is stale.
-    writeJsonFile(secretsFile(home), { version: 2, apiToken: { hint: 'ffff', hash: 'foreign' } })
+    // home-hosted holds a credential this plugin never had, and the stored plaintext is stale.
+    // 0.20 keeps credentials in `accounts[]`; `apiToken` is only the pre-0.20 shape, migrated on read.
+    writeJsonFile(secretsFile(home), { version: 2, accounts: [{ id: 'foreign', enabled: true }] })
     storeToken(state, 'stale-token')
 
     expect((await service.status()).panel.token).toBe('stale')
 
     const status = await service.call('panel.reclaimToken', {}) as HomeHostedStatus
-    expect(cliCalls[0]?.args).toEqual(['--home', home, 'set-token'])
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
+    expect(cliCalls[0]?.args).toContain(home)
     expect(status.panel.token).toBe('enrolled')
     expect(status.panel.tokenVerified).toBe(true)
     expect(status.panel.writeVia).toBe('api')
@@ -1981,14 +2001,14 @@ describe('reclaiming the panel token', () => {
     const { state, service } = await harness({
       panel,
       execCli: async (args): Promise<RunResult> => ({
-        command: 'home-hosted', args, code: 1, signal: null, stdout: '', stderr: 'set-token refused', timedOut: false, error: null,
+        command: 'home-hosted', args, code: 1, signal: null, stdout: '', stderr: 'token create refused', timedOut: false, error: null,
       }),
     })
     storeToken(state, 'stale-token')
 
     await expect(service.call('panel.reclaimToken', {})).rejects.toMatchObject({
       code: 'TOKEN_RECLAIM_FAILED',
-      message: expect.stringContaining('set-token refused'),
+      message: expect.stringContaining('token create refused'),
     })
     expect(readStoredToken(state)).toBe('stale-token')
   })

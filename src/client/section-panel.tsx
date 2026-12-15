@@ -284,8 +284,10 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
                         The advice must be something the person can *do*. Telling a Desktop user to
                         run a CLI command was wrong twice over: the panel is started by this plugin
                         so there is no terminal in front of them, and the command named was
-                        `account reset`, which this release does not have (`set-password` is the
-                        one). So the button runs it, with a generated password.
+                        `account reset`, which the release of the time did not have (`set-password`
+                        was the one). So the button runs it, with a generated secret. As of
+                        home-hosted 0.20.0 that is now `account reset`, this time aimed at the
+                        person's own account by id — never at the plugin's API token.
                       */}
                       <div className="hh-note-actions">
                         <Button

@@ -1,13 +1,26 @@
 /**
- * Setting a new panel password from the page.
+ * Resetting a locked-out person's way into the panel.
  *
  * This is the locked-out recovery path, so the properties that matter are the ones a failure
- * would defeat: the value must not be predictable, must not appear in a process list, and a
- * refused run must be reported rather than silently looking like success.
+ * would defeat: the value must not be predictable, must not appear in a process list, a refused
+ * run must be reported rather than silently looking like success — and, since home-hosted 0.20.0,
+ * the reset must never land on the plugin's own API token.
  */
-import { describe, expect, it } from 'vitest'
-import { generatePassword, resetPanelPassword } from '../src/home-hosted/panel-password.js'
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { DEFAULT_ACCOUNT_ID, defaultAccountId, generatePassword, resetPanelPassword } from '../src/home-hosted/panel-password.js'
+import { secretsFile } from '../src/home-hosted/layout.js'
+import { tempDir, writeJsonFile } from './helpers/temp.js'
+import type { TempDir } from './helpers/temp.js'
 import type { RunResult } from '../src/util/exec.js'
+
+let scratch: TempDir | null = null
+
+afterEach(() => {
+  scratch?.cleanup()
+  scratch = null
+})
 
 /** A CLI that records what it was asked and answers `code`. */
 function fakeCli(code = 0, stdout = '', stderr = '') {
@@ -19,11 +32,20 @@ function fakeCli(code = 0, stdout = '', stderr = '') {
   return { calls, exec }
 }
 
-describe('the generated password', () => {
+const SHAPE = /^[abcdefghjkmnpqrstuvwxyz23456789]{4}(-[abcdefghjkmnpqrstuvwxyz23456789]{4}){3}$/
+
+describe('the generated secret', () => {
   it('matches the panel\'s own alphabet and shape', () => {
-    // 4-4-4 over an alphabet with no 0/1/l/o, so it can be read off a screen and retyped.
+    // 4-4-4-4 over an alphabet with no 0/1/l/o, so it can be read off a screen and retyped.
     for (let index = 0; index < 20; index += 1)
-      expect(generatePassword()).toMatch(/^[abcdefghjkmnpqrstuvwxyz23456789]{4}-[abcdefghjkmnpqrstuvwxyz23456789]{4}-[abcdefghjkmnpqrstuvwxyz23456789]{4}$/)
+      expect(generatePassword()).toMatch(SHAPE)
+  })
+
+  it('clears the panel\'s 12-character exposure bar, so a reset never blocks a bind', () => {
+    // 16 symbols plus three dashes: a panel bound beyond loopback refuses a secret under 12
+    // characters, and a recovery that left it unable to bind would be its own lockout.
+    expect(generatePassword().replace(/-/g, '')).toHaveLength(16)
+    expect(generatePassword().length).toBeGreaterThan(12)
   })
 
   it('does not repeat itself', () => {
@@ -33,41 +55,89 @@ describe('the generated password', () => {
 
   it('is derived from the bytes it is given, so a weak source cannot be assumed away', () => {
     // All-zero bytes map to the first symbol of the alphabet: the mapping is total, not sparse.
-    expect(generatePassword(Buffer.alloc(12))).toBe('aaaa-aaaa-aaaa')
+    expect(generatePassword(Buffer.alloc(16))).toBe('aaaa-aaaa-aaaa-aaaa')
   })
 })
 
-describe('resetting the panel password', () => {
-  it('runs the panel\'s own set-password and returns the value once', async () => {
+describe('choosing the account to reset', () => {
+  function homeWith(secrets: unknown): string {
+    scratch = tempDir()
+    if (secrets !== undefined)
+      writeJsonFile(secretsFile(scratch.path), secrets)
+    return scratch.path
+  }
+
+  it('picks the account the panel flags as its boot-generated default', () => {
+    const home = homeWith({ accounts: [
+      { id: 'admin', isDefault: false },
+      { id: 'home-owner', isDefault: true },
+    ] })
+    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe('home-owner')
+  })
+
+  /**
+   * The defect this function exists to prevent. `account reset` with no id picks
+   * `recoveryTarget`: the highest-ranked `admin` account, where an enabled all-workspaces one
+   * ranks first. The plugin's own token is exactly that shape, so leaving the choice to the CLI
+   * reset the *plugin's* credential and reported success — locking the plugin out of the panel
+   * it manages while the person it meant to help stayed locked out too.
+   */
+  it('never returns the plugin\'s own token account, even when the panel flags it default', () => {
+    const home = homeWith({ accounts: [{ id: 'dsh-home-hosted', isDefault: true }] })
+    expect(defaultAccountId(home, 'dsh-home-hosted')).not.toBe('dsh-home-hosted')
+    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe(DEFAULT_ACCOUNT_ID)
+  })
+
+  it('falls back to the id the panel gives a pre-0.15 home\'s migrated password', () => {
+    // A pre-0.15 file has no `accounts` at all: the panel migrates its `password` into an
+    // account named `default` on read, so that is the id a reset must name.
+    const home = homeWith({ password: { algo: 'scrypt', hash: 'x', salt: 'y', keylen: 64, isDefault: true } })
+    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe('default')
+  })
+
+  it('falls back rather than throwing when the secrets file is missing or unreadable', () => {
+    expect(defaultAccountId(homeWith(undefined), 'dsh-home-hosted')).toBe('default')
+    scratch = tempDir()
+    fs.mkdirSync(path.dirname(secretsFile(scratch.path)), { recursive: true })
+    fs.writeFileSync(secretsFile(scratch.path), '{ not json', 'utf8')
+    expect(defaultAccountId(scratch.path, 'dsh-home-hosted')).toBe('default')
+  })
+})
+
+describe('resetting an account secret', () => {
+  it('runs the panel\'s own account reset on the named account, and returns the value once', async () => {
     const cli = fakeCli()
-    const result = await resetPanelPassword({ home: '/roots/panel', exec: cli.exec })
+    const result = await resetPanelPassword({ home: '/roots/panel', accountId: 'home-owner', exec: cli.exec })
     expect(result.ok).toBe(true)
+    expect(result.accountId).toBe('home-owner')
     expect(cli.calls).toHaveLength(1)
-    // `set-password` — the command the pinned release actually has. `account reset` does not
-    // exist there, which is why the page may never tell a person to run one.
-    expect(cli.calls[0]!.args.slice(0, 1)).toEqual(['set-password'])
+    // `account reset <id>` — the command the pinned release has. `set-password` was removed in
+    // 0.20.0, which is why the page may never tell a person to run one.
+    expect(cli.calls[0]!.args.slice(0, 2)).toEqual(['account', 'reset'])
+    expect(cli.calls[0]!.args[2], 'the account is always named, never left to recoveryTarget').toBe('home-owner')
     expect(cli.calls[0]!.args).toContain('--home')
     expect(cli.calls[0]!.args).toContain('/roots/panel')
     // The secret goes through the environment, never argv: argv is visible in a process list.
-    expect(cli.calls[0]!.env.HHOSTED_PASSWORD).toBe(result.password)
+    expect(cli.calls[0]!.env.HHOSTED_SECRET).toBe(result.password)
+    expect(cli.calls[0]!.env.HHOSTED_HOME).toBe('/roots/panel')
     expect(cli.calls[0]!.args.join(' ')).not.toContain(result.password!)
   })
 
   it('reports the CLI\'s own refusal instead of claiming success', async () => {
-    const cli = fakeCli(1, '', 'the password is too short')
-    const result = await resetPanelPassword({ home: '/h', exec: cli.exec })
+    const cli = fakeCli(1, '', 'no account with the id "home-owner"')
+    const result = await resetPanelPassword({ home: '/h', accountId: 'home-owner', exec: cli.exec })
     expect(result.ok).toBe(false)
-    // No password is handed back for a run that did not set one, or the page would show a value
+    // No secret is handed back for a run that did not set one, or the page would show a value
     // that does not work.
     expect(result.password).toBeNull()
-    expect(result.detail).toContain('too short')
+    expect(result.detail).toContain('no account with the id')
   })
 
   it('says which command failed when the CLI answers nothing at all', async () => {
     const cli = fakeCli(127)
-    const result = await resetPanelPassword({ home: '/h', exec: cli.exec })
+    const result = await resetPanelPassword({ home: '/h', accountId: 'default', exec: cli.exec })
     expect(result.ok).toBe(false)
-    expect(result.detail).toContain('set-password')
+    expect(result.detail).toContain('account reset')
     expect(result.detail).toContain('127')
   })
 })

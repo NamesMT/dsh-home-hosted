@@ -2,8 +2,10 @@
  * The panel's first-run password, read from the root's own secrets file.
  *
  * A fresh home-hosted home does **not** ship a guessable default: `up` generates a random
- * password, prints it once, and stores the text in `.hh/.control-secrets.json` (0600) so
- * `home-hosted status` can keep reporting it until one is set. That is the whole design —
+ * secret, prints it once, and stores the text in `.hh/.control-secrets.json` (0600) so
+ * `home-hosted status` can keep reporting it until one is set. Since 0.15.0 that text lives in
+ * `accounts[]` as the account flagged `isDefault`, and 0.20.0 nulls the old top-level `password`
+ * on every write — so both shapes are read here, and the account list is the authority. That is the whole design —
  * and on Desktop it breaks, because this plugin starts the panel as a managed entry and the
  * one printed line goes into a console file nobody is shown. A person then meets a login
  * screen they cannot pass.
@@ -51,7 +53,7 @@ export type FirstRunPassword =
  */
 const LEGACY_DEFAULT_PASSWORD = 'hh'
 
-/** The fields this needs from the panel's `PasswordRecord`. */
+/** The fields this needs from the panel's credential record, whichever shape carries it. */
 interface SecretRecord {
   algo?: unknown
   salt?: unknown
@@ -103,10 +105,13 @@ export function firstRunPassword(home: string): FirstRunPassword {
   }
   if (raw === null || typeof raw !== 'object')
     return { state: 'unknown' }
-  const record = (raw as { password?: unknown }).password
-  if (record === null || typeof record !== 'object')
+  const record = credentialRecord(raw as { accounts?: unknown, password?: unknown })
+  if (record === null)
     return { state: 'unknown' }
-  const password = record as SecretRecord
+  // Accounts present, none flagged: the person's own credential is in use.
+  if (record === 'own')
+    return { state: 'own' }
+  const password = record
   // Only while the generated password is still the one in use. Once a person sets their own,
   // `isDefault` goes false and any stored text is history, not something to show.
   if (password.isDefault !== true)
@@ -118,4 +123,33 @@ export function firstRunPassword(home: string): FirstRunPassword {
   if (verifies(LEGACY_DEFAULT_PASSWORD, password))
     return { state: 'recorded', password: LEGACY_DEFAULT_PASSWORD }
   return { state: 'unrecorded' }
+}
+
+/**
+ * The record holding the panel's boot-generated secret, whichever release wrote it.
+ *
+ * home-hosted 0.15.0 moved this from a top-level `password` object into the credential list as
+ * `accounts[{ id, isDefault, initial, … }]`, and 0.20.0's `writeAccounts` **nulls `password` on
+ * every write**. A reader that only looked at `password` therefore answered `unknown` for every
+ * 0.20 home — a silent loss of the one thing this module exists to show, on the release this
+ * plugin now pins.
+ *
+ * Measured on a fresh 0.20.2 root: `password: null` and exactly one account,
+ * `{ id: "default", isDefault: true, initial: "<14 chars>", enabled: true }`.
+ *
+ * **Accounts that exist with none flagged is `own`, not `unknown`.** The flag means "this account
+ * still holds the boot-generated secret"; a home whose credentials are all person-made has no
+ * such account, and reporting `unknown` there would tell someone their own working password is
+ * unreadable. Only a file with no credential record at all is unknown.
+ */
+function credentialRecord(raw: { accounts?: unknown, password?: unknown }): SecretRecord | 'own' | null {
+  const accounts = Array.isArray(raw.accounts) ? raw.accounts.filter(entry => typeof entry === 'object' && entry !== null) : []
+  const flagged = accounts.find(entry => (entry as SecretRecord).isDefault === true)
+  if (flagged !== undefined)
+    return flagged as SecretRecord
+  // An accounts list that is present but flags nothing: every credential here is a person's own.
+  if (accounts.length > 0)
+    return 'own'
+  const legacy = raw.password
+  return legacy !== null && typeof legacy === 'object' ? (legacy as SecretRecord) : null
 }

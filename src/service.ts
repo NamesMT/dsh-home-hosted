@@ -37,9 +37,9 @@ import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
 import { PanelClient, PanelError, probeToken, verifyToken } from './home-hosted/panel.js'
 import { readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
 import { firstRunPassword } from './home-hosted/first-run-password.js'
-import { resetPanelPassword } from './home-hosted/panel-password.js'
+import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
-import { apiTokenEnrolled, ensureToken, readStoredToken, reclaimToken, tokenSlot } from './home-hosted/token.js'
+import { credentialEnrolled, ensureToken, MANAGED_TOKEN_NAME, readStoredToken, reclaimToken, tokenSlot } from './home-hosted/token.js'
 import type { SettingsStore } from './settings.js'
 import { bootUnitName, dshHome } from './util/paths.js'
 import type { RunResult } from './util/exec.js'
@@ -354,7 +354,7 @@ export class HomeHostedService extends Service {
     if (stored !== null && await verifyToken(runtime.url, stored))
       return new PanelClient({ baseUrl: runtime.url, token: stored, workspace: this.managedWorkspace() })
 
-    const enrolled = stored !== null || apiTokenEnrolled(home)
+    const enrolled = stored !== null || credentialEnrolled(home)
       ? await reclaimToken({ home, stateDir: this.options.stateDir, exec, slot })
       : await ensureToken({ home, stateDir: this.options.stateDir, exec, slot })
     if (enrolled.token === null)
@@ -603,7 +603,7 @@ export class HomeHostedService extends Service {
   async panelStatus(): Promise<PanelStatus> {
     const runtime = this.runtime()
     const stored = readStoredToken(this.options.stateDir)
-    const enrolledOnDisk = apiTokenEnrolled(this.options.home)
+    const enrolledOnDisk = credentialEnrolled(this.options.home)
     // The panel is judged by whether it *answers*, never by whether its pid exists: the OS
     // recycles pids, so a live one is not an identity (home-hosted 0.7.20 fixes the same class).
     // A dead pid is only ever a fallback for something too wedged to answer, and the page
@@ -2285,11 +2285,20 @@ export class HomeHostedService extends Service {
       case 'panel.reclaimToken':
         return await this.reclaimPanelToken()
 
-      // The locked-out recovery path: the panel's own `set-password`, so a person who cannot
-      // sign in does not also need a terminal. Returns the new password once.
+      /**
+       * The locked-out recovery path: the panel's own `account reset`, so a person who cannot
+       * sign in does not also need a terminal. Returns the new secret once.
+       *
+       * The account is named explicitly and never left to the CLI's `recoveryTarget`. That
+       * target picks the highest-ranked `admin` account, and this plugin's own API token is
+       * exactly that shape — enabled, admin, all workspaces — so a bare `account reset` would
+       * replace the plugin's credential instead of the person's and report success while locking
+       * the plugin out of the panel it manages.
+       */
       case 'panel.resetPassword': {
         const reset = await resetPanelPassword({
           home: this.options.home,
+          accountId: defaultAccountId(this.options.home, MANAGED_TOKEN_NAME),
           exec: async (args, env) => await this.cliExec(args, env),
         })
         if (!reset.ok)

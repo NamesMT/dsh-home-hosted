@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { apiTokenEnrolled, ensureToken, readStoredToken, reclaimToken, storeToken, storedTokenPath, tokenSlot } from '../src/home-hosted/token.js'
+import { credentialEnrolled, ensureToken, MANAGED_TOKEN_NAME, MANAGED_TOKEN_SCOPES, readStoredToken, reclaimToken, storeToken, storedTokenPath, tokenSlot } from '../src/home-hosted/token.js'
 import { secretsFile } from '../src/home-hosted/layout.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
@@ -21,12 +21,17 @@ function dirs(): { home: string, state: string } {
   return { home: scratch.path, state }
 }
 
-function ok(): RunResult {
-  return { command: 'home-hosted', args: [], code: 0, signal: null, stdout: '', stderr: '', timedOut: false, error: null }
+function ok(stdout = ''): RunResult {
+  return { command: 'home-hosted', args: [], code: 0, signal: null, stdout, stderr: '', timedOut: false, error: null }
+}
+
+/** What `token create --json` prints for the token this plugin owns. */
+function mintedDocument(token = 'minted-token', id = MANAGED_TOKEN_NAME): string {
+  return JSON.stringify({ id, name: MANAGED_TOKEN_NAME, scopes: [...MANAGED_TOKEN_SCOPES], token })
 }
 
 describe('panel API token', () => {
-  it('mints one, hands it to the CLI through the environment, and stores it 0600', async () => {
+  it('mints one with `token create`, and stores it 0600', async () => {
     const { home, state } = dirs()
     const calls: Array<{ args: string[], env: Record<string, string | undefined> }> = []
     const result = await ensureToken({
@@ -34,18 +39,33 @@ describe('panel API token', () => {
       stateDir: state,
       exec: async (args, env) => {
         calls.push({ args, env })
-        writeJsonFile(secretsFile(home), { version: 2, apiToken: { hint: 'abcd', hash: 'x' } })
-        return ok()
+        return ok(mintedDocument('minted-token'))
       },
     })
 
     expect(result.enrolled).toBe(true)
-    expect(result.token).not.toBeNull()
+    expect(result.token).toBe('minted-token')
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.args).toEqual(['--home', home, 'set-token'])
-    expect(calls[0]?.env.HHOSTED_TOKEN).toBe(result.token)
-    expect(readStoredToken(state)).toBe(result.token)
+    // `token create --json` — the 0.20 replacement for `set-token`, which no longer exists.
+    expect(calls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
+    expect(calls[0]?.args).toContain('--json')
+    expect(calls[0]?.args).toContain('--name')
+    expect(calls[0]?.args).toContain(MANAGED_TOKEN_NAME)
+    expect(calls[0]?.args).toContain(MANAGED_TOKEN_SCOPES.join(','))
+    // `--home` is explicit, so a stray HHOSTED_HOME cannot redirect a credential write.
+    expect(calls[0]?.args).toContain('--home')
+    expect(calls[0]?.args).toContain(home)
+    // The plaintext comes back on stdout, so it must never also be passed in the environment.
+    expect(calls[0]?.env.HHOSTED_TOKEN).toBeUndefined()
+    expect(readStoredToken(state)).toBe('minted-token')
     expect(fs.statSync(storedTokenPath(state)).mode & 0o777).toBe(0o600)
+  })
+
+  it('works with no panel running: a token is mintable before the first start', async () => {
+    const { home, state } = dirs()
+    // Nothing is written to the home at all before the call — the panel has never started.
+    const result = await ensureToken({ home, stateDir: state, exec: async () => ok(mintedDocument()) })
+    expect(result.token).toBe('minted-token')
   })
 
   it('reuses a stored token without touching the CLI', async () => {
@@ -57,41 +77,85 @@ describe('panel API token', () => {
       stateDir: state,
       exec: async () => {
         called = true
-        return ok()
+        return ok(mintedDocument())
       },
     })
     expect(result).toMatchObject({ token: 'stored-token', enrolled: false })
     expect(called).toBe(false)
   })
 
-  it('never rotates a token home-hosted already holds', async () => {
+  it('never rotates a credential home-hosted already holds', async () => {
     const { home, state } = dirs()
-    writeJsonFile(secretsFile(home), { version: 2, apiToken: { hint: 'abcd', hash: 'x' } })
+    writeJsonFile(secretsFile(home), { accounts: [{ id: 'someone', enabled: true }] })
     let called = false
     const result = await ensureToken({
       home,
       stateDir: state,
       exec: async () => {
         called = true
-        return ok()
+        return ok(mintedDocument())
       },
     })
     expect(result.token).toBeNull()
-    expect(result.detail).toContain('already has an API token')
+    expect(result.detail).toContain('already holds a credential')
     expect(called).toBe(false)
-    expect(apiTokenEnrolled(home)).toBe(true)
+    expect(credentialEnrolled(home)).toBe(true)
+  })
+
+  /**
+   * The recovery a re-enrol needs. Measured on 0.20.2: `token create` exits 1 with
+   * `a token named "dsh-home-hosted" already exists`. That is the state after this plugin's
+   * state directory was cleared while the panel kept the hash, so it must be healed rather than
+   * reported as a hard failure — and healed by revoking **this plugin's own id** only.
+   */
+  it('replaces its own stale token when the panel still holds the old one', async () => {
+    const { home, state } = dirs()
+    const seen: string[][] = []
+    const result = await ensureToken({
+      home,
+      stateDir: state,
+      exec: async (args) => {
+        seen.push(args)
+        if (args[1] === 'create' && seen.filter(call => call[1] === 'create').length === 1)
+          return { ...ok(), code: 1, stderr: `a token named "${MANAGED_TOKEN_NAME}" already exists` }
+        if (args[1] === 'revoke')
+          return ok(JSON.stringify({ id: MANAGED_TOKEN_NAME, revoked: true }))
+        return ok(mintedDocument('fresh-token'))
+      },
+    })
+
+    expect(result.token).toBe('fresh-token')
+    expect(seen.map(args => args.slice(0, 2))).toEqual([['token', 'create'], ['token', 'revoke'], ['token', 'create']])
+    // The revoke names this plugin's own id and nothing else.
+    expect(seen[1]?.[2]).toBe(MANAGED_TOKEN_NAME)
+    expect(readStoredToken(state)).toBe('fresh-token')
+  })
+
+  it('does not retry a failure that is not a duplicate id', async () => {
+    const { home, state } = dirs()
+    const seen: string[][] = []
+    const result = await ensureToken({
+      home,
+      stateDir: state,
+      exec: async (args) => {
+        seen.push(args)
+        return { ...ok(), code: 1, stderr: 'permission denied' }
+      },
+    })
+    expect(seen).toHaveLength(1)
+    expect(result.token).toBeNull()
+    expect(result.detail).toContain('permission denied')
   })
 
   it('mints one token when two calls race, so neither can invalidate the other', async () => {
     const { home, state } = dirs()
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
-    const minted: string[] = []
-    const exec = async (_args: string[], env: Record<string, string | undefined>): Promise<RunResult> => {
-      minted.push(env.HHOSTED_TOKEN ?? '')
+    const minted: number[] = []
+    const exec = async (): Promise<RunResult> => {
+      minted.push(1)
       await gate
-      writeJsonFile(secretsFile(home), { version: 2, apiToken: { hint: 'abcd', hash: 'x' } })
-      return ok()
+      return ok(mintedDocument('raced-token'))
     }
 
     const first = ensureToken({ home, stateDir: state, exec })
@@ -115,29 +179,26 @@ describe('panel API token', () => {
     expect(result.detail).toContain('boom')
     expect(readStoredToken(state)).toBeNull()
   })
+
+  it('refuses a CLI that exits 0 without a token in its JSON', async () => {
+    const { home, state } = dirs()
+    const result = await ensureToken({ home, stateDir: state, exec: async () => ok('created dsh-home-hosted') })
+    expect(result.token).toBeNull()
+    expect(result.detail).toContain('without a token')
+    // Nothing half-written: a stored value that is not a token would be worse than none.
+    expect(readStoredToken(state)).toBeNull()
+  })
 })
 
 describe('reclaiming a refused panel token', () => {
-  it('replaces the old hash in one write, and stores the fresh token 0600', async () => {
+  it('mints a fresh one and stores it 0600, keeping the old value until it succeeds', async () => {
     const { home, state } = dirs()
     storeToken(state, 'old-token')
-    const calls: Array<{ args: string[], env: Record<string, string | undefined> }> = []
-    const result = await reclaimToken({
-      home,
-      stateDir: state,
-      exec: async (args, env) => {
-        calls.push({ args, env })
-        return ok()
-      },
-    })
+    const result = await reclaimToken({ home, stateDir: state, exec: async () => ok(mintedDocument('fresh-token')) })
 
-    expect(result.token).not.toBeNull()
+    expect(result.token).toBe('fresh-token')
     expect(result.token).not.toBe('old-token')
-    // One write: `set-token` replaces whatever hash is there, and a clear first
-    // would leave a window with no token at all.
-    expect(calls.map(call => call.args)).toEqual([['--home', home, 'set-token']])
-    expect(calls[0]?.env.HHOSTED_TOKEN).toBe(result.token)
-    expect(readStoredToken(state)).toBe(result.token)
+    expect(readStoredToken(state)).toBe('fresh-token')
     expect(fs.statSync(storedTokenPath(state)).mode & 0o777).toBe(0o600)
   })
 
@@ -150,12 +211,12 @@ describe('reclaiming a refused panel token', () => {
       stateDir: state,
       exec: async () => {
         called += 1
-        return { ...ok(), code: 1, stderr: 'set-token refused' }
+        return { ...ok(), code: 1, stderr: 'token create refused' }
       },
     })
 
     expect(result.token).toBeNull()
-    expect(result.detail).toContain('set-token refused')
+    expect(result.detail).toContain('token create refused')
     expect(called).toBe(1)
     // Nothing was replaced, so the stored plaintext is still the panel's.
     expect(readStoredToken(state)).toBe('old-token')
@@ -180,10 +241,10 @@ describe('reclaiming a refused panel token', () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     const order: string[] = []
-    const exec = async (_args: string[], env: Record<string, string | undefined>): Promise<RunResult> => {
-      order.push(env.HHOSTED_TOKEN === undefined ? 'clear' : 'set')
+    const exec = async (): Promise<RunResult> => {
+      order.push('mint')
       await gate
-      return ok()
+      return ok(mintedDocument())
     }
 
     const first = reclaimToken({ home, stateDir: state, exec })
@@ -193,8 +254,40 @@ describe('reclaiming a refused panel token', () => {
     release()
     await Promise.all([first, second])
 
-    expect(order).toEqual(['set', 'set'])
+    expect(order).toEqual(['mint', 'mint'])
     expect(readStoredToken(state)).not.toBeNull()
+  })
+})
+
+describe('what counts as already enrolled', () => {
+  function enrolledWith(secrets: unknown): boolean {
+    scratch = tempDir()
+    writeJsonFile(secretsFile(scratch.path), secrets)
+    return credentialEnrolled(scratch.path)
+  }
+
+  it('is true when an account exists, enabled or not', () => {
+    // A disabled account still occupies its id, so a mint would fail as a duplicate rather than
+    // coexisting with it — this must count.
+    expect(enrolledWith({ accounts: [{ id: 'someone', enabled: false }] })).toBe(true)
+    expect(enrolledWith({ accounts: [{ id: 'someone', enabled: true }] })).toBe(true)
+  })
+
+  /**
+   * 0.20.0's `writeAccounts` nulls the legacy fields on every write, so `apiToken` is no longer
+   * the enrolment test. A pre-0.20 file that has not been read since still holds them, and the
+   * panel migrates them on read — minting alongside one would be a second credential.
+   */
+  it('still counts a legacy credential the panel has not migrated yet', () => {
+    expect(enrolledWith({ apiToken: { hint: 'abcd', hash: 'x' } })).toBe(true)
+    expect(enrolledWith({ password: { isDefault: true } })).toBe(true)
+  })
+
+  it('is false for a fresh home, a missing file, and an empty account list', () => {
+    expect(enrolledWith({ accounts: [] })).toBe(false)
+    expect(enrolledWith({ apiToken: null, password: null, accounts: [] })).toBe(false)
+    scratch = tempDir()
+    expect(credentialEnrolled(scratch.path)).toBe(false)
   })
 })
 

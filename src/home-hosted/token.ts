@@ -1,21 +1,52 @@
 /**
  * The plugin's own credential for the home-hosted panel.
  *
- * home-hosted keeps only the token's hash, so a token this plugin did not
- * create can never be recovered from disk. When none is enrolled, the plugin
- * mints one and hands it to `home-hosted set-token` through `HHOSTED_TOKEN`,
- * which stores the hash and prints nothing; when the panel refuses the stored
- * one, `reclaimToken` replaces it with a fresh token the same way.
- * The plaintext lives 0600 under the plugin state directory and is never logged,
- * rendered, or sent to the browser.
+ * home-hosted keeps only a hash of a credential, so one this plugin did not create can never be
+ * recovered from disk. The plugin therefore mints its own **named API token** with the panel's
+ * `token create` and keeps the plaintext 0600 under its state directory; the panel stores the
+ * hash. That value never leaves the machine except in an `Authorization` header, and is never
+ * logged, rendered, or sent to the browser.
+ *
+ * ## Why `token create` and not `account create` (home-hosted 0.20.0)
+ *
+ * 0.20.0 replaced both credentials this module used before. `set-token` and `HHOSTED_TOKEN` are
+ * gone — the way every earlier release enrolled a credential — and a bearer value is now
+ * `<id>:<secret>`, split on the first colon (`services/auth.ts`, `accountFromBearer`), so a bare
+ * token is refused rather than guessed at.
+ *
+ * Of the two 0.20 replacements, `token` is the right one for an agent and `account` is not:
+ *
+ * - A **token** is "the API half only: it never signs in to the UI, and it can be minted with no
+ *   panel running" (the panel's own CLI doc). Minting one therefore works before the first start
+ *   — which is exactly when this plugin enrols.
+ * - An **account** is a *person's* way in, holds a password that can sign in to the UI, and
+ *   `account create` prints its secret to a terminal. Having an agent mint one would be handing
+ *   it a login, not an API key.
+ *
+ * The scope set is named explicitly rather than left to a default. `token create` requires
+ * `--scope`, and this plugin drives the whole panel — start/stop, config, proxy, admin — so it
+ * asks for all five, which is also what the default account would carry.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
+import process from 'node:process'
 import type { RunResult } from '../util/exec.js'
 import { readJson, readText, writeFileAtomic } from '../util/fsx.js'
 import { secretsFile } from './layout.js'
 
 export type CliExecutor = (args: string[], env: Record<string, string | undefined>) => Promise<RunResult>
+
+/**
+ * The name, and so the slug id, of the token this plugin owns.
+ *
+ * Stable across releases so a re-enrol can find and replace its own credential and nothing else.
+ * `token revoke` takes the **id**, which is a slug of the name, so the two are the same string
+ * here.
+ */
+export const MANAGED_TOKEN_NAME = 'dsh-home-hosted'
+
+/** Every scope the panel defines. This plugin operates the panel, so it asks for all of them. */
+export const MANAGED_TOKEN_SCOPES = ['read', 'lifecycle', 'config', 'proxy', 'admin'] as const
 
 export interface EnsureTokenOptions {
   home: string
@@ -68,20 +99,36 @@ export function generateToken(): string {
   return randomBytes(32).toString('base64url')
 }
 
-/** Whether home-hosted already holds an API token (only its hash is on disk). */
-export function apiTokenEnrolled(home: string): boolean {
-  const secrets = readJson<{ apiToken?: unknown }>(secretsFile(home))
-  return secrets !== null && secrets.apiToken !== null && secrets.apiToken !== undefined
+/**
+ * Whether home-hosted already holds a credential at all.
+ *
+ * 0.20.0 moved credentials into `accounts[]` and **nulls the legacy fields on every write**
+ * (`writeAccounts`), so `apiToken`/`password` no longer survive a write and cannot be used as the
+ * enrolment test. `accounts[]` is the one source of truth; an account is "held" here whether it
+ * is enabled or disabled, because a disabled one still occupies its id and a re-enrol must
+ * replace it rather than fail as a duplicate.
+ *
+ * A pre-0.20 file that has not been read since still holds `apiToken`/`password`; those are
+ * counted too, since the panel migrates them on read and this must not mint a second credential
+ * alongside them.
+ */
+export function credentialEnrolled(home: string): boolean {
+  const secrets = readJson<{ accounts?: unknown, apiToken?: unknown, password?: unknown }>(secretsFile(home))
+  if (secrets === null)
+    return false
+  if (Array.isArray(secrets.accounts) && secrets.accounts.some(entry => typeof entry === 'object' && entry !== null))
+    return true
+  return secrets.apiToken !== null && secrets.apiToken !== undefined
+    || secrets.password !== null && secrets.password !== undefined
 }
 
 /**
  * One in-flight token operation per state directory, so two callers cannot race.
  *
- * Two concurrent callers used to mint two tokens: both `set-token` calls land, and
- * the loser's token is the one stored on disk while the panel keeps the winner's
- * hash — after which the plugin can never authenticate, and never re-enrols,
- * because home-hosted already holds an API token. Every operation on one state
- * directory therefore runs after the previous one has settled.
+ * Two concurrent callers used to mint two tokens: both enrolments land, and the loser's token is
+ * the one stored on disk while the panel keeps the winner's hash — after which the plugin can
+ * never authenticate, and never re-enrols, because the panel already holds a credential. Every
+ * operation on one state directory therefore runs after the previous one has settled.
  */
 const queue = new Map<string, Promise<unknown>>()
 
@@ -103,14 +150,11 @@ export async function ensureToken(options: EnsureTokenOptions): Promise<EnsureTo
 }
 
 /**
- * Replace the panel's API token with a fresh one.
+ * Replace the panel's credential with a freshly minted one.
  *
- * home-hosted keeps only the token's hash, so a token this plugin does not hold
- * cannot be recovered: a fresh token is minted, enrolled through the same
- * `HHOSTED_TOKEN` path `ensureToken` uses — one write, since `set-token` replaces
- * whatever hash is there — and only then is the plaintext stored 0600. The
- * attempted write carries no risk to the stored token: a failure replaced
- * nothing, so the previous plaintext is kept.
+ * The panel keeps only a hash, so a token this plugin does not hold cannot be recovered: a fresh
+ * one is minted, and only then is the plaintext stored 0600. The attempted mint carries no risk
+ * to the stored token — a failure replaced nothing, so the previous plaintext is kept.
  */
 export async function reclaimToken(options: ReclaimTokenOptions): Promise<ReclaimTokenResult> {
   return await serialised(options.stateDir, options.slot, async () => await enrollFreshToken(options))
@@ -137,51 +181,119 @@ async function runCli(exec: CliExecutor, args: string[], env: Record<string, str
   }
 }
 
+/**
+ * The `token create` argv.
+ *
+ * `--home` is passed explicitly rather than relying on `HHOSTED_HOME` alone: the panel this
+ * plugin manages is a state root it chose, and a stray environment variable must not redirect a
+ * credential write into another home.
+ */
+function createArgs(home: string): string[] {
+  return [
+    'token',
+    'create',
+    '--name',
+    MANAGED_TOKEN_NAME,
+    '--scope',
+    MANAGED_TOKEN_SCOPES.join(','),
+    '--json',
+    '--home',
+    home,
+  ]
+}
+
+/** The minted token's value, from the one JSON document `token create --json` prints. */
+function mintedToken(stdout: string): string | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  }
+  catch {
+    // Not JSON at all: a CLI whose `--json` failed to apply, or noise on stdout.
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object')
+    return null
+  const token = (parsed as { token?: unknown }).token
+  return typeof token === 'string' && token.length > 0 ? token : null
+}
+
+/**
+ * Mint the plugin's token, replacing one that already occupies its id.
+ *
+ * `token create` refuses a name that already exists (measured on 0.20.2: exit 1, `a token named
+ * "dsh-home-hosted" already exists`). That is not an error worth surfacing as one: it is exactly
+ * the state after the plugin's state directory was cleared, or after a re-enrol where the panel
+ * still holds the old hash. Revoking **by this plugin's own id** and minting again is the
+ * recovery, and it is safe because that id is this plugin's alone.
+ */
+async function mintToken(exec: CliExecutor, home: string): Promise<{ token: string | null, failure?: string }> {
+  const env = { ...process.env, HHOSTED_HOME: home }
+  const first = await runCli(exec, createArgs(home), env)
+  if (first.result !== undefined) {
+    const token = mintedToken(first.result.stdout)
+    return token === null
+      ? { token: null, failure: 'the CLI answered without a token in its JSON' }
+      : { token }
+  }
+
+  // Only a duplicate id is worth retrying: any other failure would fail again the same way.
+  if (first.failure === undefined || !/already exists/i.test(first.failure))
+    return { token: null, failure: first.failure ?? 'the CLI did not answer' }
+
+  // Revoke the duplicate, then mint once more. A revoke that fails is reported as the original
+  // problem, since the id is still taken and nothing was replaced.
+  const revoked = await runCli(exec, ['token', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
+  if (revoked.result === undefined)
+    return { token: null, failure: `its token already exists and revoking it failed: ${revoked.failure ?? 'the CLI did not answer'}` }
+
+  const second = await runCli(exec, createArgs(home), env)
+  if (second.result === undefined)
+    return { token: null, failure: second.failure ?? 'the CLI did not answer' }
+  const token = mintedToken(second.result.stdout)
+  return token === null
+    ? { token: null, failure: 'the CLI answered without a token in its JSON' }
+    : { token }
+}
+
 /** Mint a token when none is enrolled. */
 async function enrollToken(options: EnsureTokenOptions): Promise<EnsureTokenResult> {
   const stored = readStoredToken(options.stateDir, options.slot)
   if (stored !== null)
     return { token: stored, enrolled: false, detail: 'using the stored panel token' }
 
-  if (apiTokenEnrolled(options.home)) {
+  if (credentialEnrolled(options.home)) {
     return {
       token: null,
       enrolled: false,
-      detail: 'home-hosted already has an API token, and this plugin does not have it; '
-        + 'run `home-hosted set-token --generate` and store that token, or clear it and re-enable',
+      detail: `home-hosted already holds a credential this plugin does not have; `
+        + `run \`home-hosted token create --name ${MANAGED_TOKEN_NAME} --scope ${MANAGED_TOKEN_SCOPES.join(',')}\` and store that token, or clear it and re-enable`,
     }
   }
 
-  const token = generateToken()
-  const enrolled = await runCli(options.exec, ['--home', options.home, 'set-token'], { HHOSTED_TOKEN: token })
-  if (enrolled.result === undefined) {
-    return {
-      token: null,
-      enrolled: false,
-      detail: `could not enrol an API token: ${enrolled.failure ?? 'the CLI did not answer'}`,
-    }
-  }
+  const minted = await mintToken(options.exec, options.home)
+  if (minted.token === null)
+    return { token: null, enrolled: false, detail: `could not enrol an API token: ${minted.failure ?? 'the CLI did not answer'}` }
 
-  storeToken(options.stateDir, token, options.slot)
-  return { token, enrolled: true, detail: 'enrolled a new panel API token' }
+  storeToken(options.stateDir, minted.token, options.slot)
+  return { token: minted.token, enrolled: true, detail: 'enrolled a new panel API token' }
 }
 
 async function enrollFreshToken(options: ReclaimTokenOptions): Promise<ReclaimTokenResult> {
-  // One write, not a clear-then-set pair: `set-token` replaces whatever hash is
-  // there (proved against the real CLI), and clearing first would leave a window
-  // in which the panel has no token at all.
-  const token = generateToken()
-  const enrolled = await runCli(options.exec, ['--home', options.home, 'set-token'], { HHOSTED_TOKEN: token })
-  if (enrolled.result === undefined) {
-    // Nothing was replaced, so the stored token is still the panel's and is left
-    // alone: dropping it would throw away a credential that may still work.
+  // One write, not a clear-then-set pair: `token create` revoking its own duplicate id is the
+  // single step that replaces the hash, and clearing first would leave a window in which the
+  // panel has no credential at all.
+  const minted = await mintToken(options.exec, options.home)
+  if (minted.token === null) {
+    // Nothing was replaced, so the stored token is still the panel's and is left alone: dropping
+    // it would throw away a credential that may still work.
     return {
       token: null,
-      detail: `could not enrol a fresh API token: ${enrolled.failure ?? 'the CLI did not answer'}; `
+      detail: `could not enrol a fresh API token: ${minted.failure ?? 'the CLI did not answer'}; `
         + 'the previously stored token was kept',
     }
   }
 
-  storeToken(options.stateDir, token, options.slot)
-  return { token, detail: 'enrolled a fresh panel API token' }
+  storeToken(options.stateDir, minted.token, options.slot)
+  return { token: minted.token, detail: 'enrolled a fresh panel API token' }
 }
