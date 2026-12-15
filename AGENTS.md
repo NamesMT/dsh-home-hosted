@@ -102,10 +102,11 @@ nobody reads is worse than a long file.
   `legacyRoot`. home-hosted 0.8 dropped the relocation and refuses such a root, so the only remedy is
   to run the latest 0.7.x once before installing this — the refusal says so.
 - **The settings file is versioned** (`SETTINGS_VERSION`). Migrate on **read**, never in `update()`;
-  see [COMPATIBILITY](.agentDocs/COMPATIBILITY.md) for the allowlist rule.
-- **A mutating agent tool asks for approval only when the calling session is not `danger-full-access`**,
-  and fails closed when the sandbox cannot be read. Renaming a tool needs a `LEGACY_TOOL_NAMES` entry,
-  or an upgrade silently disables it. A new tool is not retro-added to an existing allowlist.
+  see [COMPATIBILITY](.agentDocs/COMPATIBILITY.md) for the `autoApprove` rule.
+- **A mutating agent tool runs without asking only when it is in `agentTools.autoApprove`**, and then
+  only for a session that is not `danger-full-access`; it fails closed when the sandbox cannot be
+  read. A read-only action never asks. Every tool registers — `agentTools.enabled` is the one master
+  switch — so a new tool is available on upgrade and starts unticked.
 - **A panel is a state root**: the plugin drives exactly one, discovery names the others, and a call
   naming another asks the user first, then reaches it by editing that panel's config file, running the
   CLI against its state root, or minting a token and using its API — three mechanisms, of which

@@ -7,12 +7,12 @@ Related: [server entries](ENTRIES.md)
 ## Tools, and what merges into what
 
 `servers_lifecycle` carries start/stop/restart, `servers_edit` carries create/update/delete,
-`autostart_manage` carries install/uninstall, `ui_manage` drives the panel's own UI, `skills_manage`
-carries the agent skill's status/install/uninstall, `panel_logs` reads the panel's console, and
-`status` is the read-only way to see every workspace.
+`maintenance` carries the panel's own upkeep (boot entry, UI, agent skill), `panel_logs` reads the
+panel's console, and `status` is the read-only way to see every workspace and its servers.
 
-They register on by default. What gates a mutating call is the session's own permission mode, not a
-plugin-level default.
+Every tool registers. Two gates decide whether a mutating call runs: this plugin's own
+`agentTools.autoApprove` (a ticked tool skips the prompt) and then the session's permission mode, so
+below Full access an unticked tool still asks and still fails closed.
 
 Every tool is registered; `agentTools.enabled` is the one master switch, for a person who wants the
 tokens back. There is no per-tool removal: a tool that is absent cannot be discovered, and the whole

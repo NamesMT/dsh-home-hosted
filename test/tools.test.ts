@@ -215,7 +215,7 @@ describe('agent tools', () => {
     for (const name of ['entry', 'patch']) {
       // Open, so nothing the panel accepts is refused for not being listed.
       expect(params[name]?.additionalProperties, name).toBe(true)
-      expect(params[name]?.description, name).toContain('docs/SERVERS.md')
+      expect(params[name]?.description, name).toContain('home-hosted skill')
     }
     // And the cap this exists to protect: the whole schema is small enough to ignore per turn.
     // Bounded, not exact: a budget that would notice the 27-field shape coming back (~4.5 KB).
@@ -420,6 +420,41 @@ describe('agent tools', () => {
       expect(answer).toContain('Full access')
       expect(h.calls).toHaveLength(0)
     }
+  })
+
+  /**
+   * The headline of `autoApprove`, in the direction nothing covered: a *mutating* tool below Full
+   * access. The existing approval tests all sit above Full access or use read-only tools, so
+   * deleting the auto-approve check entirely would have changed nothing they assert.
+   */
+  it('skips the prompt for an auto-approved mutating tool below Full access', async () => {
+    const h = harness({ autoApprove: ['servers_lifecycle'], sandbox: 'workspace-write' })
+    const answer = await h.run('servers_lifecycle', { action: 'stop', id: 'web' }, { agent: 'a' })
+    expect(h.approvals).toHaveLength(0)
+    expect(h.calls[0]).toEqual({ endpoint: 'servers.stop', payload: { id: 'web', workspace: 'default' } })
+    expect(answer).toContain('servers.stop')
+  })
+
+  it('still asks below Full access when the same tool is not ticked', async () => {
+    // The other half, so a regression that makes autoApprove meaningless fails one way or the other.
+    const h = harness({ autoApprove: [], sandbox: 'workspace-write', approval: () => 'allowed-once' })
+    await h.run('servers_lifecycle', { action: 'stop', id: 'web' }, { agent: 'a' })
+    expect(h.approvals).toHaveLength(1)
+    expect(h.approvals[0]?.toolName).toBe('home_hosted_servers_lifecycle')
+  })
+
+  /**
+   * A read-only action must never reach the approval service: the page reads a status on open, and
+   * a session below Full access with no approval service would otherwise fail to render it. Nothing
+   * exercised the exemption, so deleting it changed no test.
+   */
+  it('answers a read-only action below Full access with no approval service at all', async () => {
+    const h = harness({ autoApprove: [], sandbox: 'workspace-write' })
+    // No approval provider is registered by the harness, which is the case that used to refuse.
+    const answer = await h.run('maintenance', { action: 'ui-status' }, { agent: 'a' })
+    expect(answer).not.toContain('refused')
+    expect(h.approvals).toHaveLength(0)
+    expect(h.calls[0]).toEqual({ endpoint: 'ui.manage', payload: { action: 'status' } })
   })
 
   it('runs a mutating tool once approval allows it', async () => {

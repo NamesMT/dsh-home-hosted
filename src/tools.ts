@@ -141,21 +141,21 @@ const WORKSPACE_PARAM = {
  * A server entry, as one open object.
  *
  * Deliberately near-empty: the panel takes 27 fields and its full shape cost ~4.5 KB of every
- * request. An agent that needs one of them reads the skill (`home-hosted`) or `docs/SERVERS.md`,
- * which is already installed on this machine — the tool does not restate what the skill teaches.
+ * request. An agent that needs one of them reads the `home-hosted` skill, which is installed on this
+ * machine and documents them — the tool does not restate what the skill teaches.
  * `additionalProperties` stays open, so any field the panel accepts can still be sent.
  */
 const ENTRY_PARAM = {
   type: 'object',
   additionalProperties: true,
-  description: 'Server entry; `id` and `command` are required. Other fields: see the home-hosted skill or docs/SERVERS.md',
+  description: 'Server entry; `id` and `command` are required. Any other field the panel accepts is passed through — see the home-hosted skill.',
 } as const satisfies ParameterPropertySpec
 
 /** Fields to change on an existing entry; `id` is the argument, not a field. */
 const PATCH_PARAM = {
   type: 'object',
   additionalProperties: true,
-  description: 'Fields to change; only the given keys are touched. See the home-hosted skill or docs/SERVERS.md',
+  description: 'Fields to change; only the given keys are touched. See the home-hosted skill.',
 } as const satisfies ParameterPropertySpec
 
 const TOOL_SPECS: Record<AgentToolName, ToolSpec> = {

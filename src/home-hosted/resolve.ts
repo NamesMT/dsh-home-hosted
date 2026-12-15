@@ -22,29 +22,22 @@ import type { NodeInterpreterSource } from './node-interpreter.js'
 
 /**
  * The range the plugin ships and is tested against. `dependencies['home-hosted']` must match.
- *
- * 0.21 is the floor here, not merely the newest: it introduced the `skills` subcommand the agent
- * skill runs, and the range is what the page offers to install. `MIN_SUPPORTED_VERSION` is a
- * different question — what a *global* copy may be and still be driven at all.
  */
 export const EXPECTED_RANGE = '^0.21.0'
 
 /**
  * Oldest release whose API, config schema and CLI this plugin relies on.
  *
- * 0.20.0 replaced the credential model this plugin depends on. `set-token` and `HHOSTED_TOKEN`
- * — how every earlier release enrolled the plugin's own API credential — were **removed**, and
- * a panel authenticates a bearer value as `<accountId>:<secret>`, split on the first colon. An
- * older release is therefore not a lesser-supported copy: a credential enrolled the 0.13 way is
- * a value that 0.20 refuses, so no single path satisfies both and there is no version-conditional
- * enrolment. `set-password` went the same way, and `accounts[]` replaced the `password` field the
- * first-run reader reads.
+ * Equal to the pinned range. It used to be 0.20.0, on the reading that everything worked there
+ * except the agent skill — but a release the plugin cannot fully drive is not one it supports, and
+ * that exception leaked into the docs, the tool descriptions and this file. 0.21 brought the
+ * `skills` subcommand the plugin's own agent skill runs, so it is a real floor, not a convenience.
  *
- * 0.9.0 is still the floor for the *config schema* half of the story (it raised the schema to 2
- * and made an unstamped file read as schema 1). That constraint is now subordinate: any release
- * below 0.20 is refused for the credential reason above, so this constant names 0.20.0.
+ * 0.20.0 is where the credential model this plugin depends on arrived: `set-token` and
+ * `HHOSTED_TOKEN` were removed, and a panel authenticates a bearer value as `<accountId>:<secret>`.
+ * That reason still holds — it is just no longer the binding one.
  */
-export const MIN_SUPPORTED_VERSION = '0.20.0'
+export const MIN_SUPPORTED_VERSION = '0.21.0'
 
 export type CliPreference = 'pinned' | 'global'
 
@@ -168,8 +161,12 @@ function detailFor(source: CliSource, version: string | null, supported: boolean
   const shown = version ?? 'unknown version'
   switch (source) {
     case 'config':
-      if (unusableOverride === null)
-        return `from the configured command (${shown})`
+      if (unusableOverride === null) {
+        // An operator's own override is the most confusing copy to be told nothing about.
+        return supported
+          ? `from the configured command (${shown})`
+          : `the configured command (${shown}) is below the oldest supported release (${MIN_SUPPORTED_VERSION})`
+      }
       // The two failures have different remedies, so they are not one sentence.
       return unusableOverride.reason === 'missing'
         ? `the configured command could not be used: ${unusableOverride.path} does not exist (or is not a file this plugin can run); fix homeHostedCommand, or clear it to let the plugin choose`

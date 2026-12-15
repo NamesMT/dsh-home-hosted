@@ -9,7 +9,7 @@ import { panelConfigSchema } from '../src/home-hosted/panel-schema.js'
 import { DEFAULT_WORKSPACE, globalSettingsFile, hhDir, installedUiRecordFile, runFile, secretsFile, serversFile } from '../src/home-hosted/layout.js'
 import { MANAGED_TOKEN_NAME, readStoredToken, storeToken, tokenSlot } from '../src/home-hosted/token.js'
 import { panelConsolePath } from '../src/home-hosted/panel-console.js'
-import { EXPECTED_RANGE } from '../src/home-hosted/resolve.js'
+import { EXPECTED_RANGE, MIN_SUPPORTED_VERSION } from '../src/home-hosted/resolve.js'
 import { launcherPath, readLauncherRecord } from '../src/home-hosted/launcher.js'
 import { canonicalPath } from '../src/home-hosted/instances.js'
 import { HomeHostedService } from '../src/service.js'
@@ -1293,20 +1293,22 @@ console.error('the panel state root is unreadable'); process.exit(1)
   })
 
   /**
-   * A CLI older than the command answers `Unknown command`; saying that is more use than a bare
-   * failed install, and it names the fix.
+   * A CLI below the floor is reported as unsupported, which is what the page warns about. It is not
+   * refused: a global copy older than the pin is still drivable, and that is a deliberate policy —
+   * but the floor is now 0.21, so a 0.20 CLI is warned about rather than silently trusted.
    */
-  it('names an old panel CLI as the reason, instead of only failing', async () => {
+  it('reports a panel CLI older than the supported floor as unsupported', async () => {
     const dir = tempDir()
     const old = path.join(dir.path, 'home-hosted.mjs')
     fs.writeFileSync(old, `#!/usr/bin/env node
 if (process.argv.includes('--version')) { console.log('0.20.2'); process.exit(0) }
-console.error('Unknown command: skills'); process.exit(1)
+process.exit(0)
 `, 'utf8')
     const { service } = await harness({ cli: old, execCli: null })
-    const result = await service.skillsManage('install')
-    expect(result.ok).toBe(false)
-    expect(result.detail).toContain('has no `skills` command')
+    const { cli } = await service.status()
+    expect(cli?.version).toBe('0.20.2')
+    expect(cli?.supported).toBe(false)
+    expect(cli?.detail).toContain(MIN_SUPPORTED_VERSION)
     dir.cleanup()
   })
 

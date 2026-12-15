@@ -105,11 +105,9 @@ the server management, not the thing this plugin is.
 
 Every server tool names its `workspace`, because an id is only unique inside one.
 
-**All six are always available; none changes anything without being asked.** A tool that changes
-something asks for approval unless you tick it in **Agent tools** — and only when the session is not
-already Full access. A read-only tool never asks. The entry schema names no fields at all: an agent
-that needs `health`, `dependsOn` or `deploy` reads the skill below or `docs/SERVERS.md`, rather than
-every session paying for a schema it never uses.
+Mutating tools ask for approval by default when the session is not `danger-full-access`; ticking one
+in **Agent tools** skips that. Read-only tools never ask. The entry schema names no fields: an agent
+that needs `health` or `dependsOn` reads the skill below.
 
 <sub>A refused token is re-enrolled on the spot and the tool retries — see **automatic regeneration** below.</sub>
 <sub>Every tool takes an optional `instance` (a panel's `--home` or URL). Omit it for the panel this plugin manages; with several panels found the call asks which one you mean, and naming another panel asks first too — then reaches it by editing its config file, running the CLI against it, or minting a token and using its API.</sub>
@@ -206,8 +204,7 @@ Topic docs, one per area — written for whoever has to touch it next:
 One entry (`dsh`), one toggle: the panel keeps it alive, restarts it and reclaims its port. A
 detached restart is recognised on macOS and Linux (`follow`); Windows cannot prove identity through
 a `.cmd` shim, so it uses `onPortConflict: kill`. The plugin pins home-hosted 0.20+, so every key it
-writes is one that panel parses. The agent skill needs a panel CLI with the `skills` command
-(0.21+); on an older one the page says so by name instead of failing quietly.
+writes is one that panel parses.
 <sub>Web only — see **dsh Desktop** above.</sub>
 
 </details>

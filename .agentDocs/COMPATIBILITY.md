@@ -222,11 +222,16 @@ delivery**, never by "is it still alive".
 - An **absent** optional and an explicit **`null`** are different: `lastAttempt` was spread through
   whenever it was not `undefined`, so a stored `null` — what a cleared optional looks like written
   back — reached the page and took the Boot section down. Non-records are rejected at both ends now.
-- An explicit empty tool allowlist means "no tools"; the old default pair means "nobody chose". That
-  distinction is bound to `PRE_MERGE_SETTINGS_VERSION`, the release that merged the tools — never to
-  the current stamp, or a later release reinterprets a deliberate choice as a default.
-- A new agent tool is **not** retro-added to an existing allowlist; renaming one needs a
-  `LEGACY_TOOL_NAMES` entry, or an upgrade silently disables it.
+- `agentTools.autoApprove` is read strictly as a list of names; unknown ones are dropped. An
+  **absent** value means "ask about everything", which is the default and the safe reading.
+- The pre-`autoApprove` field `allow` is **never** migrated into `autoApprove`. It named which tools
+  existed and defaulted to every one of them, so carrying it forward would turn "these are
+  available" into "run all of these without asking" — an upgrade would silently stop prompting before
+  it changed a server. A file carrying `allow` starts with an empty `autoApprove` and must be
+  re-ticked by hand; that cost is the point.
+- Every tool always registers, so renaming one no longer silently disables it for existing installs —
+  but it does change the name a person sees and any script names. `manageDsh` is the only field still
+  bound to `PRE_MERGE_SETTINGS_VERSION`.
 
 ## The page
 

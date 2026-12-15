@@ -28,31 +28,10 @@ function normalizeIntent(value: Partial<EntryIntent> | null | undefined, fallbac
 }
 
 /**
- * Tools that were split apart before 0.2.0 and merged since. An allowlist
- * written by an older release lists the old names, and an unknown name is
- * dropped — which would silently turn every tool off on upgrade.
- */
-const LEGACY_TOOL_NAMES: Record<string, string> = {
-  servers_start: 'servers_lifecycle',
-  servers_stop: 'servers_lifecycle',
-  servers_restart: 'servers_lifecycle',
-  servers_create: 'servers_edit',
-  servers_update: 'servers_edit',
-  servers_delete: 'servers_edit',
-  autostart_install: 'autostart_manage',
-  autostart_uninstall: 'autostart_manage',
-}
-
-/** The pair an older release wrote when nobody had chosen anything. */
-function isLegacyDefaultAllowlist(names: readonly string[]): boolean {
-  return names.length === 2 && names.includes('status') && names.includes('servers_list')
-}
-
-/**
- * The release that merged the split tools and introduced `manageDsh`. The
- * migration bound is that release, never the current `SETTINGS_VERSION`: bumping
- * the stamp for an unrelated field must not re-run a "nobody chose" reading over
- * a file that already speaks the current shape.
+ * The release that introduced `manageDsh`. A file older than it expressed management only by
+ * holding an intent for the harness entry, so `manageDsh` is read out of that intent. Bound to that
+ * release, never the current `SETTINGS_VERSION`: bumping the stamp for an unrelated field must not
+ * re-run the reading over a file that already speaks the current shape.
  */
 const PRE_MERGE_SETTINGS_VERSION = 2
 

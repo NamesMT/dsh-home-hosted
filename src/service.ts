@@ -1126,18 +1126,6 @@ export class HomeHostedService extends Service {
     const output = failureOutput(result) ?? ''
     const targets = read()
 
-    // A CLI older than the command it was asked for answers `Unknown command`; naming that is
-    // more useful than "the install did not run" with no explanation.
-    if (result.code !== 0 && /unknown command|not a thing to do/i.test(output)) {
-      return {
-        ok: false,
-        targets,
-        version,
-        output,
-        detail: 'this home-hosted release has no `skills` command — upgrade the panel CLI, then try again',
-      }
-    }
-
     return {
       ok: result.code === 0,
       targets,
