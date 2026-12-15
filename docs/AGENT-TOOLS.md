@@ -9,15 +9,19 @@ Related: [server entries](ENTRIES.md)
 `servers_lifecycle` carries start/stop/restart, `servers_edit` carries create/update/delete,
 `autostart_manage` carries install/uninstall, `ui_manage` drives the panel's own UI, `skills_manage`
 carries the agent skill's status/install/uninstall, `panel_logs` reads the panel's console, and
-`workspaces_list` is the read-only way to see every workspace.
+`status` is the read-only way to see every workspace.
 
 They register on by default. What gates a mutating call is the session's own permission mode, not a
 plugin-level default.
 
-`skills_manage` is the one tool whose effect reaches beyond this dsh session: it installs the Agent
-Skills folder that agents *outside* dsh scan to discover the panel. It is a mutating tool by
-allowlist, but its `status` action is read-only (`READ_ONLY_ACTIONS`), because the page asks for it on
-open and a status read must not prompt.
+Every tool is registered; `agentTools.enabled` is the one master switch, for a person who wants the
+tokens back. There is no per-tool removal: a tool that is absent cannot be discovered, and the whole
+set costs about 540 characters of description.
+
+`maintenance` is the one tool whose effect reaches beyond this dsh session — it installs the Agent
+Skills folder that agents *outside* dsh scan to discover the panel. Its `ui-status` and `skill-status`
+actions are read-only (`READ_ONLY_ACTIONS`), because the page asks on open and a status read must not
+prompt.
 
 ## Writing a tool description
 

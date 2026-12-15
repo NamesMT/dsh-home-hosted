@@ -12,7 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ParameterPropertySpec, ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { AgentToolName, ForeignMechanism, HomeHostedStatus, InstanceView, RpcEndpoint, SkillsAction, UiAction } from './shared/contracts.js'
-import { BOOT_MECHANISM_NAMES, FOREIGN_MECHANISMS, MUTATING_AGENT_TOOLS, ON_PORT_CONFLICT_POLICIES } from './shared/contracts.js'
+import { AGENT_TOOL_NAMES, BOOT_MECHANISM_NAMES, FOREIGN_MECHANISMS, MUTATING_AGENT_TOOLS, ON_PORT_CONFLICT_POLICIES } from './shared/contracts.js'
 import { canonicalPath, describeInstance } from './home-hosted/instances.js'
 import type { HomeHostedService } from './service.js'
 import type { SettingsStore } from './settings.js'
@@ -137,71 +137,35 @@ const WORKSPACE_PARAM = {
  * it. `test/tools` reads the panel's own schema and fails if a field it accepts is
  * missing here, so the two cannot drift apart silently again.
  */
-const ENTRY_FIELDS: ParameterSchemaSpec = {
-  id: { type: 'string', required: true, description: 'Entry id, ^[a-z0-9][a-z0-9_-]*$' },
-  command: { type: 'string', description: 'Executable to run' },
-  args: { type: 'array', items: { type: 'string' }, description: 'Arguments' },
-  cwd: { type: 'string', description: 'Working directory' },
-  // The panel's patch schema is `string | null`; a null clears it, an empty string stores a blank.
-  label: { oneOf: [{ type: 'string' }, { type: 'null' }], description: 'Human label, or null to clear it' },
-  enabled: { type: 'boolean', description: 'Whether the entry may run' },
-  autostart: { type: 'boolean', description: 'Start it when the panel starts' },
-  // The panel's schema is `1..65535 | null`, and a patch that clears a port sends it.
-  port: { oneOf: [{ type: 'number' }, { type: 'null' }], description: 'Port the panel tracks for this entry, or null' },
-  bind: { type: 'string', description: 'Bind host, or local/lan: a local bind is loopback only' },
-  onPortConflict: { type: 'string', enum: [...ON_PORT_CONFLICT_POLICIES], description: 'Policy when the port is taken' },
-  stop: { type: 'object', additionalProperties: true, description: 'Stop policy: signal, killGroup, graceMs, killPortHolders' },
-  health: { type: 'object', additionalProperties: true, description: 'Health check: enabled, mode (port|http), http {path, method, expectStatus, expectStatusBelow, expectBody}, intervalMs, timeoutMs, unhealthyThreshold, forceRestartAfterMs, startTimeoutMs' },
-  restart: { type: 'object', additionalProperties: true, description: 'Restart policy: enabled, maxRetries, baseDelayMs, factor, maxDelayMs, resetAfterMs' },
-  env: { type: 'object', additionalProperties: true, description: 'Environment variables' },
-  dataEnvs: { type: 'object', additionalProperties: true, description: 'ENV=path pairs: exported to the process and backed up automatically' },
-  persistent: { type: 'boolean', description: 'Run under the panel\'s nanny, so stopping or restarting the panel leaves this process alive' },
-  bootstrap: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }], description: 'Setup step run before start: command, args, env, timeoutMs, runOnce — or null' },
-  dependsOn: { type: 'array', items: { type: 'string' }, description: 'Ids that must be running (and healthy) first; stopped in reverse order' },
-  envFile: { type: 'string', description: 'KEY=value file loaded at spawn; its values override env' },
-  resources: { type: 'object', additionalProperties: true, description: 'Resource policy: maxRssBytes — restart when the tree exceeds it; 0 disables' },
-  backupPaths: { type: 'array', items: { type: 'string' }, description: 'Paths included in backups for this entry (templates allowed)' },
-  logBufferLines: { type: 'number', description: 'Live log lines kept for this entry, 50..100000' },
-  backupIgnoreGenerated: { type: 'boolean', description: 'Skip build output and dependency directories (node_modules, dist, caches) inside the declared backup paths' },
-  dump: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }], description: 'Backup hook run before this entry\'s data is captured: command, args, env, timeoutMs. Write into {dumpDir}; a failed dump refuses the backup — or null' },
-  load: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }], description: 'Restore hook run on this entry\'s next start, once its port answers: command, args, env, timeoutMs, waitMs. Read from {dumpDir} — or null' },
-  // 0.20.0. Ordered steps run, then a restart; a failed step stops the deploy and leaves the old
-  // process running. The patch form is `deployPatch | null`, so a null clears the group and a
-  // partial group is replaced whole — which is why the step fields are shown as optional here.
-  deploy: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }], description: 'Deploy steps run in order, then a restart: { steps: [{ command, args, cwd, timeoutMs }], restart } — or null to clear it' },
-  // Names only. The values live in the workspace's `.secrets.json` and never travel through the
-  // API, so this is a `string[]` of declared names and carries no secret material.
-  secretEnv: { type: 'array', items: { type: 'string' }, description: 'Names of secret env vars this entry receives; values are stored in the workspace secrets file and never returned' },
-}
+/**
+ * A server entry, as one open object.
+ *
+ * Deliberately near-empty: the panel takes 27 fields and its full shape cost ~4.5 KB of every
+ * request. An agent that needs one of them reads the skill (`home-hosted`) or `docs/SERVERS.md`,
+ * which is already installed on this machine — the tool does not restate what the skill teaches.
+ * `additionalProperties` stays open, so any field the panel accepts can still be sent.
+ */
 const ENTRY_PARAM = {
   type: 'object',
   additionalProperties: true,
-  description: 'A home-hosted server entry: at least id and command',
-  properties: ENTRY_FIELDS,
+  description: 'Server entry; `id` and `command` are required. Other fields: see the home-hosted skill or docs/SERVERS.md',
 } as const satisfies ParameterPropertySpec
 
+/** Fields to change on an existing entry; `id` is the argument, not a field. */
 const PATCH_PARAM = {
   type: 'object',
   additionalProperties: true,
-  description: 'Fields to change on an existing entry; only the given keys are touched',
-  // The same fields, none required and without `id`: the entry patched is the one
-  // the `id` argument names, and the panel rejects a patch that carries an id.
-  properties: Object.fromEntries(Object.entries(ENTRY_FIELDS).filter(([key]) => key !== 'id')),
+  description: 'Fields to change; only the given keys are touched. See the home-hosted skill or docs/SERVERS.md',
 } as const satisfies ParameterPropertySpec
 
 const TOOL_SPECS: Record<AgentToolName, ToolSpec> = {
   status: {
-    description: 'Report the panel state, the panels found on this machine, its autostart entry, and the entries this plugin manages.',
+    description: 'The panel, its workspaces with counts, its boot entry, and the entries this plugin manages.',
     parameters: { instance: INSTANCE_PARAM },
     run: () => ({ endpoint: 'status', payload: {} }),
   },
-  workspaces_list: {
-    description: 'List every workspace the panel serves, with its label, entry count and running count. Read-only.',
-    parameters: { instance: INSTANCE_PARAM },
-    run: () => ({ endpoint: 'workspaces.list', payload: {} }),
-  },
   servers_list: {
-    description: 'List the servers home-hosted supervises in one workspace, with status, pid and url.',
+    description: 'The servers one workspace declares, with status, pid and url.',
     parameters: { instance: INSTANCE_PARAM, workspace: WORKSPACE_PARAM },
     run: (input) => {
       const workspace = requiredWorkspace(input)
@@ -209,7 +173,7 @@ const TOOL_SPECS: Record<AgentToolName, ToolSpec> = {
     },
   },
   servers_lifecycle: {
-    description: 'Start, stop or restart a server supervised by home-hosted. Restarting the entry this session runs as ends the session.',
+    description: 'Start, stop or restart a server. Restarting the entry this session runs as ends the session.',
     parameters: {
       instance: INSTANCE_PARAM,
       workspace: WORKSPACE_PARAM,
@@ -230,7 +194,7 @@ const TOOL_SPECS: Record<AgentToolName, ToolSpec> = {
     },
   },
   servers_edit: {
-    description: 'Create, update or delete a home-hosted server entry. Delete is refused for the entry this session runs as.',
+    description: 'Create, update or delete a server. Delete is refused for the entry this session runs as.',
     parameters: {
       instance: INSTANCE_PARAM,
       workspace: WORKSPACE_PARAM,
@@ -268,64 +232,48 @@ const TOOL_SPECS: Record<AgentToolName, ToolSpec> = {
       throw new Error('action must be create, update or delete')
     },
   },
-  autostart_manage: {
-    description: 'Install or remove the OS entry that starts home-hosted at boot or login. Installing stops the panel (and the non-persistent servers it supervises, which can include this session) and starts it again through that entry.',
+  maintenance: {
+    description: 'The panel\'s own upkeep: its OS boot entry, its web UI, or the agent skill other agents use to find it.',
     parameters: {
       instance: INSTANCE_PARAM,
-      action: { type: 'string', required: true, description: 'install or uninstall' },
-      // Enumerated from the shared list, so a model sees the real names and cannot name one
-      // that does not exist — the refusal below it explains a mistake, this prevents one.
-      mechanism: { type: 'string', enum: [...BOOT_MECHANISM_NAMES], description: 'Mechanism; omit for the plugin setting' },
+      action: { type: 'string', required: true, description: 'boot-install|boot-uninstall, ui-status|ui-update|ui-revert|ui-switch, skill-status|skill-install|skill-uninstall' },
+      // Boot only.
+      mechanism: { type: 'string', enum: [...BOOT_MECHANISM_NAMES], description: 'boot-install: mechanism; omit for the plugin setting. Installing restarts the panel.' },
+      // UI only.
+      asset: { type: 'string', description: 'ui-switch: release asset to install, e.g. noc-console' },
+      repo: { type: 'string', description: 'ui-switch, ui-update: owner/name the asset lives in' },
+      tag: { type: 'string', description: 'ui-switch, ui-update: release tag' },
+      file: { type: 'string', description: 'ui-switch: absolute path to a local UI zip' },
     },
     run: (input) => {
       const action = stringArg(input, 'action')
-      if (action !== 'install' && action !== 'uninstall')
-        throw new Error('action must be install or uninstall')
-      const mechanism = stringArg(input, 'mechanism')
-      return { endpoint: `boot.${action}` as RpcEndpoint, payload: mechanism === null ? {} : { mechanism } }
-    },
-  },
-  ui_manage: {
-    description: 'Inspect or change the panel\'s own web UI: status, update, revert, or install a UI by release asset or local zip.',
-    parameters: {
-      instance: INSTANCE_PARAM,
-      action: { type: 'string', required: true, description: 'status, update, revert or switch' },
-      asset: { type: 'string', description: 'Release asset name to install (switch), e.g. noc-console' },
-      repo: { type: 'string', description: 'owner/name the asset lives in (switch/update)' },
-      tag: { type: 'string', description: 'Release tag (switch/update)' },
-      file: { type: 'string', description: 'Absolute path to a local UI zip (switch)' },
-    },
-    run: (input) => {
-      const action = stringArg(input, 'action')
-      if (action !== 'status' && action !== 'update' && action !== 'revert' && action !== 'switch')
-        throw new Error('action must be status, update, revert or switch')
       const optional = (key: string): Record<string, string> => {
         const value = stringArg(input, key)
         return value === null ? {} : { [key]: value }
       }
-      return {
-        endpoint: 'ui.manage',
-        payload: {
-          action: action as UiAction,
-          ...optional('file'),
-          ...optional('asset'),
-          ...optional('repo'),
-          ...optional('tag'),
-        },
+      switch (action) {
+        case 'boot-install':
+        case 'boot-uninstall': {
+          const mechanism = stringArg(input, 'mechanism')
+          return { endpoint: `boot.${action === 'boot-install' ? 'install' : 'uninstall'}` as RpcEndpoint, payload: mechanism === null ? {} : { mechanism } }
+        }
+        case 'ui-status':
+        case 'ui-update':
+        case 'ui-revert':
+        case 'ui-switch': {
+          const uiAction = action.slice('ui-'.length) as UiAction
+          return {
+            endpoint: 'ui.manage',
+            payload: { action: uiAction, ...optional('file'), ...optional('asset'), ...optional('repo'), ...optional('tag') },
+          }
+        }
+        case 'skill-status':
+        case 'skill-install':
+        case 'skill-uninstall':
+          return { endpoint: 'skills.manage', payload: { action: action.slice('skill-'.length) as SkillsAction } }
+        default:
+          throw new Error('action must be one of boot-install, boot-uninstall, ui-status, ui-update, ui-revert, ui-switch, skill-status, skill-install, skill-uninstall')
       }
-    },
-  },
-  skills_manage: {
-    description: 'Check, install or remove the home-hosted agent skill, which is what lets coding agents outside dsh find this panel and its servers.',
-    parameters: {
-      instance: INSTANCE_PARAM,
-      action: { type: 'string', required: true, description: 'status, install or uninstall' },
-    },
-    run: (input) => {
-      const action = stringArg(input, 'action')
-      if (action !== 'status' && action !== 'install' && action !== 'uninstall')
-        throw new Error('action must be status, install or uninstall')
-      return { endpoint: 'skills.manage', payload: { action } }
     },
   },
   /**
@@ -335,7 +283,7 @@ const TOOL_SPECS: Record<AgentToolName, ToolSpec> = {
    * exactly the case this exists for.
    */
   panel_logs: {
-    description: 'Read the panel\'s own console output — what home-hosted printed while starting and supervising. Needs no API token, so it still works when the panel is up but not answering.',
+    description: 'The panel\'s own console output. Needs no API token, so it works when the panel is up but not answering.',
     parameters: {
       instance: INSTANCE_PARAM,
       lines: { type: 'string', description: 'How many trailing lines to read (default 50, `all` for everything)' },
@@ -378,8 +326,10 @@ export function toolNameFor(name: AgentToolName): string {
  * and a status call must not be blocked (or prompted for) as if it changed the UI.
  */
 const READ_ONLY_ACTIONS: Partial<Record<AgentToolName, (input: Input) => boolean>> = {
-  ui_manage: input => stringArg(input, 'action') === 'status',
-  skills_manage: input => stringArg(input, 'action') === 'status',
+  maintenance: input => {
+    const action = stringArg(input, 'action') ?? ''
+    return action === 'ui-status' || action === 'skill-status'
+  },
 }
 
 /**
@@ -816,16 +766,23 @@ function registerOne(ctx: Context, service: HomeHostedService, settings: Setting
       }
 
       const mode = sandboxMode(ctx, exec)
-      // Fail closed: only a positively identified read-only action skips the
-      // gate; an unknown action is rejected by the argument check above.
-      const mutating = mutatingTool && !(READ_ONLY_ACTIONS[name]?.(input) ?? false)
+      // Two different questions, kept apart because one answer must not imply the other:
+      //
+      // - *changes something* decides whether a target panel must be confirmed and, below Full
+      //   access, whether permission is asked at all;
+      // - *needs permission* is that second half only, and an auto-approved tool skips it.
+      //
+      // Ticking a tool in the page says "do not ask me before you change things". It does not say
+      // "act on whichever panel you like", so naming another panel still asks.
+      const changesSomething = mutatingTool && !(READ_ONLY_ACTIONS[name]?.(input) ?? false)
+      const needsPermission = changesSomething && !settings.get().agentTools.autoApprove.includes(name)
       // The panel is settled before permission is asked: a refusal here changes
       // nothing, and no question is put to the user for a call that will not run.
-      const plan = await planTarget(service, settings, request.endpoint, stringArg(input, 'instance'), mutating)
+      const plan = await planTarget(service, settings, request.endpoint, stringArg(input, 'instance'), changesSomething)
       if (!plan.ok)
         return plan.text
 
-      if (mutating && mode !== 'danger-full-access') {
+      if (needsPermission && mode !== 'danger-full-access') {
         const remedy = 'Set the session to Full access (danger-full-access), or use a session where approvals can be answered.'
         const approval = ctx.get('approval') as ApprovalLike | undefined
         if (approval?.request === undefined)
@@ -889,9 +846,11 @@ export function registerAgentTools(ctx: Context, service: HomeHostedService, set
       while (disposers.length > 0)
         disposers.pop()?.()
       const current = settings.get()
+      // The one master switch: off keeps every tool out of the model's context.
       if (!current.agentTools.enabled)
         return
-      for (const name of current.agentTools.allow) {
+      // Every tool, always. Which of them run without asking is the setting, not which exist.
+      for (const name of AGENT_TOOL_NAMES) {
         try {
           disposers.push(registerOne(scoped, service, settings, name))
         }

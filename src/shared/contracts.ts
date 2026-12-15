@@ -647,14 +647,11 @@ export interface BootStatus {
  */
 export const AGENT_TOOL_NAMES = [
   'status',
-  'workspaces_list',
   'servers_list',
   'servers_lifecycle',
   'servers_edit',
-  'autostart_manage',
-  'ui_manage',
+  'maintenance',
   'panel_logs',
-  'skills_manage',
 ] as const
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number]
@@ -666,9 +663,7 @@ export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number]
 export const MUTATING_AGENT_TOOLS: readonly AgentToolName[] = [
   'servers_lifecycle',
   'servers_edit',
-  'autostart_manage',
-  'ui_manage',
-  'skills_manage',
+  'maintenance',
 ]
 
 /** The shape this release writes; a file without it was written by 0.1.x. */
@@ -688,9 +683,18 @@ export interface PluginSettings {
   /** Manage the running harness as a home-hosted entry. */
   manageDsh: boolean
   entries: EntryIntent[]
+  /**
+   * `enabled` is the one master switch: off keeps every tool out of the model's context, for a
+   * person who wants the tokens back. There is no per-tool removal — the tools are small, and a
+   * tool that is absent cannot be discovered.
+   *
+   * `autoApprove` names the mutating tools that run **without** asking. Everything else asks, and a
+   * read-only tool never asks at all. The default is empty: a fresh install, and an upgrade, ask
+   * before anything on this machine changes.
+   */
   agentTools: {
     enabled: boolean
-    allow: AgentToolName[]
+    autoApprove: AgentToolName[]
   }
   /** Port the panel should listen on; `null` keeps whatever the config holds. */
   panel: {
@@ -748,7 +752,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   manageDsh: false,
   entries: [],
   // Every tool on by default; the session's own permission mode is what gates them.
-  agentTools: { enabled: true, allow: [...AGENT_TOOL_NAMES] },
+  agentTools: { enabled: true, autoApprove: [] },
   panel: { port: null },
   authNotice: true,
   reclaimToken: true,

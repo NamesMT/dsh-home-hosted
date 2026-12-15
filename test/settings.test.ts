@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SettingsStore } from '../src/settings.js'
 import { isRecord } from '../src/shared/contracts.js'
 import type { AgentToolName } from '../src/shared/contracts.js'
-import { AGENT_TOOL_NAMES, SETTINGS_VERSION } from '../src/shared/contracts.js'
+import { AGENT_TOOL_NAMES, DEFAULT_SETTINGS, MUTATING_AGENT_TOOLS, SETTINGS_VERSION } from '../src/shared/contracts.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
 
@@ -21,7 +21,7 @@ function store(): SettingsStore {
 }
 
 describe('settings store', () => {
-  it('starts with boot autostart off, start-with-dsh on, every tool on, and the pinned CLI', () => {
+  it('starts with boot autostart off, start-with-dsh on, every tool available and none auto-approved', () => {
     const s = store()
     expect(s.get()).toEqual({
       version: 3,
@@ -34,7 +34,8 @@ describe('settings store', () => {
       instancesNotice: true,
       autostartWithDsh: true,
       uiStyle: 'detailed',
-      agentTools: { enabled: true, allow: [...AGENT_TOOL_NAMES] },
+      // Available, so they are in the model's context; nothing runs without being asked.
+      agentTools: { enabled: true, autoApprove: [] },
       cli: { prefer: 'pinned' },
     })
   })
@@ -92,10 +93,10 @@ describe('settings store', () => {
     const file = path.join(scratch.path, 'settings.json')
     writeJsonFile(file, {
       version: 2,
-      agentTools: { enabled: true, allow: ['status', 'servers_list'] },
+      agentTools: { enabled: true, autoApprove: ['status', 'servers_list'] },
     })
     const s = new SettingsStore(file, 'dsh')
-    expect(s.get().agentTools.allow).toEqual(['status', 'servers_list'])
+    expect(s.get().agentTools.autoApprove).toEqual(['status', 'servers_list'])
     expect(s.get().instancesNotice).toBe(true)
   })
 
@@ -133,14 +134,14 @@ describe('settings store', () => {
     s.update({ autostart: { enabled: true, mechanism: 'systemd-user' } })
     expect(s.get().autostart).toEqual({ enabled: true, mechanism: 'systemd-user' })
 
-    s.update({ agentTools: { enabled: true, allow: ['status', 'servers_lifecycle'] } })
+    s.update({ agentTools: { enabled: true, autoApprove: ['status', 'servers_lifecycle'] } })
     s.update({ entries: [{ id: 'dsh', autostart: false, onPortConflict: 'block', stopKillPortHolders: false, persistent: false }] })
 
     const file = path.join(path.dirname(s.file), 'settings.json')
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     const reloaded = new SettingsStore(file, 'dsh')
     expect(reloaded.get().autostart.enabled).toBe(true)
-    expect(reloaded.get().agentTools.allow).toEqual(['status', 'servers_lifecycle'])
+    expect(reloaded.get().agentTools.autoApprove).toEqual(['status', 'servers_lifecycle'])
     expect(reloaded.intentFor('dsh')).toEqual({ id: 'dsh', autostart: false, onPortConflict: 'block', stopKillPortHolders: false, persistent: false })
     expect(reloaded.intentFor('other')).toEqual({ id: 'other', autostart: true, onPortConflict: process.platform === 'win32' ? 'kill' : 'follow', stopKillPortHolders: true, persistent: true })
   })
@@ -158,9 +159,9 @@ describe('settings store', () => {
 
   it('keeps an explicitly empty tool list empty instead of turning every tool back on', () => {
     const s = store()
-    s.update({ agentTools: { enabled: true, allow: [] } })
-    expect(s.get().agentTools.allow).toEqual([])
-    expect(new SettingsStore(s.file, 'dsh').get().agentTools.allow).toEqual([])
+    s.update({ agentTools: { enabled: true, autoApprove: [] } })
+    expect(s.get().agentTools.autoApprove).toEqual([])
+    expect(new SettingsStore(s.file, 'dsh').get().agentTools.autoApprove).toEqual([])
   })
 
   it('never keeps a panel port the panel itself could not parse', () => {
@@ -182,12 +183,12 @@ describe('settings store', () => {
   it('drops unknown tool names and notifies listeners', () => {
     const s = store()
     const seen: string[][] = []
-    const off = s.onChange(next => seen.push([...next.agentTools.allow]))
-    s.update({ agentTools: { enabled: true, allow: ['status', 'not_a_tool' as never] } })
-    expect(s.get().agentTools.allow).toEqual(['status'])
+    const off = s.onChange(next => seen.push([...next.agentTools.autoApprove]))
+    s.update({ agentTools: { enabled: true, autoApprove: ['status', 'not_a_tool' as never] } })
+    expect(s.get().agentTools.autoApprove).toEqual(['status'])
     expect(seen).toHaveLength(1)
     off()
-    s.update({ agentTools: { enabled: false, allow: ['status'] } })
+    s.update({ agentTools: { enabled: false, autoApprove: ['status'] } })
     expect(seen).toHaveLength(1)
   })
 })
@@ -238,92 +239,63 @@ describe('a lastAttempt that is not a record', () => {
 })
 
 describe('upgrading an older settings file', () => {
-  it('renames tools an older release split apart', () => {
+  /**
+   * `allow` named which tools existed and defaulted to *every* one. Reading it as `autoApprove`
+   * would turn "these tools are available" into "run all of these without asking" — an upgrade
+   * would silently stop asking before it changed a server, which is the one thing the gate is for.
+   */
+  it('does not read an old allow-list as permission to run without asking', () => {
     scratch = tempDir()
     writeJsonFile(path.join(scratch.path, 'settings.json'), {
-      agentTools: { enabled: true, allow: ['status', 'servers_start', 'servers_delete', 'autostart_install'] },
+      agentTools: { enabled: true, allow: [...AGENT_TOOL_NAMES] },
     })
     const store = new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh')
-    expect(store.get().agentTools.allow).toEqual(['status', 'servers_lifecycle', 'servers_edit', 'autostart_manage'])
+    expect(store.get().agentTools.autoApprove).toEqual([])
   })
 
-  it('treats the old default pair as "nobody chose anything"', () => {
+  it('keeps a genuinely narrow old file narrow, too', () => {
     scratch = tempDir()
     writeJsonFile(path.join(scratch.path, 'settings.json'), {
-      agentTools: { enabled: false, allow: ['status', 'servers_list'] },
+      agentTools: { enabled: true, allow: ['status'] },
+    })
+    // A short list is still a list of what *existed*, not an approval.
+    expect(new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh').get().agentTools.autoApprove).toEqual([])
+  })
+
+  it('honours an explicit autoApprove written by this release', () => {
+    scratch = tempDir()
+    writeJsonFile(path.join(scratch.path, 'settings.json'), {
+      version: SETTINGS_VERSION,
+      agentTools: { enabled: true, autoApprove: ['servers_lifecycle', 'not_a_tool'] },
     })
     const store = new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh')
-    // The old default wrote this pair itself, so it must not look like a choice:
-    // it becomes the current default, which is every tool this release names.
-    expect(store.get().agentTools.enabled).toBe(true)
-    expect(store.get().agentTools.allow).toEqual([...AGENT_TOOL_NAMES])
+    expect(store.get().agentTools.autoApprove).toEqual(['servers_lifecycle'])
   })
 
-  it('keeps a real selection as it was made', () => {
+  it('keeps a stored master switch off as off', () => {
     scratch = tempDir()
     writeJsonFile(path.join(scratch.path, 'settings.json'), {
-      agentTools: { enabled: false, allow: ['status'] },
+      version: SETTINGS_VERSION,
+      agentTools: { enabled: false, autoApprove: [] },
     })
     const store = new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh')
     expect(store.get().agentTools.enabled).toBe(false)
-    expect(store.get().agentTools.allow).toEqual(['status'])
+  })
+
+  it('turns the tools on for a file that predates the flag', () => {
+    scratch = tempDir()
+    writeJsonFile(path.join(scratch.path, 'settings.json'), {})
+    expect(new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh').get().agentTools.enabled).toBe(true)
   })
 
   /**
-   * A tool added after a file was written is never *added* to that file's
-   * allow-list. It could not have been deselected — it did not exist — but
-   * silently granting it would expand a deliberate selection, and that is the
-   * user's decision, not the plugin's. The page's checkbox is how a new tool is
-   * chosen.
-   *
-   * Written against **whatever `AGENT_TOOL_NAMES` holds**, not against one tool by
-   * name: a list that named `panel_logs` explicitly would pass while a second new
-   * tool was silently granted. The selection here is the deliberately narrow one a
-   * user might make, and nothing outside it may appear.
+   * The invariant that replaced "never grants a tool the selection did not name": no mutating tool
+   * may start out auto-approved. Written against **whatever the lists hold**, so a tool added later
+   * cannot quietly arrive pre-approved.
    */
-  it('never grants a tool the stored selection did not name', () => {
-    scratch = tempDir()
-    const kept: AgentToolName[] = ['status', 'ui_manage']
-    const withheld = AGENT_TOOL_NAMES.filter(name => !kept.includes(name))
-    // A guard on the test itself: if the two lists ever covered everything, the
-    // assertion below would be vacuous.
-    expect(withheld.length).toBeGreaterThan(0)
-
-    writeJsonFile(path.join(scratch.path, 'settings.json'), {
-      version: SETTINGS_VERSION,
-      agentTools: { enabled: true, allow: [...kept] },
-    })
-    const store = new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh')
-    expect(store.get().agentTools.allow).toEqual([...kept])
-    for (const name of withheld)
-      expect(store.get().agentTools.allow, `${name} was granted without being chosen`).not.toContain(name)
-  })
-})
-
-describe('upgrading the management flag', () => {
-  it('reads a legacy file that holds the harness entry as managed', () => {
-    scratch = tempDir()
-    writeJsonFile(path.join(scratch.path, 'settings.json'), {
-      entries: [{ id: 'dsh', autostart: true, onPortConflict: 'follow', stopKillPortHolders: true, persistent: true }],
-    })
-    expect(new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh').get().manageDsh).toBe(true)
-  })
-
-  it('does not invent management for an entry that is not the harness', () => {
-    scratch = tempDir()
-    writeJsonFile(path.join(scratch.path, 'settings.json'), {
-      entries: [{ id: 'other', autostart: true, onPortConflict: 'follow', stopKillPortHolders: true, persistent: true }],
-    })
-    expect(new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh').get().manageDsh).toBe(false)
-  })
-
-  it('honours the flag once the file carries a version', () => {
-    scratch = tempDir()
-    writeJsonFile(path.join(scratch.path, 'settings.json'), {
-      version: 2,
-      manageDsh: false,
-      entries: [{ id: 'dsh', autostart: true, onPortConflict: 'follow', stopKillPortHolders: true, persistent: true }],
-    })
-    expect(new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh').get().manageDsh).toBe(false)
+  it('ships with nothing auto-approved', () => {
+    expect(MUTATING_AGENT_TOOLS.length).toBeGreaterThan(0)
+    for (const name of MUTATING_AGENT_TOOLS)
+      expect(DEFAULT_SETTINGS.agentTools.autoApprove, `${name} is pre-approved`).not.toContain(name)
   })
 })

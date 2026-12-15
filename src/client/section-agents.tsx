@@ -1,27 +1,29 @@
-import { AGENT_TOOL_NAMES } from '../shared/contracts.js'
+import { AGENT_TOOL_NAMES, MUTATING_AGENT_TOOLS } from '../shared/contracts.js'
 import { AGENT_TOOL_DESC_KEYS, AGENT_TOOL_KEYS, isMutatingTool } from './format.js'
 import { IconSliders } from './icons.js'
 import type { SectionProps } from './props.js'
 import { toggleAllowed } from './settings.js'
 import { Check, Chip, Hint, Switch } from './ui.js'
 
-/** How many tools are on, for the subsection heading: "3 of 8 on". */
-export function agentToolCount(status: SectionProps['status']): number {
-  const allow = status.settings.agentTools.allow ?? []
-  return AGENT_TOOL_NAMES.filter(name => allow.includes(name)).length
+/** How many tools run without asking, for the subsection heading: "1 of 3 on". */
+export function agentAutoApprovedCount(status: SectionProps['status']): number {
+  const autoApprove = status.settings.agentTools.autoApprove ?? []
+  return MUTATING_AGENT_TOOLS.filter(name => autoApprove.includes(name)).length
 }
 
 /** The agent tool switches, without the outer card: a subsection of Plugin settings. */
 export function AgentsSettingsBody({ t, status, updateSettings, busy, uiStyle }: SectionProps) {
   const agentTools = status.settings.agentTools
-  const allow = agentTools.allow ?? []
+  const autoApprove = agentTools.autoApprove ?? []
 
+  // The checkbox means "run this one without asking". Only a mutating tool can be ticked: a
+  // read-only call never asks, so a checkbox for it would be permanently on and mean nothing.
   const toggle = (name: typeof AGENT_TOOL_NAMES[number], enabled: boolean): void => {
     updateSettings(current => ({
       ...current,
       agentTools: {
         ...current.agentTools,
-        allow: toggleAllowed(current.agentTools.allow ?? [], name, enabled),
+        autoApprove: toggleAllowed(current.agentTools.autoApprove ?? [], name, enabled),
       },
     }))
   }
@@ -64,14 +66,16 @@ export function AgentsSettingsBody({ t, status, updateSettings, busy, uiStyle }:
                 <label className="hh-tool-card" key={name}>
                   <input
                     type="checkbox"
-                    checked={allow.includes(name)}
-                    disabled={!agentTools.enabled}
+                    checked={autoApprove.includes(name)}
+                    disabled={!agentTools.enabled || !isMutatingTool(name)}
                     onChange={event => toggle(name, event.target.checked)}
                   />
                   <span className="hh-tool-card-body">
                     <span className="hh-tool-card-head">
                       <span className="hh-tool-card-name">{t(AGENT_TOOL_KEYS[name])}</span>
-                      {isMutatingTool(name) ? <Chip tone="warn">{t('agentApprovalBadge')}</Chip> : null}
+                      {isMutatingTool(name)
+                        ? <Chip tone="warn">{autoApprove.includes(name) ? t('agentAutoApproved') : t('agentNeedsApproval')}</Chip>
+                        : <Chip tone="ok">{t('agentReadOnly')}</Chip>}
                     </span>
                     <span className="hh-tool-card-desc">{t(AGENT_TOOL_DESC_KEYS[name])}</span>
                   </span>
@@ -90,8 +94,8 @@ export function AgentsSettingsBody({ t, status, updateSettings, busy, uiStyle }:
                       {isMutatingTool(name) ? <Chip tone="warn">{t('agentApprovalBadge')}</Chip> : null}
                     </>
                   )}
-                  checked={allow.includes(name)}
-                  disabled={!agentTools.enabled}
+                  checked={autoApprove.includes(name)}
+                  disabled={!agentTools.enabled || !isMutatingTool(name)}
                   onChange={enabled => toggle(name, enabled)}
                 />
               ))}

@@ -76,18 +76,16 @@ function normalize(raw: Partial<PluginSettings> | null, fallbackEntryId: string)
   const entries = Array.isArray(raw?.entries)
     ? raw.entries.map(intent => normalizeIntent(intent, fallbackEntryId))
     : []
-  const declared = Array.isArray(raw?.agentTools?.allow) ? raw.agentTools.allow : null
-  // Only a file written before the version stamp needs translating: the release
-  // that wrote it named tools this one merged, and dropping those names silently
-  // would turn every tool off on upgrade.
+  // `allow` meant "which of the tools exist", and every tool being listed was the *default*, not a
+  // decision. It cannot become `autoApprove` — that would read the old default as "run everything
+  // without asking", which is the opposite of what it said. A file carrying `allow` therefore gets
+  // an empty `autoApprove` and is asked about every change, which is the safe reading of a list the
+  // person never chose.
+  const declaredAuto = Array.isArray(raw?.agentTools?.autoApprove) ? raw.agentTools.autoApprove : null
+  const autoApprove = declaredAuto === null
+    ? [...DEFAULT_SETTINGS.agentTools.autoApprove]
+    : [...new Set(declaredAuto.filter(knownTool))] as AgentToolName[]
   const legacyFile = (typeof raw?.version === 'number' ? raw.version : 1) < PRE_MERGE_SETTINGS_VERSION
-  const migrated = declared === null
-    ? null
-    : [...new Set(declared.map(name => (legacyFile ? LEGACY_TOOL_NAMES[name] ?? name : name)).filter(knownTool))] as AgentToolName[]
-  // In a legacy file the old default pair is not a choice, it is what that
-  // release wrote for "unset".
-  const choseNothing = legacyFile && declared !== null && migrated !== null && isLegacyDefaultAllowlist(declared)
-  const allow = migrated === null || choseNothing ? [...DEFAULT_SETTINGS.agentTools.allow] : migrated
   // Only a real attempt is kept. `lastAttempt?: BootAttempt` means *absent or an
   // object*, and spreading anything else through broke that: a file (or an RPC patch)
   // carrying an explicit `null` — which is what a cleared optional looks like once it
@@ -128,13 +126,13 @@ function normalize(raw: Partial<PluginSettings> | null, fallbackEntryId: string)
     autostartWithDsh: raw?.autostartWithDsh === undefined ? DEFAULT_SETTINGS.autostartWithDsh : raw.autostartWithDsh === true,
     uiStyle: raw?.uiStyle === 'compact' ? 'compact' : 'detailed',
     agentTools: {
-      // Absent means the default (on), and so does the pair the previous
-      // release wrote for it; any other explicit false stays false.
-      enabled: choseNothing || raw?.agentTools?.enabled === undefined
+      // Absent means on. An explicit false is honoured: it is the person switching the whole
+      // surface off to keep it out of the model's context.
+      enabled: raw?.agentTools?.enabled === undefined
         ? DEFAULT_SETTINGS.agentTools.enabled
         : raw.agentTools.enabled === true,
-      // Absent means every tool; an explicit empty list means none of them.
-      allow,
+      // Absent means ask about everything; a list names what runs without asking.
+      autoApprove,
     },
     cli: {
       prefer: raw?.cli?.prefer === 'global' ? 'global' : 'pinned',

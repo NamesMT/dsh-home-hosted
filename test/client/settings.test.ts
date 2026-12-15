@@ -56,11 +56,11 @@ describe('diffSettings', () => {
     expect(diffSettings(base, next)).toEqual({ autostart: { mechanism: 'systemd-user' } })
   })
 
-  it('replaces the whole allow array when one tool changes', () => {
-    const base = settings({ agentTools: { enabled: true, allow: ['status', 'servers_list'] } })
-    const next = settings({ agentTools: { enabled: true, allow: ['status', 'servers_list', 'servers_lifecycle'] } })
+  it('replaces the whole auto-applied list when one tool is ticked', () => {
+    const base = settings({ agentTools: { enabled: true, autoApprove: ['servers_lifecycle'] } })
+    const next = settings({ agentTools: { enabled: true, autoApprove: ['servers_lifecycle', 'servers_edit'] } })
     expect(diffSettings(base, next)).toEqual({
-      agentTools: { allow: ['status', 'servers_list', 'servers_lifecycle'] },
+      agentTools: { autoApprove: ['servers_lifecycle', 'servers_edit'] },
     })
   })
 

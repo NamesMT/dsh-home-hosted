@@ -38,13 +38,19 @@ interface Harness {
    * id a model would get from `home_hosted_workspaces_list`.
    */
   execute: (index: number, input: Record<string, unknown>, exec?: unknown) => Promise<string>
+  /** Run one tool by name; the order tools register in is not interesting. */
+  run: (name: AgentToolName, input: Record<string, unknown>, exec?: unknown) => Promise<string>
 }
 
 const MANAGED_WORKSPACE = 'default'
 
+/** Tools whose arguments name the workspace a server id is unique inside. */
+const WORKSPACE_TOOLS: AgentToolName[] = ['servers_list', 'servers_lifecycle', 'servers_edit']
+
 function harness(options: {
   approval?: (toolName: string) => string
-  allow?: AgentToolName[]
+  /** Tools that run without asking. Every tool is always registered. */
+  autoApprove?: AgentToolName[]
   enabled?: boolean
   sandbox?: string | null
   /** The panel inventory the service reports; `undefined` means a host without one. */
@@ -56,7 +62,10 @@ function harness(options: {
 } = {}): Harness {
   const scratch = tempDir()
   const settings = new SettingsStore(`${scratch.path}/settings.json`, 'dsh')
-  settings.update({ agentTools: { enabled: options.enabled ?? true, allow: options.allow ?? ['status', 'servers_list'] } })
+  settings.update({ agentTools: { enabled: options.enabled ?? true, autoApprove: options.autoApprove ?? [] } })
+  // Every tool registers now, so index 0 is `status` and means nothing. A test that says
+  // `execute(0, …)` is naming the tool it declared in `autoApprove`, and that is what it gets.
+  const declared = options.autoApprove?.[0]
 
   const tools: RegisteredTool[] = []
   const calls: Harness['calls'] = []
@@ -134,12 +143,27 @@ function harness(options: {
     update: patch => settings.update(patch),
     registeredNames: () => tools.map(tool => tool.name),
     execute: async (index, input, exec = { agent: 'a' }) => {
-      const workspaceTools: AgentToolName[] = ['servers_list', 'servers_lifecycle', 'servers_edit']
-      const needsWorkspace = workspaceTools.some(name => tools[index]!.name === toolNameFor(name))
+      const resolved = declared === undefined
+        ? index
+        : tools.findIndex(tool => tool.name === toolNameFor(declared))
+      const tool = tools[resolved]
+      if (tool === undefined)
+        throw new Error(`execute(${index}) names no registered tool`)
+      const needsWorkspace = WORKSPACE_TOOLS.some(candidate => tool.name === toolNameFor(candidate))
       const withWorkspace = needsWorkspace && !('workspace' in input)
         ? { workspace: MANAGED_WORKSPACE, ...input }
         : input
-      return await tools[index]!.execute(withWorkspace, exec)
+      return await tool.execute(withWorkspace, exec)
+    },
+    // Every tool is registered now, so an index says nothing about *which* tool ran. Addressing by
+    // name is what the tests mean, and it cannot silently point at a different tool after a merge.
+    run: async (name: AgentToolName, input: Record<string, unknown>, exec: unknown = { agent: 'a' }) => {
+      const tool = tools.find(candidate => candidate.name === toolNameFor(name))
+      if (tool === undefined)
+        throw new Error(`${name} is not registered`)
+      // The same workspace default `execute` applies, so one helper is not stricter than the other.
+      const needsWorkspace = WORKSPACE_TOOLS.some(candidate => candidate === name)
+      return await tool.execute(needsWorkspace && !('workspace' in input) ? { workspace: MANAGED_WORKSPACE, ...input } : input, exec)
     },
   }
 }
@@ -154,8 +178,8 @@ describe('agent tools', () => {
    * which is the same constant the host's refusal reads, so the two cannot drift.
    */
   it('enumerates exactly the mechanisms the host accepts', () => {
-    const h = harness({ allow: ['autostart_manage'] })
-    const tool = h.tools.find(candidate => candidate.name === toolNameFor('autostart_manage'))!
+    const h = harness({ autoApprove: ['maintenance'] })
+    const tool = h.tools.find(candidate => candidate.name === toolNameFor('maintenance'))!
     const properties = (tool.parameters as { properties: Record<string, { enum?: string[] }> }).properties
     expect(properties.mechanism?.enum).toEqual([...BOOT_MECHANISM_NAMES])
     // `auto` is the settings file's own value, not a mechanism: the page sends `{}` for it.
@@ -170,15 +194,47 @@ describe('agent tools', () => {
    * `serverSchema`, from the installed dependency's sourcemap, so the two cannot drift
    * apart silently again: a field the panel grows fails here until it is advertised.
    */
-  it('advertises every entry field the panel accepts, read from the panel itself', () => {
-    const accepted = panelEntryFields()
-
-    const h = harness({ allow: ['servers_edit'] })
+  /**
+   * The schema advertises the seven fields that decide whether a server runs, not all 27 the panel
+   * accepts: the whole set cost ~4.5 KB of every request. What matters is that the cut is only to
+   * what is *advertised* — a model that knows a field can still send it, and the panel still
+   * accepts it. This asserts both halves against the panel itself.
+   */
+  /**
+   * The schema names no entry field at all, on purpose: the panel takes 27, their full shape cost
+   * ~4.5 KB of every request, and the installed skill already teaches them. What must hold is that
+   * the cut is only to what is *announced* — any field the panel accepts still passes through.
+   */
+  it('announces no entry fields, and still accepts every one the panel takes', () => {
+    const h = harness({ autoApprove: ['servers_edit'] })
     const tool = h.tools.find(candidate => candidate.name === toolNameFor('servers_edit'))!
-    const entry = (tool.parameters as { properties: { entry: { properties: Record<string, unknown> } } }).properties.entry
-    const advertised = Object.keys(entry.properties)
-    // `id` is the entry's key and is named at create time; the panel names it too.
-    expect(advertised.sort()).toEqual(accepted.sort())
+    const params = (tool.parameters as {
+      properties: Record<string, { properties?: Record<string, unknown>, additionalProperties?: boolean, description?: string }>
+    }).properties
+
+    for (const name of ['entry', 'patch']) {
+      // Open, so nothing the panel accepts is refused for not being listed.
+      expect(params[name]?.additionalProperties, name).toBe(true)
+      expect(params[name]?.description, name).toContain('docs/SERVERS.md')
+    }
+    // And the cap this exists to protect: the whole schema is small enough to ignore per turn.
+    // Bounded, not exact: a budget that would notice the 27-field shape coming back (~4.5 KB).
+    expect(JSON.stringify(tool.parameters).length).toBeLessThan(900)
+  })
+
+  it('registers every tool whatever is auto-approved, and follows the master switch', () => {
+    const h = harness({ autoApprove: [] })
+    // Nothing ticked still means every tool, in a stable order.
+    expect(h.registeredNames()).toEqual(AGENT_TOOL_NAMES.map(toolNameFor))
+
+    h.update({ agentTools: { enabled: true, autoApprove: ['servers_lifecycle'] } })
+    expect(h.registeredNames()).toEqual(AGENT_TOOL_NAMES.map(toolNameFor))
+
+    h.update({ agentTools: { enabled: false, autoApprove: [] } })
+    expect(h.registeredNames()).toEqual([])
+
+    h.update({ agentTools: { enabled: true, autoApprove: [] } })
+    expect(h.registeredNames()).toEqual(AGENT_TOOL_NAMES.map(toolNameFor))
   })
 
   it('registers nothing while the feature is off', () => {
@@ -186,28 +242,17 @@ describe('agent tools', () => {
     expect(h.tools).toHaveLength(0)
   })
 
-  it('registers exactly the allowlisted tools and follows later changes', () => {
-    const h = harness({ allow: ['status', 'servers_list'] })
-    expect(h.registeredNames()).toEqual(['home_hosted_status', 'home_hosted_servers_list'])
-
-    h.update({ agentTools: { enabled: true, allow: ['servers_lifecycle'] } })
-    expect(h.registeredNames()).toEqual(['home_hosted_servers_lifecycle'])
-
-    h.update({ agentTools: { enabled: false, allow: ['servers_lifecycle'] } })
-    expect(h.registeredNames()).toEqual([])
-  })
-
-  it('turns every tool on by default', () => {
+  it('ships every tool available and nothing auto-approved', () => {
     const scratch = tempDir()
     const settings = new SettingsStore(`${scratch.path}/settings.json`, 'dsh')
+    // The master switch is on, so the tools are in the model's context...
     expect(settings.get().agentTools.enabled).toBe(true)
-    // Every tool `AGENT_TOOL_NAMES` names, in its order — so adding one to that
-    // list is what grants it, and this assertion moves with it.
-    expect(settings.get().agentTools.allow).toEqual([...AGENT_TOOL_NAMES])
+    // ...and none of them changes this machine without being asked first.
+    expect(settings.get().agentTools.autoApprove).toEqual([])
   })
 
   it('answers a read-only tool without asking for approval', async () => {
-    const h = harness({ allow: ['status'] })
+    const h = harness({ autoApprove: ['status'] })
     const tool = h.tools.find(candidate => candidate.name === toolNameFor('status'))!
     const answer = await tool.execute({}, { agent: 'agent-1' })
     expect(h.approvals).toHaveLength(0)
@@ -221,7 +266,7 @@ describe('agent tools', () => {
    * hardest to come by in exactly the case it exists for.
    */
   it('reads the panel console without approval, and parses its line count', async () => {
-    const h = harness({ allow: ['panel_logs'] })
+    const h = harness({ autoApprove: ['panel_logs'] })
     const tool = h.tools.find(candidate => candidate.name === toolNameFor('panel_logs'))!
     expect(tool).toBeDefined()
 
@@ -248,7 +293,7 @@ describe('agent tools', () => {
    * `12abc` → `{lines:12}`. The whole trimmed argument must be a decimal integer.
    */
   it('refuses a partly numeric line count instead of parsing its prefix', async () => {
-    const h = harness({ allow: ['panel_logs'] })
+    const h = harness({ autoApprove: ['panel_logs'] })
     const tool = h.tools.find(candidate => candidate.name === toolNameFor('panel_logs'))!
     for (const raw of ['1e3', '0x10', '0b11', '0o17', '12abc', '10.5', '1_000', '  1 2  ', '+', '-', '--3', '1e', 'NaN', 'Infinity']) {
       const answer = await tool.execute({ lines: raw }, { agent: 'a' })
@@ -275,7 +320,7 @@ describe('agent tools', () => {
 
   it('maps a lifecycle action onto its endpoint', async () => {
     for (const action of ['start', 'stop', 'restart']) {
-      const h = harness({ allow: ['servers_lifecycle'], sandbox: 'danger-full-access' })
+      const h = harness({ autoApprove: ['servers_lifecycle'], sandbox: 'danger-full-access' })
       const answer = await h.execute(0, { action, id: 'other' }, { agent: 'a' })
       expect(h.calls[0]).toEqual({ endpoint: `servers.${action}`, payload: { id: 'other', workspace: 'default' } })
       expect(answer).toContain(`servers.${action}`)
@@ -283,7 +328,7 @@ describe('agent tools', () => {
   })
 
   it('checks the arguments of the merged edit tool', async () => {
-    const h = harness({ allow: ['servers_edit'], sandbox: 'danger-full-access' })
+    const h = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
     expect(await h.execute(0, { action: 'create' })).toContain('entry must be a JSON object to create a server (received: missing)')
     expect(await h.execute(0, { action: 'update', id: 'x' })).toContain('patch must be a JSON object to update a server (received: missing)')
     expect(await h.execute(0, { action: 'delete' })).toContain('id is required')
@@ -295,24 +340,24 @@ describe('agent tools', () => {
   })
 
   it('maps autostart and ui actions', async () => {
-    const autostart = harness({ allow: ['autostart_manage'], sandbox: 'danger-full-access' })
-    await autostart.execute(0, { action: 'install', mechanism: 'launchd-daemon' }, { agent: 'a' })
+    const autostart = harness({ autoApprove: ['maintenance'], sandbox: 'danger-full-access' })
+    await autostart.execute(0, { action: 'boot-install', mechanism: 'launchd-daemon' }, { agent: 'a' })
     expect(autostart.calls[0]).toEqual({ endpoint: 'boot.install', payload: { mechanism: 'launchd-daemon' } })
-    await autostart.execute(0, { action: 'uninstall' }, { agent: 'a' })
+    await autostart.execute(0, { action: 'boot-uninstall' }, { agent: 'a' })
     expect(autostart.calls[1]).toEqual({ endpoint: 'boot.uninstall', payload: {} })
 
-    const ui = harness({ allow: ['ui_manage'], sandbox: 'danger-full-access' })
-    await ui.execute(0, { action: 'switch', file: '/tmp/x.zip' }, { agent: 'a' })
+    const ui = harness({ autoApprove: ['maintenance'], sandbox: 'danger-full-access' })
+    await ui.execute(0, { action: 'ui-switch', file: '/tmp/x.zip' }, { agent: 'a' })
     expect(ui.calls[0]).toEqual({ endpoint: 'ui.manage', payload: { action: 'switch', file: '/tmp/x.zip' } })
     expect(await ui.execute(0, { action: 'delete' }, { agent: 'a' })).toContain('action must be')
   })
 
   it('passes an official UI asset through instead of a downloaded zip', async () => {
-    const ui = harness({ allow: ['ui_manage'], sandbox: 'danger-full-access' })
-    await ui.execute(0, { action: 'switch', asset: 'noc-console' })
+    const ui = harness({ autoApprove: ['maintenance'], sandbox: 'danger-full-access' })
+    await ui.execute(0, { action: 'ui-switch', asset: 'noc-console' })
     expect(ui.calls[0]).toEqual({ endpoint: 'ui.manage', payload: { action: 'switch', asset: 'noc-console' } })
 
-    await ui.execute(0, { action: 'switch', asset: 'noc-console', repo: 'acme/console', tag: 'v2' })
+    await ui.execute(0, { action: 'ui-switch', asset: 'noc-console', repo: 'acme/console', tag: 'v2' })
     expect(ui.calls[1]).toEqual({
       endpoint: 'ui.manage',
       payload: { action: 'switch', asset: 'noc-console', repo: 'acme/console', tag: 'v2' },
@@ -320,52 +365,57 @@ describe('agent tools', () => {
   })
 
   it('drops an argument a call did not give, rather than sending an empty one', async () => {
-    const ui = harness({ allow: ['ui_manage'], sandbox: 'danger-full-access' })
-    await ui.execute(0, { action: 'update', file: '' })
+    const ui = harness({ autoApprove: ['maintenance'], sandbox: 'danger-full-access' })
+    await ui.execute(0, { action: 'ui-update', file: '' })
     expect(ui.calls[0]).toEqual({ endpoint: 'ui.manage', payload: { action: 'update' } })
   })
 
   it('requires the workspace on every server call, so an id is never ambiguous', async () => {
-    const h = harness({ allow: ['servers_lifecycle'], sandbox: 'danger-full-access' })
-    const parameters = h.tools[0]!.parameters as { required?: string[] }
+    const h = harness({ autoApprove: ['servers_lifecycle'], sandbox: 'danger-full-access' })
+    // By name: every tool registers, so index 0 is `status`.
+    const tool = h.tools.find(candidate => candidate.name === toolNameFor('servers_lifecycle'))!
+    const parameters = tool.parameters as { required?: string[] }
     // Requiredness is announced where a model reads it, and enforced before the
     // handler: both halves have to agree or the model gets no signal at all.
     expect(parameters.required).toContain('workspace')
-    await expect(h.tools[0]!.execute({ action: 'start', id: 'x' }, { agent: 'a' }))
+    await expect(tool.execute({ action: 'start', id: 'x' }, { agent: 'a' }))
       .rejects.toThrow(/"workspace"/)
   })
 
   it('does not ask for approval for a read-only ui status call', async () => {
-    const h = harness({ allow: ['ui_manage'], sandbox: 'workspace-write' })
-    const answer = await h.execute(0, { action: 'status' }, { agent: 'a' })
+    const h = harness({ autoApprove: ['maintenance'], sandbox: 'workspace-write' })
+    const answer = await h.execute(0, { action: 'ui-status' }, { agent: 'a' })
     expect(h.approvals).toHaveLength(0)
     expect(h.calls[0]).toEqual({ endpoint: 'ui.manage', payload: { action: 'status' } })
     expect(answer).toContain('ui.manage')
   })
 
   it('still asks before a ui action that changes the panel', async () => {
-    const h = harness({ allow: ['ui_manage'], sandbox: 'workspace-write' })
-    for (const action of ['update', 'revert', 'switch']) {
-      expect(await h.execute(0, { action }, { agent: 'a' })).toContain('refused')
+    // Auto-approving `maintenance` is what makes this the asking path's opposite, so the list is
+    // empty on purpose: the gate is the subject.
+    const h = harness({ autoApprove: [], sandbox: 'workspace-write' })
+    for (const action of ['ui-update', 'ui-revert', 'ui-switch']) {
+      expect(await h.run('maintenance', { action }, { agent: 'a' })).toContain('refused')
     }
     // An unknown action is a bad input, not a read-only one: it is rejected
     // before any permission prompt, and nothing runs.
-    expect(await h.execute(0, { action: 'Status' }, { agent: 'a' })).toContain('action must be')
+    expect(await h.run('maintenance', { action: 'Status' }, { agent: 'a' })).toContain('action must be')
     expect(h.approvals).toHaveLength(0)
     expect(h.calls).toHaveLength(0)
   })
 
   it('fails closed when the deployment has no approval service', async () => {
-    const h = harness({ allow: ['servers_lifecycle'] })
-    const answer = await h.execute(0, { action: 'start', id: 'other' }, { agent: 'agent-1' })
+    // Not auto-approved: the gate is exactly what is under test.
+    const h = harness({ autoApprove: [] })
+    const answer = await h.run('servers_lifecycle', { action: 'start', id: 'other' }, { agent: 'agent-1' })
     expect(answer).toContain('refused')
     expect(h.calls).toHaveLength(0)
   })
 
   it('refuses when approval rejects or cancels', async () => {
     for (const outcome of ['rejected', 'cancelled', 'unavailable']) {
-      const h = harness({ allow: ['servers_edit'], approval: () => outcome })
-      const answer = await h.execute(0, { action: 'delete', id: 'other' }, { agent: 'agent-1' })
+      const h = harness({ autoApprove: [], approval: () => outcome })
+      const answer = await h.run('servers_edit', { action: 'delete', id: 'other' }, { agent: 'agent-1' })
       expect(answer).toContain(`refused: approval answered "${outcome}"`)
       expect(answer).toContain('Full access')
       expect(h.calls).toHaveLength(0)
@@ -373,8 +423,8 @@ describe('agent tools', () => {
   })
 
   it('runs a mutating tool once approval allows it', async () => {
-    const h = harness({ allow: ['servers_edit'], approval: () => 'allowed-once' })
-    const answer = await h.execute(0, { action: 'update', id: 'dsh', patch: { autostart: false } }, { agent: 'agent-1' })
+    const h = harness({ autoApprove: [], approval: () => 'allowed-once' })
+    const answer = await h.run('servers_edit', { action: 'update', id: 'dsh', patch: { autostart: false } }, { agent: 'agent-1' })
     expect(h.approvals).toHaveLength(1)
     expect(h.approvals[0]?.toolName).toBe('home_hosted_servers_edit')
     expect(h.calls[0]).toEqual({ endpoint: 'servers.update', payload: { id: 'dsh', patch: { autostart: false }, workspace: 'default' } })
@@ -384,7 +434,7 @@ describe('agent tools', () => {
   it('reports a failed call as a tool result instead of throwing', async () => {
     const scratch = tempDir()
     const settings = new SettingsStore(`${scratch.path}/settings.json`, 'dsh')
-    settings.update({ agentTools: { enabled: true, allow: ['servers_lifecycle'] } })
+    settings.update({ agentTools: { enabled: true, autoApprove: ['servers_lifecycle'] } })
     const tools: RegisteredTool[] = []
     const scoped = {
       tools: { register: (definition: RegisteredTool) => { tools.push(definition); return () => {} } },
@@ -408,25 +458,27 @@ describe('structured arguments through the bridge', () => {
    * all, and every real session then delivered something `create`/`update` could
    * not read. These assert the projection, not just the handler.
    */
-  it('declares entry and patch as objects with named fields', () => {
-    const h = harness({ allow: ['servers_edit'], sandbox: 'danger-full-access' })
-    const properties = (h.tools[0]!.parameters as {
-      properties: Record<string, { type?: string, additionalProperties?: boolean, properties?: Record<string, unknown> }>
+  it('declares entry and patch as open objects that reach the panel untouched', async () => {
+    const h = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
+    // By name: every tool registers, so index 0 is `status`.
+    const properties = (h.tools.find(tool => tool.name === toolNameFor('servers_edit'))!.parameters as {
+      properties: Record<string, { type?: string, additionalProperties?: boolean }>
     }).properties
-    expect(properties.entry?.type).toBe('object')
-    expect(properties.entry?.additionalProperties).toBe(true)
-    expect(Object.keys(properties.entry?.properties ?? {})).toContain('command')
-    expect(properties.patch?.type).toBe('object')
-    // A patch never renames, so its `id` is not required and create's is.
-    expect((properties.entry as { required?: string[] }).required).toEqual(['id'])
-    expect((properties.patch as { required?: string[] }).required ?? []).toEqual([])
-    // The panel's own schema is `1..65535 | null`, so a patch can clear a port.
-    const port = (properties.entry as { properties?: Record<string, { oneOf?: unknown[] }> }).properties?.port
-    expect(port?.oneOf).toHaveLength(2)
+    for (const name of ['entry', 'patch']) {
+      expect(properties[name]?.type, name).toBe('object')
+      expect(properties[name]?.additionalProperties, name).toBe(true)
+    }
+    // A field the schema never mentions still reaches the panel: that is what makes the cut safe.
+    await h.run('servers_edit', { action: 'create', entry: { id: 'x', command: 'node', health: { mode: 'http' } } })
+    expect(h.calls[0]).toEqual({
+      endpoint: 'servers.create',
+      payload: { entry: { id: 'x', command: 'node', health: { mode: 'http' } }, workspace: 'default' },
+    })
   })
 
+
   it('carries a real entry object through to the endpoint unchanged', async () => {
-    const h = harness({ allow: ['servers_edit'], sandbox: 'danger-full-access' })
+    const h = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
     const entry = { id: 'x', command: 'sleep', args: ['5'], env: { A: 'b' } }
     await h.execute(0, { action: 'create', entry }, { agent: 'a' })
     expect(h.calls[0]).toEqual({ endpoint: 'servers.create', payload: { entry, workspace: 'default' } })
@@ -437,7 +489,7 @@ describe('structured arguments through the bridge', () => {
   })
 
   it('names the parameter and the received type when a value cannot be used', async () => {
-    const h = harness({ allow: ['servers_edit'], sandbox: 'danger-full-access' })
+    const h = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
     // The declared object type is what rejects a wrong shape, before the handler.
     await expect(h.execute(0, { action: 'create', entry: 'not json' }))
       .rejects.toThrow(/"entry" must be an object/)
@@ -482,14 +534,14 @@ describe('panel targeting', () => {
   it('refuses a target it cannot check when the host reports no inventory', async () => {
     // No inventory means no way to tell which panel is meant; falling back to the
     // managed panel would be the silent retarget this must not do.
-    const h = harness({ allow: ['servers_edit'], sandbox: 'danger-full-access' })
+    const h = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
     const answer = await h.execute(0, { action: 'delete', id: 'dsh', instance: '/other' }, { agent: 'a' })
     expect(answer).toContain('refused: this host could not list the home-hosted panels')
     expect(h.calls).toHaveLength(0)
   })
 
   it('refuses a panel it cannot find', async () => {
-    const h = harness({ allow: ['servers_lifecycle'], sandbox: 'danger-full-access', instances: [managed] })
+    const h = harness({ autoApprove: ['servers_lifecycle'], sandbox: 'danger-full-access', instances: [managed] })
     const answer = await h.execute(0, { action: 'start', id: 'x', instance: '/nope' }, { agent: 'a' })
     expect(answer).toContain('no home-hosted panel at "/nope"')
     expect(h.calls).toHaveLength(0)
@@ -497,7 +549,7 @@ describe('panel targeting', () => {
 
   it('accepts the managed panel named by path or url, and never sends the selector to the panel', async () => {
     for (const selector of ['/managed', 'http://127.0.0.1:3999']) {
-      const h = harness({ allow: ['servers_lifecycle'], sandbox: 'danger-full-access', instances: [managed, other] })
+      const h = harness({ autoApprove: ['servers_lifecycle'], sandbox: 'danger-full-access', instances: [managed, other] })
       const answer = await h.execute(0, { action: 'start', id: 'x', instance: selector }, { agent: 'a' })
       expect(h.calls[0]).toEqual({ endpoint: 'servers.start', payload: { id: 'x', workspace: 'default' } })
       expect(h.asks).toHaveLength(0)
@@ -507,7 +559,7 @@ describe('panel targeting', () => {
 
   it('changes another panel through its config file once the user confirms', async () => {
     const h = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => fileAnswer,
@@ -522,7 +574,7 @@ describe('panel targeting', () => {
 
   it('mints a token and uses another panel\'s API when the user picks that', async () => {
     const h = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => ({ answers: [{ id: 'home-hosted-foreign-panel', selected: [API_OPTION] }] }),
@@ -537,7 +589,7 @@ describe('panel targeting', () => {
 
   it('drives another panel through its own CLI once the user confirms', async () => {
     const h = harness({
-      allow: ['servers_lifecycle'],
+      autoApprove: ['servers_lifecycle'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => cliAnswer,
@@ -548,7 +600,7 @@ describe('panel targeting', () => {
   })
 
   it('reads another panel without asking, and says where the answer came from', async () => {
-    const h = harness({ allow: ['servers_list'], instances: [managed, other] })
+    const h = harness({ autoApprove: ['servers_list'], instances: [managed, other] })
     const answer = await h.execute(0, { instance: '/other' }, { agent: 'a' })
     expect(h.asks).toHaveLength(0)
     expect(h.calls[0]).toEqual({ endpoint: 'servers.list', payload: { workspace: 'default', home: '/other', via: 'file' } })
@@ -557,7 +609,7 @@ describe('panel targeting', () => {
 
   it('changes nothing when the user cancels the question about another panel', async () => {
     const cancelled = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => ({ answers: [{ id: 'home-hosted-foreign-panel', selected: ['Cancel'] }] }),
@@ -566,7 +618,7 @@ describe('panel targeting', () => {
     expect(cancelled.calls).toHaveLength(0)
 
     const dismissed = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => Object.assign(new Error('dismissed'), { code: 'ASK_ABORTED' }),
@@ -577,7 +629,7 @@ describe('panel targeting', () => {
 
   it('honours a typed answer that names the mechanism', async () => {
     const h = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => ({ answers: [{ id: 'home-hosted-foreign-panel', selected: [], custom: 'yes, edit the config' }] }),
@@ -588,7 +640,7 @@ describe('panel targeting', () => {
 
   it('lets a host with no answerer carry out an explicitly named panel, and says so', async () => {
     const h = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => Object.assign(new Error('no answerer'), { code: 'NO_PROVIDER' }),
@@ -599,19 +651,19 @@ describe('panel targeting', () => {
   })
 
   it('refuses an endpoint that is about the managed panel, whichever panel is named', async () => {
-    const h = harness({ allow: ['status'], instances: [managed, other] })
+    const h = harness({ autoApprove: ['status'], instances: [managed, other] })
     const answer = await h.execute(0, { instance: '/other' }, { agent: 'a' })
     expect(answer).toContain('describes the panel this plugin manages')
     expect(h.calls).toHaveLength(0)
 
-    const boot = harness({ allow: ['autostart_manage'], sandbox: 'danger-full-access', instances: [managed, other] })
-    expect(await boot.execute(0, { action: 'install', instance: '/other' }, { agent: 'a' })).toContain('one machine-wide entry')
+    const boot = harness({ autoApprove: ['maintenance'], sandbox: 'danger-full-access', instances: [managed, other] })
+    expect(await boot.run('maintenance', { action: 'boot-install', instance: '/other' }, { agent: 'a' })).toContain('one machine-wide entry')
     expect(boot.calls).toHaveLength(0)
   })
 
   it('asks which panel when several exist, naming how each would be reached', async () => {
     const h = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => ({ answers: [{ id: 'home-hosted-instance', selected: ['/managed'] }] }),
@@ -627,7 +679,7 @@ describe('panel targeting', () => {
 
   it('carries out a call the user redirected to another panel', async () => {
     const h = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: answersByQuestion('/other', FILE_OPTION),
@@ -642,7 +694,7 @@ describe('panel targeting', () => {
   it('never reads a cancel, or a cancel plus free text, as consent', async () => {
     for (const selected of [['Cancel', FILE_OPTION], ['Cancel']]) {
       const h = harness({
-        allow: ['servers_edit'],
+        autoApprove: ['servers_edit'],
         sandbox: 'danger-full-access',
         instances: [managed, other],
         answer: () => ({ answers: [{ id: 'home-hosted-foreign-panel', selected, custom: 'no, do not edit the config' }] }),
@@ -654,7 +706,7 @@ describe('panel targeting', () => {
   })
 
   it('strips the id a patch may echo, because the panel rejects it', async () => {
-    const h = harness({ allow: ['servers_edit'], sandbox: 'danger-full-access' })
+    const h = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
     await h.execute(0, { action: 'update', id: 'web', patch: { id: 'web', port: null } }, { agent: 'a' })
     expect(h.calls[0]).toEqual({ endpoint: 'servers.update', payload: { id: 'web', patch: { port: null }, workspace: 'default' } })
   })
@@ -671,23 +723,32 @@ describe('panel targeting', () => {
    * as a bug: our own editor sent `''`, which stores a blank label rather than clearing it, and
    * every `label ?? id` display then shows the blank string instead of the id.
    */
-  it('lets exactly the panel-nullable fields carry a null through the tool layer', async () => {
-    const nullable: string[] = []
-    const refused: string[] = []
-    // `id` is the entry's key, not a patchable field: `PATCH_PARAM` omits it, so a patch carrying
-    // one is accepted by the tool and stripped before the call. Excluded rather than expected.
-    for (const field of panelEntryFields().filter(name => name !== 'id')) {
-      const h = harness({ allow: ['servers_edit'], sandbox: 'danger-full-access' })
-      try {
-        await h.execute(0, { action: 'update', id: 'web', patch: { [field]: null } }, { agent: 'a' })
-        nullable.push(field)
-      }
-      catch {
-        refused.push(field)
-      }
-    }
-    expect(nullable.sort()).toEqual(panelNullablePatchFields().sort())
-    expect(refused.length).toBeGreaterThan(15)
+  /**
+   * The tool layer passes a patch through untouched, so it is neither stricter nor looser than the
+   * panel: a `null` for a field the panel makes nullable is what clears it, and a `null` the panel
+   * refuses is the panel's refusal to make. What used to be tested here was the tool's own refusal
+   * list, which existed only because the schema named fields; with an open object there is nothing
+   * to refuse, and asserting a refusal anyway would assert a behaviour the tool no longer has.
+   */
+  it('passes a patch through untouched, nullable or not', async () => {
+    const nullable = panelNullablePatchFields()
+    expect(nullable.length).toBeGreaterThan(0)
+
+    const h = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
+    const patch = Object.fromEntries(nullable.map(field => [field, null]))
+    await h.run('servers_edit', { action: 'update', id: 'web', patch })
+    // Exactly what was asked for, with nothing added and nothing dropped.
+    expect(h.calls[0]).toEqual({ endpoint: 'servers.update', payload: { id: 'web', patch, workspace: 'default' } })
+
+    // A field the panel does not make nullable also travels: the panel decides, not this layer.
+    const notNullable = panelEntryFields().filter(field => field !== 'id' && !nullable.includes(field))
+    expect(notNullable.length).toBeGreaterThan(0)
+    const odd = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
+    await odd.run('servers_edit', { action: 'update', id: 'web', patch: { [notNullable[0]!]: null } })
+    expect(odd.calls[0]).toEqual({
+      endpoint: 'servers.update',
+      payload: { id: 'web', patch: { [notNullable[0]!]: null }, workspace: 'default' },
+    })
   })
 
   /**
@@ -721,7 +782,7 @@ describe('panel targeting', () => {
   it('does not repair the managed token for a failure on another panel', async () => {
     const refused = new PanelError('authentication required', 'AUTH_REQUIRED', 401)
     const h = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => ({ answers: [{ id: 'home-hosted-foreign-panel', selected: [API_OPTION] }] }),
@@ -734,7 +795,7 @@ describe('panel targeting', () => {
 
   it('refuses when the panel question fails for a reason that is not "no answerer"', async () => {
     const h = harness({
-      allow: ['servers_edit'],
+      autoApprove: ['servers_edit'],
       sandbox: 'danger-full-access',
       instances: [managed, other],
       answer: () => Object.assign(new Error('the question UI exploded'), { code: 'UI_FAILED' }),
@@ -746,7 +807,7 @@ describe('panel targeting', () => {
   })
 
   it('declares the panel selector on every tool', () => {
-    const h = harness({ allow: [...AGENT_TOOL_NAMES], sandbox: 'danger-full-access' })
+    const h = harness({ autoApprove: [...AGENT_TOOL_NAMES], sandbox: 'danger-full-access' })
     expect(h.registeredNames().sort()).toEqual(AGENT_TOOL_NAMES.map(name => toolNameFor(name)).sort())
     for (const tool of h.tools) {
       // `defineTool` registers the projected JSON schema, not the spec.
@@ -756,12 +817,12 @@ describe('panel targeting', () => {
   })
 
   it('does not ask for a read-only call, or when the setting is off', async () => {
-    const read = harness({ allow: ['status'], instances: [managed, other] })
+    const read = harness({ autoApprove: ['status'], instances: [managed, other] })
     await read.execute(0, {}, { agent: 'a' })
     expect(read.asks).toHaveLength(0)
     expect(read.calls[0]?.endpoint).toBe('status')
 
-    const off = harness({ allow: ['servers_lifecycle'], sandbox: 'danger-full-access', instances: [managed, other] })
+    const off = harness({ autoApprove: ['servers_lifecycle'], sandbox: 'danger-full-access', instances: [managed, other] })
     off.update({ instancesNotice: false })
     await off.execute(0, { action: 'start', id: 'x' }, { agent: 'a' })
     expect(off.asks).toHaveLength(0)
@@ -771,15 +832,15 @@ describe('panel targeting', () => {
   it('does not put the panel question before the session may act', async () => {
     // No approval service and a sandbox below Full access: the call is refused,
     // and the user is never asked which panel a refused call should have hit.
-    const h = harness({ allow: ['servers_lifecycle'], instances: [managed, other] })
-    const answer = await h.execute(0, { action: 'start', id: 'x' }, { agent: 'a' })
+    const h = harness({ autoApprove: [], instances: [managed, other] })
+    const answer = await h.run('servers_lifecycle', { action: 'start', id: 'x' }, { agent: 'a' })
     expect(answer).toContain('no approval service')
     expect(h.asks).toHaveLength(0)
     expect(h.calls).toHaveLength(0)
   })
 
   it('does not ask a host that reports no inventory', async () => {
-    const h = harness({ allow: ['servers_lifecycle'], sandbox: 'danger-full-access' })
+    const h = harness({ autoApprove: ['servers_lifecycle'], sandbox: 'danger-full-access' })
     await h.execute(0, { action: 'start', id: 'x' }, { agent: 'a' })
     expect(h.asks).toHaveLength(0)
     expect(h.calls[0]?.endpoint).toBe('servers.start')
@@ -798,7 +859,7 @@ describe('token reclaim', () => {
   it('reclaims a refused token and retries the call once', async () => {
     let attempts = 0
     const h = harness({
-      allow: ['servers_list'],
+      autoApprove: ['servers_list'],
       call: async (endpoint, payload) => {
         if (endpoint === 'servers.list' && attempts++ === 0)
           throw refused()
@@ -814,7 +875,7 @@ describe('token reclaim', () => {
   it('reclaims when a client could not be built but the token is measured stale', async () => {
     let attempts = 0
     const h = harness({
-      allow: ['servers_list'],
+      autoApprove: ['servers_list'],
       call: async (endpoint, payload) => {
         if (endpoint === 'status')
           return { panel: { token: 'stale', tokenVerified: true } }
@@ -829,7 +890,7 @@ describe('token reclaim', () => {
   })
 
   it('reports the original failure and reclaims nothing while the setting is off', async () => {
-    const h = harness({ allow: ['servers_list'], call: async () => { throw refused() } })
+    const h = harness({ autoApprove: ['servers_list'], call: async () => { throw refused() } })
     h.update({ reclaimToken: false })
     const answer = await h.execute(0, {}, { agent: 'agent-1' })
     expect(answer).toBe('failed: authentication required')
@@ -843,7 +904,7 @@ describe('token reclaim', () => {
       Object.assign(new Error('"x" is not a valid server id'), { code: 'INVALID_ID' }),
     ]
     for (const failure of failures) {
-      const h = harness({ allow: ['servers_list'], call: async () => { throw failure } })
+      const h = harness({ autoApprove: ['servers_list'], call: async () => { throw failure } })
       const answer = await h.execute(0, {}, { agent: 'agent-1' })
       expect(answer).toContain('failed:')
       expect(h.calls.map(call => call.endpoint)).toEqual(['servers.list'])
@@ -852,7 +913,7 @@ describe('token reclaim', () => {
 
   it('does not reclaim an ambiguous client failure when the token is not stale', async () => {
     const h = harness({
-      allow: ['servers_list'],
+      autoApprove: ['servers_list'],
       call: async (endpoint) => {
         if (endpoint === 'status')
           return { panel: { token: 'unknown', tokenVerified: false } }
@@ -867,7 +928,7 @@ describe('token reclaim', () => {
   it('reports the retry failure and never reclaims twice', async () => {
     let attempts = 0
     const h = harness({
-      allow: ['servers_list'],
+      autoApprove: ['servers_list'],
       call: async (endpoint) => {
         if (endpoint === 'panel.reclaimToken')
           return { panel: { token: 'enrolled' } }
@@ -884,7 +945,7 @@ describe('token reclaim', () => {
 
   it('reports the original failure when the reclaim itself fails', async () => {
     const h = harness({
-      allow: ['servers_list'],
+      autoApprove: ['servers_list'],
       call: async (endpoint) => {
         if (endpoint === 'panel.reclaimToken')
           throw new PanelError('could not clear the old API token', 'TOKEN_RECLAIM_FAILED')
@@ -900,7 +961,8 @@ describe('token reclaim', () => {
   it('reclaims behind the existing approval gate without asking again', async () => {
     let attempts = 0
     const h = harness({
-      allow: ['servers_lifecycle'],
+      // Not auto-approved: the point is that the retry does not ask a *second* time.
+      autoApprove: [],
       approval: () => 'allowed-once',
       call: async (endpoint, payload) => {
         if (endpoint === 'servers.start' && attempts++ === 0)
@@ -908,7 +970,7 @@ describe('token reclaim', () => {
         return { endpoint, payload }
       },
     })
-    const answer = await h.execute(0, { action: 'start', id: 'other' }, { agent: 'agent-1' })
+    const answer = await h.run('servers_lifecycle', { action: 'start', id: 'other' }, { agent: 'agent-1' })
     expect(h.approvals).toHaveLength(1)
     expect(h.calls.map(call => call.endpoint)).toEqual(['servers.start', 'panel.reclaimToken', 'servers.start'])
     expect(answer).toContain('servers.start')
@@ -917,7 +979,7 @@ describe('token reclaim', () => {
 
 describe('session sandbox', () => {
   it('does not ask for approval when the session is already full access', async () => {
-    const h = harness({ allow: ['servers_edit'], sandbox: 'danger-full-access' })
+    const h = harness({ autoApprove: ['servers_edit'], sandbox: 'danger-full-access' })
     const answer = await h.execute(0, { action: 'create', entry: { id: 'x', command: 'sleep' } }, { agent: 'agent-1' })
     expect(h.approvals).toHaveLength(0)
     expect(h.calls).toHaveLength(1)
@@ -925,21 +987,22 @@ describe('session sandbox', () => {
   })
 
   it('still asks — and fails closed — below full access', async () => {
-    const readOnly = harness({ allow: ['servers_edit'], sandbox: 'read-only' })
-    const answer = await readOnly.execute(0, { action: 'create', entry: { id: 'x', command: 'sleep' } }, { agent: 'a' })
+    // Not auto-approved: these tests are about the prompt, so nothing may skip it.
+    const readOnly = harness({ autoApprove: [], sandbox: 'read-only' })
+    const answer = await readOnly.run('servers_edit', { action: 'create', entry: { id: 'x', command: 'sleep' } }, { agent: 'a' })
     expect(answer).toContain('refused')
     expect(answer).toContain('Full access')
     expect(readOnly.calls).toHaveLength(0)
 
-    const denied = harness({ allow: ['servers_edit'], sandbox: 'workspace-write', approval: () => 'rejected' })
-    const deniedAnswer = await denied.execute(0, { action: 'create', entry: { id: 'x', command: 'sleep' } }, { agent: 'a' })
+    const denied = harness({ autoApprove: [], sandbox: 'workspace-write', approval: () => 'rejected' })
+    const deniedAnswer = await denied.run('servers_edit', { action: 'create', entry: { id: 'x', command: 'sleep' } }, { agent: 'a' })
     expect(deniedAnswer).toContain('workspace-write')
     expect(denied.calls).toHaveLength(0)
   })
 
   it('runs when the sandbox is unknown but approval is granted', async () => {
-    const h = harness({ allow: ['servers_lifecycle'], sandbox: null, approval: () => 'allowed-once' })
-    const answer = await h.execute(0, { action: 'start', id: 'other' }, { agent: 'a' })
+    const h = harness({ autoApprove: [], sandbox: null, approval: () => 'allowed-once' })
+    const answer = await h.run('servers_lifecycle', { action: 'start', id: 'other' }, { agent: 'a' })
     expect(h.approvals).toHaveLength(1)
     expect(answer).toContain('servers.start')
   })
@@ -1007,7 +1070,7 @@ describe('what an agent may see of the panel password', () => {
 describe('the status tool a model actually receives', () => {
   it('never carries the panel password to the model', async () => {
     const h = harness({
-      allow: ['status'],
+      autoApprove: ['status'],
       call: async () => ({
         panel: { home: '/h', firstRunPassword: { state: 'recorded', password: 'zz99-top-secret' } },
         entries: [],

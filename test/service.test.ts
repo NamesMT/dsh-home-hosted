@@ -744,8 +744,9 @@ describe('home-hosted service', () => {
 
   it('toggles agent tools through settings.update and reflects boot installs', async () => {
     const { service, settings } = await harness()
-    await service.call('settings.update', { patch: { agentTools: { enabled: true, allow: ['status'] } } })
-    expect(settings.get().agentTools).toMatchObject({ enabled: true, allow: ['status'] })
+    // The setting a person can change is which tools run without asking, not which exist.
+    await service.call('settings.update', { patch: { agentTools: { enabled: true, autoApprove: ['servers_lifecycle'] } } })
+    expect(settings.get().agentTools).toMatchObject({ enabled: true, autoApprove: ['servers_lifecycle'] })
 
     const installed = await service.call('boot.install', {}) as { result: { ok: boolean } }
     expect(installed.result.ok).toBe(true)
