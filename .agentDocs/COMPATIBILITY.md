@@ -10,11 +10,23 @@ reason.** The rules are in `AGENTS.md`; this is the reasoning and the exact pin.
 range. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
 alone makes it recommend a range the plugin is not built against.
 
-The pin is `^0.13.1`, and `MIN_SUPPORTED_VERSION` is `0.9.0`: 0.9.0 raised the config schema to 2
-**and** made an unstamped file read as schema 1, so a config this plugin created without a stamp is
-refused by 0.9 ("config schema 1 needs 1 migration") while a schema-2 stamp is refused by 0.8 as a
-newer release's file. No stamp satisfies both gates, so a 0.8.x panel is not a lesser-supported copy —
-it is one this plugin cannot drive, and the floor moved with the pin.
+The pin is `^0.20.2`, and `MIN_SUPPORTED_VERSION` is `0.20.0`. This is the first time the floor has
+moved *with* the pin, and the reason is the credential model rather than the config schema.
+
+**0.20.0 removed both CLI commands this plugin used to manage credentials.** `set-token` and
+`HHOSTED_TOKEN` — how every release from 0.9 to 0.19 enrolled the plugin's own API credential — are
+gone, as are `set-password` and `HHOSTED_PASSWORD`. In their place `token create` mints a named,
+scoped API token and prints it once, `account` manages a person's credentials, and a bearer value is
+`<id>:<secret>` split on the first colon. There is no single enrolment path that satisfies both sides
+of that line: a credential enrolled the 0.13 way is a value 0.20 refuses, so this is not a
+lesser-supported copy of an old panel but a panel this plugin cannot authenticate against at all.
+The config schema did **not** move — `CONFIG_SCHEMA` is still 2 — so the older 0.9.0 reasoning below
+still holds, it is simply no longer the binding constraint.
+
+The 0.9.0 reasoning, kept because it explains why the schema gate cannot be relaxed: 0.9.0 raised the
+config schema to 2 **and** made an unstamped file read as schema 1, so a config this plugin created
+without a stamp is refused by 0.9 ("config schema 1 needs 1 migration") while a schema-2 stamp is
+refused by 0.8 as a newer release's file. No stamp satisfies both gates.
 
 The pin tracks the 0.10 line without the floor moving. 0.10.0 is a semver **minor** because it changes
 two things outside the config — two `/api/metrics` series are renamed, and clearing the password,
@@ -245,6 +257,49 @@ version check; the version probes and the stop-then-start `restart` retry are go
 `writeConfig` keeps the panel's `meta` and stamps `meta.schema` on a file it creates, read from the
 pinned release: an absent schema reads as the **oldest** shape, while a stamp above what the panel
 understands stops it booting.
+
+## 0.20.0: what moved, and what did not
+
+The jump from 0.13.1 is 579 commits over 832 files with several breaking changes. Each surface was
+checked against the release itself rather than inferred from the changelog; the ones that mattered
+are below, and the ones that did not are recorded so nobody re-derives them.
+
+**Reaches this plugin (all migrated):**
+
+- **Credentials.** `set-token`/`HHOSTED_TOKEN` removed; a bearer value is `<id>:<secret>`. The
+  plugin now mints a named API token with `token create --json` and sends the `<id>:<token>` pair.
+- **`set-password`/`HHOSTED_PASSWORD` removed.** `account reset <id>` with `HHOSTED_SECRET` replaces
+  it, and the account must be named: an unnamed reset targets `recoveryTarget`, the highest-ranked
+  enabled all-workspaces `admin` — which is this plugin's own token.
+- **The first-run credential moved.** It is now `accounts[{ id, isDefault, initial }]` rather than a
+  top-level `password` object, and `writeAccounts` nulls the legacy fields on every write. A reader
+  looking only at `password` would report `unknown` for every 0.20 home.
+- **`auth.apiTokenSet` now aliases `anyAccountEnabled`.** Enrolment detection reads `accounts[]`;
+  the legacy `apiToken`/`password` are still counted only because an unread pre-0.20 file holds them.
+- **Two entry fields the panel grew.** `deploy` (ordered steps, then a restart) and `secretEnv`
+  (secret env names, values never returned). Neither was advertised to the model before, which meant
+  a capability that existed with no tool to reach it; both are now in `ENTRY_FIELDS` and declared out
+  of scope in the editor, where a half-rendered group would be worse than none.
+- **`migrate` gained a jobs step.** It prints `migrating workspace <id> jobs: …` above the
+  `config schema A → B` line. The plugin's `MIGRATION_STEP_ANCHOR` already required the transition
+  text, so it is unaffected; only the test that located the line by its first `migrating ` needed to
+  search by content.
+
+**Does not reach this plugin (checked, no change):**
+
+- **The jobs split.** `kind`/`schedule` left a server entry for `jobs.config.json`. This plugin
+  never wrote either field, so no entry it manages can be refused for carrying one.
+- **`CONFIG_SCHEMA` is still 2**, and the plugin's recursive chunk-sourcemap walker still resolves
+  it — verified by unpacking the real 0.20.2 tarball, where it lives in
+  `dist/chunks/parse-<hash>.js.map`. The entry maps now cover only 8 sources, so a walker that read
+  `cli.js.map` alone would silently return null.
+- **The secrets path is unchanged** (`.hh/.control-secrets.json`), and accounts are global-only;
+  a workspace `.secrets.json` carries `serverEnv`/`jobEnv`, never a credential.
+- **`/healthz` is still public**, and the plugin reads only `version` from the runtime record — not
+  the credential or status shape, which changed.
+- **Query-flag strictness, lifecycle codes, the OpenAPI restructure, `201` from `POST /api/backups`,
+  and `applyError`** are all client-side concerns; this plugin drives `up`/`down`/`migrate`/`token`
+  and four GETs, and parses none of those payloads.
 
 ## How to test
 

@@ -154,9 +154,11 @@ nobody reads is worse than a long file.
   enforced, and a literal `t('…')` key that does not exist is a test failure).
 - **A refused mutation is `ok: false` inside a successful envelope**: read the payload, not just
   `envelope.ok`, and surface it.
-- **Only `home-hosted@^0.13.1` is supported**, and the floor is `0.9.0` — a 0.8.x panel is one this
-  plugin cannot drive, not a lesser-supported one (0.8's schema gate and 0.9's exclude each other).
-  The pin is `^0.13.1`; the floor does not move with it.
+- **Only `home-hosted@^0.20.2` is supported, and the floor is `0.20.0`** — a 0.19.x panel is one this
+  plugin cannot drive, not a lesser-supported one. 0.20.0 removed the two CLI commands this plugin
+  enrolled and reset credentials with (`set-token`/`HHOSTED_TOKEN`, `set-password`/`HHOSTED_PASSWORD`)
+  and made a bearer value `<id>:<secret>`, so no enrolment path satisfies both sides of that line.
+  This is the one case where the floor moves with the pin.
   See [COMPATIBILITY](.agentDocs/COMPATIBILITY.md).
 - **The panel console is a first-class diagnostic** (`panel.console`): read from disk, so it needs no
   session, no token and no answering panel, and matches `home-hosted logs` line for line.

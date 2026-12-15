@@ -66,8 +66,11 @@ Read before touching the settings page's state, or a sentence the host sends the
   text-only reader calls a perfectly recoverable password unrecoverable), and the advice for the truly
   lost case must be something the person can *do* — telling a Desktop user to run a CLI command was
   wrong twice over, since this plugin starts the panel (no terminal in front of them) and the command
-  named (`account reset`) does not exist in the pinned release (`set-password` is the one). The page
-  offers a button that runs it; `src/home-hosted/panel-password.ts`.
+  named did not exist in the release pinned at the time (`set-password` was the one). The page offers
+  a button that runs it; `src/home-hosted/panel-password.ts`. **Never let `account reset` choose its
+  own target:** with no id it picks `recoveryTarget`, the highest-ranked enabled all-workspaces `admin`
+  — which is this plugin's own API token — so a bare reset replaces the plugin's credential, reports
+  success, and leaves both the person and the plugin locked out. The account is always named.
 - **A secret shown on the page is a secret you just widened the audience for.** The first-run
   password is read from disk for the panel section (`PanelStatus.firstRunPassword`), and
   `home_hosted_status` answers that same status object — so the text would have reached every agent

@@ -137,12 +137,23 @@ Two states, because the advice differs and only one is a password:
 
 **A lockout gets a button, not a command.** The first version told the reader to run
 `home-hosted account reset`. That was wrong twice: this plugin starts the panel, so a Desktop user
-has no terminal in front of them, and that command does not exist in the pinned release at all — the
-one is `set-password`. So `panel.resetPassword` runs it for them: it generates the value with the
-panel's own alphabet, passes it through `HHOSTED_PASSWORD` (never argv, which is visible in a process
-list), and returns it once for the page to show with a copy button. The panel's own output says a
-running panel picks a new password up immediately and signs every browser session out, so no restart
-is involved, and nothing on either side stores the value — a reload is what "shown once" means.
+has no terminal in front of them, and that command did not exist in the release pinned at the time —
+the one was `set-password`. So `panel.resetPassword` runs the CLI for them: it generates the secret
+with the panel's own alphabet, passes it through `HHOSTED_SECRET` (never argv, which is visible in a
+process list), and returns it once for the page to show with a copy button. The panel's own output
+says a running panel picks a new secret up immediately and signs every browser session out, so no
+restart is involved, and nothing on either side stores the value — a reload is what "shown once"
+means.
+
+**It always names the account, and that is not a detail.** home-hosted 0.20.0's `account reset` with
+no id picks `recoveryTarget`: the highest-ranked account holding `admin`, ranked enabled-first and
+all-workspaces-first. This plugin's own API token is exactly that shape — enabled, `admin`, every
+workspace — so an unnamed reset would have replaced *the plugin's* credential, reported success, and
+left both the person and the plugin locked out of a panel that still ran. `defaultAccountId` therefore
+resolves the person's account first: the one the panel flags `isDefault` (the boot-generated
+credential), or `default` for a pre-0.15 home whose `password` record migrates to that id. A generated
+secret is 16 symbols, past the panel's 12-character exposure bar, so a reset can never leave a
+non-loopback panel unable to bind.
 
 **An agent never receives the text.** The page and the model are different audiences with different
 blast radii: the person's own machine and own panel, versus something that may summarise a payload
@@ -312,28 +323,40 @@ oversight.
 
 ## Credentials
 
-home-hosted keeps only an API token's hash, so a token this plugin did not create can never be
-recovered. On the first write with none enrolled, the plugin mints one, passes it to `home-hosted
-set-token` through `HHOSTED_TOKEN` (the CLI prints nothing), and keeps it 0600 in its own state
-directory. It is never rendered, logged, or embedded in a unit file.
+home-hosted keeps only a credential's hash, so one this plugin did not create can never be
+recovered. On the first write with none enrolled, the plugin mints its own **named API token** with
+`home-hosted token create --name dsh-home-hosted --scope read,lifecycle,config,proxy,admin --json`,
+reads the value out of the one JSON document on stdout, and keeps it 0600 in its own state directory.
+It is never rendered, logged, or embedded in a unit file.
 
-Three facts about that CLI are load-bearing, read out of its source rather than guessed from `--help`:
-`set-token` replaces whatever hash is there (so `--clear` is not needed, and is not used),
-`HHOSTED_TOKEN` is the non-interactive input, and every command peels `--home <dir>` off before any
-state module is imported and turns it into `HHOSTED_HOME` — which is what makes the secrets file,
-`run.json` and every workspace's config live under the directory this plugin passes, so plugin and CLI
-always agree on where state is. A workspace-scoped command (`start`, `stop`) also takes `--workspace`.
+**Why a token and not an account** (the two things 0.20.0 offers). A token is the API half only: it
+never signs in to the UI, and it can be minted with **no panel running**, which is exactly when this
+plugin enrols. An account is a person's way in, holds a password that signs in to the panel, and
+`account create` prints its secret to a terminal — an agent minting one would be handing itself a
+login rather than an API key. The scope set is named explicitly because `token create` requires it,
+and this plugin drives the whole panel, so it asks for all five.
+
+Two facts about that CLI are load-bearing, read out of its source and then proved against the real
+binary rather than guessed from `--help`. A bearer value is **`<id>:<secret>`**, split on the first
+colon, and a bare token is refused (measured: `Bearer dsh-home-hosted:<token>` answers 200, the same
+value without the id answers 401). And `token create` **refuses a name that already exists** — which
+is the state after this plugin's state directory is cleared while the panel still holds the hash — so
+a duplicate is healed by revoking its own id and minting once more, never by reporting a hard failure.
+Every command also peels `--home <dir>` off and turns it into `HHOSTED_HOME`, which is what makes the
+secrets file, `run.json` and every workspace's config live under the directory this plugin passes, so
+plugin and CLI always agree on where state is. A workspace-scoped command (`start`, `stop`) also takes
+`--workspace`.
 
 The token state the page shows is measured, not assumed. When the panel answers, the plugin proves its
 token with a non-mutating `listServers()`: a refusal is `stale` and the write path drops to the config
 file, while a panel that never answered leaves the state `unknown` — a timeout is not a refusal, and
 `tokenVerified` records whether a proof actually happened.
 
-A refused token, or a hash this plugin never had, is replaced by `panel.reclaimToken`: one `set-token`
-write with a freshly minted token in `HHOSTED_TOKEN`, proved against the panel before the refreshed
-status is returned. It is one write and not a `--clear`-then-set pair, because `set-token` replaces
-whatever hash is there (probed against the real CLI) and clearing first would leave a window in which
-the panel has no token at all. Every token operation on one state directory is serialised; two
+A refused token, or a hash this plugin never had, is replaced by `panel.reclaimToken`: the same
+`token create` that revokes its own duplicate id when one is there, proved against the panel before the
+refreshed status is returned. It is one step and not a revoke-then-mint pair, because `token create`
+already replaces the hash when its own id is taken and clearing first would leave a window in which
+the panel has no credential at all. Every token operation on one state directory is serialised; two
 concurrent mints used to leave the stored plaintext and the panel's hash disagreeing, and nothing could
 ever recover. A failed write replaced nothing, so the previously stored token is kept — it may still be
 the panel's.
