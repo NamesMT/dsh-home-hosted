@@ -204,7 +204,8 @@ Topic docs, one per area — written for whoever has to touch it next:
 One entry (`dsh`), one toggle: the panel keeps it alive, restarts it and reclaims its port. A
 detached restart is recognised on macOS and Linux (`follow`); Windows cannot prove identity through
 a `.cmd` shim, so it uses `onPortConflict: kill`. The plugin pins home-hosted 0.20+, so every key it
-writes is one that panel parses.
+writes is one that panel parses. The agent skill needs a panel CLI with the `skills` command
+(0.21+); on an older one the page says so by name instead of failing quietly.
 <sub>Web only — see **dsh Desktop** above.</sub>
 
 </details>
