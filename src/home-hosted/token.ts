@@ -27,7 +27,7 @@
  * `--scope`, and this plugin drives the whole panel — start/stop, config, proxy, admin — so it
  * asks for all five, which is also what the default account would carry.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import process from 'node:process'
 import type { RunResult } from '../util/exec.js'
@@ -93,10 +93,6 @@ export function readStoredToken(stateDir: string, slot?: string): string | null 
 
 export function storeToken(stateDir: string, token: string, slot?: string): void {
   writeFileAtomic(storedTokenPath(stateDir, slot), `${token}\n`, 0o600)
-}
-
-export function generateToken(): string {
-  return randomBytes(32).toString('base64url')
 }
 
 /**

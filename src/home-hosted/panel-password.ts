@@ -40,11 +40,9 @@
  */
 import { randomBytes } from 'node:crypto'
 import process from 'node:process'
-import type { RunResult } from '../util/exec.js'
 import { readJson } from '../util/fsx.js'
 import { secretsFile } from './layout.js'
-
-export type CliExecutor = (args: string[], env: Record<string, string | undefined>) => Promise<RunResult>
+import type { CliExecutor } from './token.js'
 
 /**
  * The alphabet the panel's own generator uses: no `0`/`1`/`l`/`o`, so a secret read off a
