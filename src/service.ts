@@ -43,6 +43,7 @@ import { readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
 import { firstRunPassword } from './home-hosted/first-run-password.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
+import { flagValue } from './util/args.js'
 import { credentialEnrolled, credentialInTheWay, ensureToken, MANAGED_TOKEN_NAME, readStoredToken, reclaimToken, tokenSlot } from './home-hosted/token.js'
 import type { SettingsStore } from './settings.js'
 import { bootUnitName, dshHome } from './util/paths.js'
@@ -1174,7 +1175,8 @@ export class HomeHostedService extends Service {
    */
   async runCli(args: readonly string[], stdin?: string): Promise<RunResult> {
     const home = this.options.home
-    const named = args.includes('--home')
+    // Only a `--home` of the CLI's own counts, in either spelling; one after `--` is the server's.
+    const named = flagValue(args, '--home') !== undefined
     // First, as a global flag: after a `--` it would become the declared server's own argument.
     const words = named ? [...args] : ['--home', home, ...args]
     return await this.cliExec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }) }, 150_000, stdin)

@@ -91,7 +91,7 @@ function harness(options: {
 
 describe('planCli', () => {
   it('reads without asking', () => {
-    for (const args of [['ls'], ['status', '--json'], ['logs', 'web', '--lines', '50'], ['job', 'log', 'nightly'], ['secret', 'ls', 'web'], ['skills', 'status'], ['skills', 'export', '-'], ['migrate', '--dry-run'], ['start', '--help']])
+    for (const args of [['ls'], ['status', '--json'], ['logs', 'web', '--lines', '50'], ['job', 'log', 'nightly'], ['secret', 'ls', 'web'], ['skills', 'status'], ['skills', 'export', '-'], ['migrate', '--dry-run'], ['start', '--help'], ['show', 'web'], ['edit', 'web', '--set', 'port=1', '--dry-run'], ['workspace', 'ls'], ['job', 'edit', 'n', '--set', 'enabled=false', '--dry-run']])
       expect(planCli(args, FACTS).verdict, args.join(' ')).toEqual({ kind: 'read' })
   })
 
@@ -105,6 +105,19 @@ describe('planCli', () => {
     expect(kind(['secret', 'set', 'web', 'TOKEN', '--stdin'])).toBe('config')
     expect(kind(['backup', 'create'])).toBe('maintenance')
     expect(kind(['skills', 'install', '--target', 'agents'])).toBe('maintenance')
+    expect(kind(['edit', 'web', '--set', 'env.A=1', '--unset', 'env.B'])).toBe('config')
+    expect(kind(['job', 'add', 'n', '--schedule', '0 3 * * *', '--', 'node', 'x.js'])).toBe('config')
+    expect(kind(['workspace', 'add', 'media'])).toBe('config')
+    // A flag's value is never read as the subcommand or the id.
+    expect(planCli(['edit', '--set', 'port=1', 'dsh'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('harness') })
+  })
+
+  it('always asks before removing, and never removes the harness', () => {
+    expect(planCli(['rm', 'web', '--yes'], FACTS).verdict).toMatchObject({ kind: 'config', always: expect.stringContaining('removes') })
+    expect(planCli(['rm', 'dsh', '--yes'], FACTS).verdict.kind).toBe('refuse')
+    expect(planCli(['rm', 'dsh', '--yes', '-w', 'staging'], FACTS).verdict.kind).toBe('config')
+    expect(planCli(['workspace', 'rm', 'media', '--yes'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('deletes') })
+    expect(planCli(['job', 'rm', 'n', '--yes'], FACTS).verdict).toMatchObject({ kind: 'config', always: expect.any(String) })
   })
 
   it('always asks before stopping the harness or the whole panel, and before touching another panel', () => {
@@ -115,6 +128,8 @@ describe('planCli', () => {
     expect(planCli(['up'], FACTS)).toEqual({ verdict: { kind: 'lifecycle' }, panel: 'start' })
     expect(planCli(['start', 'web', '--home', '/elsewhere'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('/elsewhere') })
     expect(planCli(['start', 'web', '--home', FACTS.home], FACTS).verdict).toEqual({ kind: 'lifecycle' })
+    expect(planCli(['start', 'web', '--home=/elsewhere'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('/elsewhere') })
+    expect(planCli(['add', 'gitea', '--', 'gitea', 'web', '--home', '/var/lib/gitea'], FACTS).verdict).toEqual({ kind: 'config' })
   })
 
   it('refuses what a tool call cannot finish, saying what to do instead', () => {

@@ -1324,6 +1324,11 @@ console.error('the panel state root is unreadable'); process.exit(1)
     expect(args.slice(-3)).toEqual(['--', 'node', 'server.js'])
     await service.runCli(['ls', '--home', '/elsewhere'])
     expect(cliCalls.at(-1)!.args.filter(word => word === '--home')).toHaveLength(1)
+    await service.runCli(['ls', '--home=/elsewhere'])
+    expect(cliCalls.at(-1)!.args).toEqual(expect.not.arrayContaining([service.panelHome()]))
+    // A server's own `--home` after `--` is its argument, never another panel.
+    await service.runCli(['add', 'gitea', '--', 'gitea', 'web', '--home', '/var/lib/gitea'])
+    expect(cliCalls.at(-1)!.args.slice(0, 2)).toEqual(['--home', service.panelHome()])
   })
 
   /**

@@ -21,9 +21,9 @@ Each call is classified before it runs:
 
 | | CLI | API |
 | --- | --- | --- |
-| **read** — never asks | `status`, `ls`, `usage`, `logs`, `job ls/runs/log`, `secret ls`, `backup list`, `skills status`, `--help`, any `--dry-run` | every JSON `GET` |
+| **read** — never asks | `status`, `ls`, `show`, `usage`, `logs`, `job ls/runs/log`, `workspace ls`, `secret ls`, `backup list`, `skills status`, `--help`, any `--dry-run` | every JSON `GET` |
 | **lifecycle** | `start`, `stop`, `restart <id>`, `free-port`, `deploy`, `job run/stop`, `up`, `down`, `restart` | `POST …/start\|stop\|restart\|free-port\|deploy\|clear-logs`, `POST /api/jobs/<id>/run\|stop` |
-| **config** | `add`, `import`, `migrate`, `secret set/unset`, `job enable/disable` | writes under `/api/servers`, `/api/jobs`, `/api/workspaces`, DDNS, notifications |
+| **config** | `add`, `edit`, `rm`, `import`, `migrate`, `secret set/unset`, `job add/edit/rm/enable/disable`, `workspace add/rename/rm` | writes under `/api/servers`, `/api/jobs`, `/api/workspaces`, DDNS, notifications |
 | **maintenance** | `backup`, `skills`, `account`, `token`, `ui-*`, `setup-temp` | everything else (settings, auth, backups, proxy, TLS) |
 
 A change asks the approval service unless its class is in `agentTools.autoApprove` — or the session
@@ -35,10 +35,13 @@ These ask even when their class is auto-approved, because ticking a class does n
 
 - stopping, restarting, freeing the port of or deploying the **harness entry** this session runs as
   (in the default workspace) — it ends the session;
+- `edit` of the harness entry: the change applies when it restarts, which ends the session;
+- `rm`, `job rm` and `workspace rm`: each removes something, and `workspace rm` deletes its config,
+  secrets and logs;
 - `down` and a bare `restart`: the whole panel and everything it supervises;
 - a CLI call whose `--home` names **another panel**.
 
-Refused outright, with what to do instead: removing the harness entry over the API, `--follow` and
+Refused outright, with what to do instead: removing the harness entry (`rm` or the API), `--follow` and
 `up --foreground` (they never return), `mcp`, `init`, `service install/uninstall` (the boot entry is
 this plugin's), `secret set` without `--stdin`, a stream or file route, anything outside `/api/`.
 

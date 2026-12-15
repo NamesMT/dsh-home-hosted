@@ -99,7 +99,7 @@ Two small tools, and a skill that says what to do with them:
 | Tool | Does |
 |---|---|
 | `home_hosted_cli` | Runs a home-hosted CLI command against the managed panel: `["ls"]`, `["start","web"]`, `["logs","web","--lines","100"]` |
-| `home_hosted_api` | Calls the managed panel's HTTP API with this plugin's token, for what the CLI does not offer (changing or removing a server) |
+| `home_hosted_api` | Calls the managed panel's HTTP API with this plugin's token, for what the CLI does not offer (settings, DDNS, notifications, the proxy) |
 
 The plugin installs the home-hosted [Agent Skills](https://agentskills.io) folder into dsh's own
 skills root (`$DSH_HOME/skills`) when it starts, so a dsh session already knows the commands; the

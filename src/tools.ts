@@ -19,6 +19,7 @@ import type { AgentToolName, ApprovalClass, HomeHostedStatus } from './shared/co
 import { AGENT_TOOL_NAMES } from './shared/contracts.js'
 import type { HomeHostedService } from './service.js'
 import type { SettingsStore } from './settings.js'
+import { flagValue } from './util/args.js'
 
 interface ApprovalLike {
   request: (request: { agent: unknown, toolName: string, reason?: string }) => Promise<string>
@@ -69,20 +70,8 @@ interface Facts {
   entryId: string
 }
 
-/** The value after a flag (`--x v` or `--x=v`), or undefined. */
-function flagValue(args: readonly string[], name: string): string | undefined {
-  for (let index = 0; index < args.length; index++) {
-    const word = args[index]!
-    if (word === name)
-      return args[index + 1]
-    if (word.startsWith(`${name}=`))
-      return word.slice(name.length + 1)
-  }
-  return undefined
-}
-
 /** Words that are not flags or their values; `--x v` pairs are skipped for the flags that take one. */
-const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--port', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism'])
+const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--port', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule'])
 
 function positionals(args: readonly string[]): string[] {
   const out: string[] = []
@@ -158,11 +147,27 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'deploy':
       return change('lifecycle', harness(second) ? HARNESS_WARNING(second!) : undefined)
     case 'job':
-      if (second === 'ls' || second === 'runs' || second === 'log')
+      if (second === 'ls' || second === 'runs' || second === 'log' || (second === 'edit' && has('--dry-run')))
         return read
-      return change(second === 'run' || second === 'stop' ? 'lifecycle' : 'config')
+      return change(second === 'run' || second === 'stop' ? 'lifecycle' : 'config', second === 'rm' ? 'it removes the job' : undefined)
+    case 'show':
+      return read
     case 'add':
       return change('config')
+    case 'edit':
+      if (has('--dry-run'))
+        return read
+      return change('config', harness(second) ? `"${second}" is the dsh harness running this session: a change to it applies when it restarts, which ends the session` : undefined)
+    case 'rm':
+      if (second === undefined)
+        return { verdict: { kind: 'refuse', reason: 'rm needs a server id: ["rm", "<id>", "--yes"]' } }
+      if (harness(second))
+        return { verdict: { kind: 'refuse', reason: `"${second}" is the dsh harness running this session; it is not removed from here` } }
+      return change('config', 'it stops the server and removes its declaration')
+    case 'workspace':
+      if (second === 'ls' || second === undefined)
+        return read
+      return change('config', second === 'rm' ? 'it stops every server in the workspace and deletes its config, secrets and logs' : undefined)
     case 'import':
     case 'migrate':
       return has('--dry-run') ? read : change('config')
@@ -286,8 +291,8 @@ async function tokenStale(service: HomeHostedService, error: unknown): Promise<b
 }
 
 const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
-  cli: 'Run a home-hosted CLI command against the panel this plugin manages; the home-hosted skill lists them. Pass the words after the program, e.g. ["ls"], ["start","web"], ["logs","web","--lines","100"], ["add","api","--port","8080","--cwd","/abs/dir","--","node","server.js"]. Add "--json" to read the answer as data. Use this rather than running the CLI from a shell: it runs outside the sandbox, and asks the user before a change unless they auto-approved it.',
-  api: 'Call the managed panel\'s HTTP API with this plugin\'s token, for what the CLI does not offer (changing or removing a server: PATCH/DELETE /api/servers/<id>?workspace=<id>). Routes are documented at GET /api/meta and /openapi/spec.json. Reads run at once; a change asks the user unless auto-approved.',
+  cli: 'Run a home-hosted CLI command against the panel this plugin manages; the home-hosted skill lists them. Pass the words after the program, e.g. ["ls"], ["start","web"], ["logs","web","--lines","100"], ["add","api","--port","8080","--cwd","/abs/dir","--","node","server.js"], ["edit","api","--set","env.NODE_ENV=production"], ["rm","api","--yes"]. Add "--json" to read the answer as data. Use this rather than running the CLI from a shell: it runs outside the sandbox, and asks the user before a change unless they auto-approved it.',
+  api: 'Call the managed panel\'s HTTP API with this plugin\'s token, for what the CLI does not offer (settings, DDNS, notifications, the proxy). Routes are documented at GET /api/meta and /openapi/spec.json. Reads run at once; a change asks the user unless auto-approved.',
 }
 
 const TOOL_PARAMETERS: Record<AgentToolName, ParameterSchemaSpec> = {
