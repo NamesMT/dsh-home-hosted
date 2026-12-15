@@ -92,7 +92,24 @@ export async function startStubPanel(options: { token?: string, acceptAnyToken?:
       }
 
       const authorization = request.headers.authorization ?? ''
-      const authorized = acceptAny ? authorization.startsWith('Bearer ') : authorization === `Bearer ${state.token}`
+      /**
+       * The panel's own rule, as home-hosted 0.20.0 implements it (`accountFromBearer`): a bearer
+       * value is split on the **first colon** into an account id and its secret, and a value with
+       * no colon is refused outright.
+       *
+       * This used to compare the header to `Bearer ${state.token}` whole, so a plugin that stored
+       * only the secret and sent it bare passed every test while the real panel answered 401 —
+       * which is exactly how 0.10.0 shipped broken. Enforcing the split here makes that mistake
+       * fail in the suite instead.
+       */
+      const bearer = /^Bearer\s+(.+)$/.exec(authorization)?.[1] ?? null
+      const colon = bearer === null ? -1 : bearer.indexOf(':')
+      const credential = bearer !== null && colon > 0 && colon < bearer.length - 1
+        ? { id: bearer.slice(0, colon), secret: bearer.slice(colon + 1) }
+        : null
+      const authorized = acceptAny
+        ? credential !== null
+        : credential !== null && credential.secret === state.token
       const url = new URL(request.url ?? '/', 'http://127.0.0.1')
       const path = url.pathname
       const method = request.method ?? 'GET'

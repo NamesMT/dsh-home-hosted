@@ -86,9 +86,26 @@ export function storedTokenPath(stateDir: string, slot?: string): string {
     : path.join(stateDir, 'panel-tokens', `${slot}.token`)
 }
 
+/**
+ * The stored credential, as `<id>:<secret>`.
+ *
+ * A value written before 0.10.0 is the **bare secret** 0.13-era `set-token` enrolled, and 0.20
+ * refuses it: it splits on the first colon and finds none. Those installs do not need a new token
+ * — the same secret is still valid once its account id is in front of it, which is proven by the
+ * panel answering 200 to `Bearer <id>:<secret>` while it answered 401 to the bare value — so a
+ * legacy value is upgraded in place here rather than triggering a re-mint that would churn a
+ * credential which still works.
+ *
+ * `MANAGED_TOKEN_NAME` is the right id for a legacy value because that is the id every earlier
+ * release's token carried: it was minted by `set-token`, which owned the single `default` slot, and
+ * the plugin has always named its token `dsh-home-hosted`. A value that already contains a colon is
+ * returned untouched, so a normalised or freshly minted credential is never rewritten.
+ */
 export function readStoredToken(stateDir: string, slot?: string): string | null {
   const text = readText(storedTokenPath(stateDir, slot))?.trim()
-  return text !== undefined && text.length > 0 ? text : null
+  if (text === undefined || text.length === 0)
+    return null
+  return text.includes(':') ? text : `${MANAGED_TOKEN_NAME}:${text}`
 }
 
 export function storeToken(stateDir: string, token: string, slot?: string): void {
@@ -215,8 +232,21 @@ function createArgs(home: string): string[] {
   ]
 }
 
-/** The minted token's value, from the one JSON document `token create --json` prints. */
-function mintedToken(stdout: string): string | null {
+/**
+ * The credential to store, from the one JSON document `token create --json` prints.
+ *
+ * **`<id>:<secret>`, not the bare secret.** home-hosted 0.20.0 authenticates a bearer value by
+ * splitting it on the first colon into an account id and its secret (`accountFromBearer`), and
+ * refuses a value with no colon. Storing the `token` field alone therefore produces a credential
+ * the panel rejects — and the failure is easy to miss, because the *same* secret authenticates
+ * perfectly when the id is put back in front of it. Measured on the real panel: `Bearer
+ * <secret>` → 401, `Bearer <id>:<secret>` → 200.
+ *
+ * The id is the CLI's own (`dsh-home-hosted` normally), not `MANAGED_TOKEN_NAME` spelled here:
+ * the panel slugs ids from the name and may hand back `dsh-home-hosted-2` when a person already
+ * owns the name, and the value that authenticates is the id the panel actually allocated.
+ */
+function mintedCredential(stdout: string): string | null {
   let parsed: unknown
   try {
     parsed = JSON.parse(stdout)
@@ -227,8 +257,10 @@ function mintedToken(stdout: string): string | null {
   }
   if (parsed === null || typeof parsed !== 'object')
     return null
-  const token = (parsed as { token?: unknown }).token
-  return typeof token === 'string' && token.length > 0 ? token : null
+  const { id, token } = parsed as { id?: unknown, token?: unknown }
+  if (typeof id !== 'string' || id.length === 0 || typeof token !== 'string' || token.length === 0)
+    return null
+  return `${id}:${token}`
 }
 
 /**
@@ -244,7 +276,7 @@ async function mintToken(exec: CliExecutor, home: string, options: { knownOwn: b
   const env = { ...process.env, HHOSTED_HOME: home }
   const first = await runCli(exec, createArgs(home), env)
   if (first.result !== undefined) {
-    const token = mintedToken(first.result.stdout)
+    const token = mintedCredential(first.result.stdout)
     return token === null
       ? { token: null, failure: 'the CLI answered without a token in its JSON' }
       : { token }
@@ -283,7 +315,7 @@ async function mintToken(exec: CliExecutor, home: string, options: { knownOwn: b
   const second = await runCli(exec, createArgs(home), env)
   if (second.result === undefined)
     return { token: null, failure: second.failure ?? 'the CLI did not answer' }
-  const token = mintedToken(second.result.stdout)
+  const token = mintedCredential(second.result.stdout)
   return token === null
     ? { token: null, failure: 'the CLI answered without a token in its JSON' }
     : { token }

@@ -44,7 +44,7 @@ describe('panel API token', () => {
     })
 
     expect(result.enrolled).toBe(true)
-    expect(result.token).toBe('minted-token')
+    expect(result.token).toBe('dsh-home-hosted:minted-token')
     expect(calls).toHaveLength(1)
     // `token create --json` — the 0.20 replacement for `set-token`, which no longer exists.
     expect(calls[0]?.args.slice(0, 2)).toEqual(['token', 'create'])
@@ -57,15 +57,39 @@ describe('panel API token', () => {
     expect(calls[0]?.args).toContain(home)
     // The plaintext comes back on stdout, so it must never also be passed in the environment.
     expect(calls[0]?.env.HHOSTED_TOKEN).toBeUndefined()
-    expect(readStoredToken(state)).toBe('minted-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:minted-token')
     expect(fs.statSync(storedTokenPath(state)).mode & 0o777).toBe(0o600)
+  })
+
+  /**
+   * The format is the whole point: the panel splits a bearer value on the first colon and refuses
+   * one without it. Storing the bare secret authenticates as 401 while the *same* secret with the
+   * id in front returns 200 — measured on a live 0.20.2 panel, which is how this shipped broken.
+   */
+  it('stores `<id>:<secret>`, not the bare secret the CLI also prints', async () => {
+    const { home, state } = dirs()
+    await ensureToken({ home, stateDir: state, exec: async () => ok(mintedDocument('SECRET')) })
+    const stored = readStoredToken(state)
+    expect(stored).toBe('dsh-home-hosted:SECRET')
+    expect(stored?.split(':').length, 'exactly one colon separates id and secret').toBe(2)
+  })
+
+  it('keeps the id the panel allocated, even when it had to suffix it', async () => {
+    // A person's own token already owns the name, so the panel hands back `dsh-home-hosted-2`.
+    const { home, state } = dirs()
+    await ensureToken({
+      home,
+      stateDir: state,
+      exec: async () => ok(mintedDocument('SECRET', 'dsh-home-hosted-2')),
+    })
+    expect(readStoredToken(state)).toBe('dsh-home-hosted-2:SECRET')
   })
 
   it('works with no panel running: a token is mintable before the first start', async () => {
     const { home, state } = dirs()
     // Nothing is written to the home at all before the call — the panel has never started.
     const result = await ensureToken({ home, stateDir: state, exec: async () => ok(mintedDocument()) })
-    expect(result.token).toBe('minted-token')
+    expect(result.token).toBe('dsh-home-hosted:minted-token')
   })
 
   it('reuses a stored token without touching the CLI', async () => {
@@ -80,8 +104,38 @@ describe('panel API token', () => {
         return ok(mintedDocument())
       },
     })
-    expect(result).toMatchObject({ token: 'stored-token', enrolled: false })
+    expect(result).toMatchObject({ token: 'dsh-home-hosted:stored-token', enrolled: false })
     expect(called).toBe(false)
+  })
+
+  /**
+   * The upgrade path for installs that predate 0.20 support.
+   *
+   * 0.9.x stored the bare secret `set-token` enrolled. 0.20 refuses a value with no colon, but the
+   * secret itself is still valid with its id in front — so it is normalised on read instead of
+   * being thrown away and re-minted. This is the case that made the first 0.10.0 release unusable
+   * on an existing install, so it is pinned directly.
+   */
+  it('upgrades a legacy bare stored secret to `<id>:<secret>` without re-minting', async () => {
+    const { home, state } = dirs()
+    storeToken(state, 'hh_legacySecretWithNoColon')
+    let called = false
+    const result = await ensureToken({
+      home,
+      stateDir: state,
+      exec: async () => {
+        called = true
+        return ok(mintedDocument())
+      },
+    })
+    expect(result.token).toBe('dsh-home-hosted:hh_legacySecretWithNoColon')
+    expect(called, 'a working legacy credential must not be replaced').toBe(false)
+  })
+
+  it('leaves an already-normalised credential alone', () => {
+    const { state } = dirs()
+    storeToken(state, 'someone-else:secret')
+    expect(readStoredToken(state)).toBe('someone-else:secret')
   })
 
   it('never rotates a credential home-hosted already holds', async () => {
@@ -150,9 +204,9 @@ describe('panel API token', () => {
         return ok(mintedDocument('recovered'))
       },
     })
-    expect(result.token).toBe('recovered')
+    expect(result.token).toBe('dsh-home-hosted:recovered')
     expect(seen.map(args => args.slice(0, 2))).toEqual([['token', 'create'], ['token', 'revoke'], ['token', 'create']])
-    expect(readStoredToken(state)).toBe('recovered')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:recovered')
   })
 
   /**
@@ -175,11 +229,11 @@ describe('panel API token', () => {
       },
     })
 
-    expect(result.token).toBe('fresh-token')
+    expect(result.token).toBe('dsh-home-hosted:fresh-token')
     expect(seen.map(args => args.slice(0, 2))).toEqual([['token', 'create'], ['token', 'revoke'], ['token', 'create']])
     // The revoke names this plugin's own id and nothing else.
     expect(seen[1]?.[2]).toBe(MANAGED_TOKEN_NAME)
-    expect(readStoredToken(state)).toBe('fresh-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:fresh-token')
   })
 
   it('does not retry a failure that is not a duplicate id', async () => {
@@ -247,9 +301,9 @@ describe('reclaiming a refused panel token', () => {
     storeToken(state, 'old-token')
     const result = await reclaimToken({ home, stateDir: state, exec: async () => ok(mintedDocument('fresh-token')) })
 
-    expect(result.token).toBe('fresh-token')
+    expect(result.token).toBe('dsh-home-hosted:fresh-token')
     expect(result.token).not.toBe('old-token')
-    expect(readStoredToken(state)).toBe('fresh-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:fresh-token')
     expect(fs.statSync(storedTokenPath(state)).mode & 0o777).toBe(0o600)
   })
 
@@ -270,7 +324,7 @@ describe('reclaiming a refused panel token', () => {
     expect(result.detail).toContain('token create refused')
     expect(called).toBe(1)
     // Nothing was replaced, so the stored plaintext is still the panel's.
-    expect(readStoredToken(state)).toBe('old-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:old-token')
   })
 
   it('reports a CLI that cannot run at all, without touching the stored token', async () => {
@@ -284,7 +338,7 @@ describe('reclaiming a refused panel token', () => {
 
     expect(result.token).toBeNull()
     expect(result.detail).toContain('no home-hosted CLI is available')
-    expect(readStoredToken(state)).toBe('old-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:old-token')
   })
 
   it('never interleaves two reclaims, so the last enrolment is the stored token', async () => {
@@ -370,8 +424,8 @@ describe('per-panel token slots', () => {
     storeToken(scratch.path, 'managed-token')
     storeToken(scratch.path, 'other-token', tokenSlot('/srv/other'))
 
-    expect(readStoredToken(scratch.path)).toBe('managed-token')
-    expect(readStoredToken(scratch.path, tokenSlot('/srv/other'))).toBe('other-token')
+    expect(readStoredToken(scratch.path)).toBe('dsh-home-hosted:managed-token')
+    expect(readStoredToken(scratch.path, tokenSlot('/srv/other'))).toBe('dsh-home-hosted:other-token')
     // Two roots never share a slot, and a slot is stable for one root.
     expect(tokenSlot('/srv/other')).not.toBe(tokenSlot('/srv/another'))
     expect(tokenSlot('/srv/other/')).toBe(tokenSlot('/srv/other'))

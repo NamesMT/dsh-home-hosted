@@ -2010,7 +2010,7 @@ describe('reclaiming the panel token', () => {
       code: 'TOKEN_RECLAIM_FAILED',
       message: expect.stringContaining('token create refused'),
     })
-    expect(readStoredToken(state)).toBe('stale-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:stale-token')
   })
 
   it('says the stored token was kept when the enrolment fails', async () => {
@@ -2027,7 +2027,7 @@ describe('reclaiming the panel token', () => {
       code: 'TOKEN_RECLAIM_FAILED',
       message: expect.stringContaining('the previously stored token was kept'),
     })
-    expect(readStoredToken(state)).toBe('stale-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:stale-token')
   })
 
   it('refuses to regenerate when the panel was never started, without running the CLI', async () => {
@@ -2036,7 +2036,7 @@ describe('reclaiming the panel token', () => {
 
     await expect(service.call('panel.reclaimToken', {})).rejects.toMatchObject({ code: 'PANEL_UNAVAILABLE' })
     expect(cliCalls).toHaveLength(0)
-    expect(readStoredToken(state)).toBe('stale-token')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:stale-token')
   })
 
   it('regenerates against a panel that was started but is not answering', async () => {

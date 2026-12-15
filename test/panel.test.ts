@@ -37,7 +37,7 @@ async function listenPlain(body: string, contentType = 'text/plain'): Promise<st
 describe('panel client', () => {
   it('reads, creates, patches, acts on and deletes entries', async () => {
     const panel = await stub({ token: 'secret' })
-    const client = new PanelClient({ baseUrl: panel.url, token: 'secret' })
+    const client = new PanelClient({ baseUrl: panel.url, token: 'acct:secret' })
 
     expect(await client.listServers()).toEqual([])
 
@@ -76,18 +76,18 @@ describe('panel client', () => {
 
   it('maps an auth failure to AUTH_REQUIRED with its status', async () => {
     const panel = await stub({ token: 'secret' })
-    const client = new PanelClient({ baseUrl: panel.url, token: 'wrong' })
+    const client = new PanelClient({ baseUrl: panel.url, token: 'acct:wrong' })
     await expect(client.listServers()).rejects.toMatchObject({ code: 'AUTH_REQUIRED', status: 401 })
   })
 
   it('maps an unknown entry to UNKNOWN_SERVER', async () => {
     const panel = await stub({ token: 'secret' })
-    const client = new PanelClient({ baseUrl: panel.url, token: 'secret' })
+    const client = new PanelClient({ baseUrl: panel.url, token: 'acct:secret' })
     await expect(client.getServer('nope')).rejects.toMatchObject({ code: 'UNKNOWN_SERVER', status: 404 })
   })
 
   it('reports an unreachable panel as PANEL_UNREACHABLE', async () => {
-    const client = new PanelClient({ baseUrl: 'http://127.0.0.1:1', token: 'secret', timeoutMs: 1000 })
+    const client = new PanelClient({ baseUrl: 'http://127.0.0.1:1', token: 'acct:secret', timeoutMs: 1000 })
     const error = await client.listServers().catch((caught: unknown) => caught)
     expect(error).toBeInstanceOf(PanelError)
     expect((error as PanelError).code).toBe('PANEL_UNREACHABLE')
@@ -95,7 +95,7 @@ describe('panel client', () => {
 
   it('refuses a non-JSON body instead of returning nonsense', async () => {
     const url = await listenPlain('<html>login</html>')
-    const client = new PanelClient({ baseUrl: url, token: 'secret', timeoutMs: 2000 })
+    const client = new PanelClient({ baseUrl: url, token: 'acct:secret', timeoutMs: 2000 })
     await expect(client.listServers()).rejects.toMatchObject({ code: 'PANEL_BAD_RESPONSE', status: 200 })
   })
 
@@ -110,7 +110,7 @@ describe('panel client', () => {
     extra.push(server)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     const address = server.address() as AddressInfo
-    const client = new PanelClient({ baseUrl: `http://127.0.0.1:${address.port}`, token: 'secret', timeoutMs: 2000 })
+    const client = new PanelClient({ baseUrl: `http://127.0.0.1:${address.port}`, token: 'acct:secret', timeoutMs: 2000 })
 
     await expect(client.startServer('gitea')).rejects.toMatchObject({
       message: 'server "gitea" is disabled',
@@ -144,7 +144,7 @@ describe('panel client', () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
-    const client = new PanelClient({ baseUrl: url, token: 'secret', workspace: 'default' })
+    const client = new PanelClient({ baseUrl: url, token: 'acct:secret', workspace: 'default' })
     const servers = await client.listServers('alpha')
 
     expect(servers[0]?.workspace).toBe('alpha')
@@ -153,7 +153,7 @@ describe('panel client', () => {
 
     // A payload with no workspace at all falls back to the client's own.
     withWorkspaceId = false
-    const fallback = new PanelClient({ baseUrl: url, token: 'secret', workspace: 'alpha' })
+    const fallback = new PanelClient({ baseUrl: url, token: 'acct:secret', workspace: 'alpha' })
     expect((await fallback.listServers())[0]?.workspace).toBe('alpha')
   })
 
@@ -182,7 +182,7 @@ describe('panel client', () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
-    const client = new PanelClient({ baseUrl: url, token: 'secret', workspace: 'default' })
+    const client = new PanelClient({ baseUrl: url, token: 'acct:secret', workspace: 'default' })
 
     const stored = await client.updateServer('worker', { autostart: true })
     expect(stored.id).toBe('worker')
@@ -205,17 +205,17 @@ describe('panel client', () => {
 describe('token probes', () => {
   it('tells a refusal from a panel that never answered', async () => {
     const panel = await stub({ token: 'secret' })
-    expect(await probeToken(panel.url, 'secret')).toBe('ok')
-    expect(await probeToken(panel.url, 'wrong')).toBe('refused')
+    expect(await probeToken(panel.url, 'acct:secret')).toBe('ok')
+    expect(await probeToken(panel.url, 'acct:wrong')).toBe('refused')
     // No listener on this port: a failure to ask is not a refusal.
-    expect(await probeToken('http://127.0.0.1:1', 'secret', 1000)).toBe('unreachable')
+    expect(await probeToken('http://127.0.0.1:1', 'acct:secret', 1000)).toBe('unreachable')
   })
 
   it('keeps verifyToken boolean for the write path', async () => {
     const panel = await stub({ token: 'secret' })
-    expect(await verifyToken(panel.url, 'secret')).toBe(true)
-    expect(await verifyToken(panel.url, 'wrong')).toBe(false)
-    expect(await verifyToken('http://127.0.0.1:1', 'secret', 1000)).toBe(false)
+    expect(await verifyToken(panel.url, 'acct:secret')).toBe(true)
+    expect(await verifyToken(panel.url, 'acct:wrong')).toBe(false)
+    expect(await verifyToken('http://127.0.0.1:1', 'acct:secret', 1000)).toBe(false)
   })
 
   /**
