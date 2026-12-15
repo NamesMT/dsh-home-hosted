@@ -235,7 +235,9 @@ describe('panel API token', () => {
       exec: async (args) => {
         seen.push(args)
         if (args[1] === 'create' && seen.filter(call => call[1] === 'create').length === 1)
-          return { ...ok(), code: 1, stderr: `a token named "${MANAGED_TOKEN_NAME}" already exists` }
+          return { ...ok(), code: 1, stderr: `an account with the id "${MANAGED_TOKEN_NAME}" already exists` }
+        if (args[0] === 'account' && args[1] === 'reset')
+          return ok(mintedDocument('recovered'))
         if (args[1] === 'revoke')
           return ok(JSON.stringify({ id: MANAGED_TOKEN_NAME, revoked: true }))
         return ok(mintedDocument('recovered'))
@@ -244,19 +246,17 @@ describe('panel API token', () => {
     expect(result.token).toBe('dsh-home-hosted:recovered')
     /**
      * Here the only account is this plugin's own id, which is exactly the "cleared state directory"
-     * case above, so `ensureToken` claims it and clears it like the reclaim path does. The guard
+     * case above, so `ensureToken` claims it and rotates it like the reclaim path does. The guard
      * that keeps a person's credential safe runs earlier: a *foreign* account makes
-     * `credentialEnrolled` true and returns before any revoke (covered by its own test).
+     * `credentialEnrolled` true and returns before anything is touched (covered by its own test).
      *
-     * Both credential kinds are cleared — the account that authenticates and any token an older
-     * release left behind — and both name this plugin's own id.
+     * The rotation heals in one step, so no create is needed. Both credential kinds are cleared —
+     * the account that authenticates and any token an older release left behind — and both name
+     * this plugin's own id.
      */
     expect(seen.map(args => args.slice(0, 2))).toEqual([
-      ['account', 'revoke'],
+      ['account', 'reset'],
       ['token', 'revoke'],
-      ['account', 'create'],
-      ['account', 'revoke'],
-      ['account', 'create'],
     ])
     expect(readStoredToken(state)).toBe('dsh-home-hosted:recovered')
   })
@@ -289,16 +289,46 @@ describe('panel API token', () => {
      * more before creating.
      */
     expect(seen.map(args => args.slice(0, 2))).toEqual([
-      ['account', 'revoke'],
+      ['account', 'reset'],
       ['token', 'revoke'],
-      ['account', 'create'],
-      ['account', 'revoke'],
-      ['account', 'create'],
     ])
     // Every revoke names this plugin's own id and nothing else.
     for (const args of seen.filter(call => call[1] === 'revoke'))
       expect(args[2]).toBe(MANAGED_TOKEN_NAME)
     expect(readStoredToken(state)).toBe('dsh-home-hosted:fresh-token')
+  })
+
+  /**
+   * The defect that a revoke-then-create reclaim would have introduced.
+   *
+   * `account revoke` refuses to remove **the last account that can sign in** (measured on 0.20.2:
+   * `error that is the last account that can sign in — create another first, or the panel would
+   * have no way in`). A home whose only credential is this plugin's token is exactly that state,
+   * so clearing the account before minting would fail there — turning a working panel into one
+   * that can never be re-enrolled. Rotating the secret in place has no such guard.
+   */
+  it('rotates the secret instead of revoking when its account is the last one that can sign in', async () => {
+    const { home, state } = dirs()
+    storeToken(state, 'dead-secret')
+    const seen: string[][] = []
+    const result = await reclaimToken({
+      home,
+      stateDir: state,
+      exec: async (args) => {
+        seen.push(args)
+        if (args[0] === 'account' && args[1] === 'reset')
+          return ok(mintedDocument('rotated-secret'))
+        if (args[0] === 'account' && args[1] === 'revoke')
+          return { ...ok(), code: 1, stderr: 'that is the last account that can sign in' }
+        return ok(JSON.stringify({ id: MANAGED_TOKEN_NAME, revoked: true }))
+      },
+    })
+
+    expect(result.token).toBe('dsh-home-hosted:rotated-secret')
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:rotated-secret')
+    // The rotation answers, so no create is needed and no revoke of the account is attempted.
+    expect(seen.map(args => args.slice(0, 2))).toEqual([['account', 'reset'], ['token', 'revoke']])
+    expect(seen.some(args => args[0] === 'account' && args[1] === 'revoke')).toBe(false)
   })
 
   it('does not retry a failure that is not a duplicate id', async () => {
@@ -394,7 +424,7 @@ describe('reclaiming a refused panel token', () => {
     expect(result.token).toBe('dsh-home-hosted:fresh-token')
     expect(readStoredToken(state)).toBe('dsh-home-hosted:fresh-token')
     // Both credentials are cleared for this plugin's own id, and only ever for it.
-    expect(seen).toContainEqual(['account', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home])
+    expect(seen).toContainEqual(['account', 'reset', MANAGED_TOKEN_NAME, '--json', '--home', home])
     expect(seen).toContainEqual(['token', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home])
     // The account is cleared before the token, so no mirror can be taken of a half-cleared state.
     expect(seen.findIndex(call => call[0] === 'account')).toBeLessThan(seen.findIndex(call => call[0] === 'token' && call[1] === 'revoke'))
@@ -410,7 +440,7 @@ describe('reclaiming a refused panel token', () => {
       stateDir: state,
       exec: async (args) => {
         // The clear runs first and finds nothing, which is the state it was aiming for.
-        if (args[0] === 'account' && args[1] === 'revoke')
+        if (args[0] === 'account' && args[1] === 'reset')
           return { ...ok(), code: 1, stderr: `no account with the id "${MANAGED_TOKEN_NAME}"` }
         if (args[1] === 'revoke')
           return ok(JSON.stringify({ id: MANAGED_TOKEN_NAME, revoked: true }))
@@ -452,7 +482,7 @@ describe('reclaiming a refused panel token', () => {
     expect(result.detail).toContain('token create refused')
     // Both clears are attempted first, then one create. Neither retries.
     expect(called.map(args => args.slice(0, 2))).toEqual([
-      ['account', 'revoke'],
+      ['account', 'reset'],
       ['token', 'revoke'],
       ['account', 'create'],
     ])

@@ -275,6 +275,23 @@ function mintedCredential(stdout: string): string | null {
 }
 
 /**
+ * Replace this plugin's own account secret in place, returning the new credential.
+ *
+ * `account reset --json` prints `{ id, secret }` and, unlike `account revoke`, works on the last
+ * account that can sign in — the exact state of a home whose only credential is this plugin's.
+ * `HHOSTED_SECRET` is deliberately **not** set: the CLI then generates the secret itself, so the
+ * plugin never has to invent or hold one before the panel has accepted it.
+ *
+ * `null` means there was nothing to rotate, which is not an error — the caller creates instead.
+ */
+async function rotateToken(exec: CliExecutor, home: string, env: Record<string, string | undefined>): Promise<string | null> {
+  const reset = await runCli(exec, ['account', 'reset', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
+  if (reset.result === undefined)
+    return null
+  return mintedCredential(reset.result.stdout)
+}
+
+/**
  * Mint the plugin's account credential, replacing one that already occupies its id.
  *
  * `account create` refuses an id that already exists (measured on 0.20.2: `an account with the id
@@ -287,22 +304,33 @@ async function mintToken(exec: CliExecutor, home: string, options: { knownOwn: b
   const env = { ...process.env, HHOSTED_HOME: home }
 
   /**
-   * On the reclaim path, clear both credential kinds for this plugin's own id before minting.
+   * On the reclaim path, rotate this plugin's own credential rather than clear-then-create.
    *
    * Doing this only after a duplicate failure is not enough, which is what produced
    * `TOKEN_RECLAIM_UNVERIFIED` on 0.20.2. An earlier release minted **tokens**, and a token for
-   * this id may still sit in `apiTokens[]` beside the account that actually authenticates; a
-   * leftover `dsh-home-hosted` token is dead weight at best and, once migrated into `accounts[]`,
-   * a conflicting hash at worst. Clearing both makes the state unambiguous: afterwards the only
-   * credential carrying this id is the one this plugin is about to create and store.
+   * this id may still sit in `apiTokens[]` beside the account that actually authenticates — dead
+   * weight at best, and once migrated into `accounts[]` a conflicting hash at worst.
    *
-   * An entry that is already absent is the state this aims for, so its refusal is not an error.
-   * Both calls name this plugin's own id and nothing else.
+   * `account reset` is what makes the state unambiguous: it sets a **fresh secret on the existing
+   * account** and returns it, so the id ends up carrying exactly the credential this plugin holds.
+   * A revoke-then-create pair is wrong here, twice over: `account revoke` **refuses the last
+   * account that can sign in** (measured on 0.20.2), which is exactly the state of a home whose
+   * only credential is this plugin's, and deleting an account ends its sessions where rotating
+   * does not need to.
+   *
+   * Both calls name this plugin's own id and nothing else, and both are expected to fail when
+   * there is nothing to clear — an absent entry is the state this is aiming for.
+   *
+   * A reset that answers *is* the new credential, so it is used directly: rotating replaces the
+   * hash in place, which is the whole repair. Only when there was nothing to rotate does the
+   * ordinary create below run.
    */
   if (options.knownOwn) {
-    await runCli(exec, ['account', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
-    // Best effort: a token left by an older release holds nothing this plugin can use any more.
+    const rotated = await rotateToken(exec, home, env)
+    // A token left by an older release holds nothing this plugin can use any more.
     await runCli(exec, ['token', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
+    if (rotated !== null)
+      return { token: rotated }
   }
 
   const first = await runCli(exec, createArgs(home), env)
@@ -335,11 +363,22 @@ async function mintToken(exec: CliExecutor, home: string, options: { knownOwn: b
         + `if it is yours, rename or revoke it, or store its value in this plugin's state directory`,
     }
 
-  // Clear the duplicate account, then mint once more. A revoke that fails is reported as the
-  // original problem, since the id is still taken and nothing was replaced.
+  /**
+   * Rotate, then create once more. `account reset` is preferred over `account revoke` because it
+   * also works on the last remaining account (see the note above); a reset that fails falls back
+   * to a revoke, and a failure of both is reported as the original problem — the id is still
+   * taken and nothing was replaced.
+   */
+  const reset = await runCli(exec, ['account', 'reset', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
+  if (reset.result !== undefined) {
+    const rotated = mintedCredential(reset.result.stdout)
+    if (rotated !== null)
+      return { token: rotated }
+  }
+
   const revoked = await runCli(exec, ['account', 'revoke', MANAGED_TOKEN_NAME, '--json', '--home', home], env)
   if (revoked.result === undefined)
-    return { token: null, failure: `its credential already exists and revoking it failed: ${revoked.failure ?? 'the CLI did not answer'}` }
+    return { token: null, failure: `its credential already exists and replacing it failed: ${revoked.failure ?? reset.failure ?? 'the CLI did not answer'}` }
 
   const second = await runCli(exec, createArgs(home), env)
   if (second.result === undefined)

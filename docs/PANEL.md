@@ -360,14 +360,21 @@ file, while a panel that never answered leaves the state `unknown` — a timeout
 `tokenVerified` records whether a proof actually happened.
 
 A refused token, or a hash this plugin never had, is replaced by `panel.reclaimToken`: the same
-`account create` that revokes its own duplicate id when one is there, proved against the panel before
-the refreshed status is returned. The reclaim path clears **both** credential kinds for its own id
-first — the account, and any token an earlier release left in `apiTokens[]` — so the only credential
-carrying the id afterwards is the one it just created and stored; leftovers were how a stale hash kept
-shadowing a fresh mint. Every token operation on one state directory is serialised; two concurrent
-mints used to leave the stored plaintext and the panel's hash disagreeing, and nothing could ever
-recover. A failed write replaced nothing, so the previously stored token is kept — it may still be the
-panel's.
+`account create` when its own id is free, and otherwise `account reset`, proved against the panel
+before the refreshed status is returned. The reclaim path rotates **both** credential kinds for its
+own id — the account, and any token an earlier release left in `apiTokens[]` — so the only credential
+carrying the id afterwards is the one it just received and stored; leftovers were how a stale hash kept
+shadowing a fresh mint.
+
+`account reset` rather than revoke-then-create, for two measured reasons. Revoking an account **ends
+its sessions**; rotating the secret replaces the hash in place. And `account revoke` refuses to remove
+*the last account that can sign in* — the exact state of a home whose only credential is this
+plugin's — so clearing before minting would strand such a panel with no way to re-enrol. `reset` has
+no such guard, and it prints the new secret, so the plugin never invents one.
+
+Every token operation on one state directory is serialised; two concurrent mints used to leave the
+stored plaintext and the panel's hash disagreeing, and nothing could ever recover. A failed write
+replaced nothing, so the previously stored token is kept — it may still be the panel's.
 
 Only a panel that was never started is refused: a missing or refused token is itself a common reason
 the panel cannot be reached, so requiring it to answer would make the repair impossible in exactly the

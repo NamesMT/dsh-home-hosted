@@ -1973,7 +1973,7 @@ describe('reclaiming the panel token', () => {
      * panel verify against a hash this plugin does not hold (`TOKEN_RECLAIM_UNVERIFIED`).
      */
     expect(cliCalls).toHaveLength(3)
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'revoke'])
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'reset'])
     expect(cliCalls[1]?.args.slice(0, 2)).toEqual(['token', 'revoke'])
     expect(cliCalls[2]?.args.slice(0, 2)).toEqual(['account', 'create'])
     expect(cliCalls[2]?.args).toContain(home)
@@ -1997,7 +1997,7 @@ describe('reclaiming the panel token', () => {
 
     const status = await service.call('panel.reclaimToken', {}) as HomeHostedStatus
     // The clear names this plugin's own id and never the foreign one, which must survive.
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'revoke'])
+    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'reset'])
     expect(cliCalls[0]?.args).toContain(MANAGED_TOKEN_NAME)
     expect(cliCalls.some(call => call.args.includes('foreign'))).toBe(false)
     expect(cliCalls[2]?.args.slice(0, 2)).toEqual(['account', 'create'])
