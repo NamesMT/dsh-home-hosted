@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.9.15
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.9.14...v0.9.15)
+
+### 🚀 Enhancements
+
+- **deps:** Support dsh 0.3.0-rc.2 ([9409d10](https://github.com/NamesMT/dsh-home-hosted/commit/9409d10))
+
+### ❤️ Contributors
+
+- Vibe Agent
+
 ## v0.9.14
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.9.13...v0.9.14)
