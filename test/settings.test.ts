@@ -299,3 +299,31 @@ describe('upgrading an older settings file', () => {
       expect(DEFAULT_SETTINGS.agentTools.autoApprove, `${name} is pre-approved`).not.toContain(name)
   })
 })
+
+describe('upgrading the management flag', () => {
+  it('reads a legacy file that holds the harness entry as managed', () => {
+    scratch = tempDir()
+    writeJsonFile(path.join(scratch.path, 'settings.json'), {
+      entries: [{ id: 'dsh', autostart: true, onPortConflict: 'follow', stopKillPortHolders: true, persistent: true }],
+    })
+    expect(new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh').get().manageDsh).toBe(true)
+  })
+
+  it('does not invent management for an entry that is not the harness', () => {
+    scratch = tempDir()
+    writeJsonFile(path.join(scratch.path, 'settings.json'), {
+      entries: [{ id: 'other', autostart: true, onPortConflict: 'follow', stopKillPortHolders: true, persistent: true }],
+    })
+    expect(new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh').get().manageDsh).toBe(false)
+  })
+
+  it('honours the flag once the file carries a version', () => {
+    scratch = tempDir()
+    writeJsonFile(path.join(scratch.path, 'settings.json'), {
+      version: 2,
+      manageDsh: false,
+      entries: [{ id: 'dsh', autostart: true, onPortConflict: 'follow', stopKillPortHolders: true, persistent: true }],
+    })
+    expect(new SettingsStore(path.join(scratch.path, 'settings.json'), 'dsh').get().manageDsh).toBe(false)
+  })
+})

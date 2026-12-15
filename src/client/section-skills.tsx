@@ -76,9 +76,10 @@ export function SkillsSettingsBody({ run, busy }: Pick<SectionProps, 'run' | 'bu
   return (
     <>
       <Hint>
-        A coding agent only looks for the panel if something tells it the panel exists. This installs the
-        Agent Skills folder the panel publishes — into the cross-client root every spec-following agent
-        scans, so one install reaches all of them.
+        A coding agent only looks for the panel if something tells it the panel exists. Installing writes
+        the Agent Skills folder the panel publishes into `~/.agents/skills`, the root every
+        spec-following agent scans — dsh included — so one install reaches all of them. What you are
+        choosing is therefore machine-wide: an agent you never meant to configure reads it too.
       </Hint>
       {failure === null ? null : <Hint>{failure}</Hint>}
       {targets.map(target => (
@@ -95,7 +96,7 @@ export function SkillsSettingsBody({ run, busy }: Pick<SectionProps, 'run' | 'bu
           disabled={state === null}
           onClick={() => { void act(installed ? 'uninstall' : 'install') }}
         >
-          {installed ? 'Uninstall the agent skill' : 'Install the agent skill'}
+          {installed ? 'Remove it for every agent' : 'Install for every agent'}
         </Button>
       </div>
       {state === null ? null : <Hint>{state.detail}</Hint>}
