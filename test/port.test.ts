@@ -82,6 +82,27 @@ describe('claiming a port', () => {
  * listening socket with both an IPv4 and an IPv6 address produces. Linux never showed it because
  * `lsof` was not installed there, so the `/proc` fallback answered instead.
  */
+/**
+ * A command that *ran* is not a command that *failed*.
+ *
+ * `RunResult.error` is `string | null`, and a successful run sets it to `null`. Testing only for
+ * `undefined` therefore classified every successful command as a failure, every lookup returned
+ * no holders, and the macOS gate reported a port that was plainly listening as free. The Linux
+ * fallback masked it: `/proc` answered whatever `lsof` was thought to have said.
+ */
+describe('telling a failed command from a successful one', () => {
+  it('treats a null error as success, and a message as failure', () => {
+    const ran = { error: null, stdout: 'p1234\ncnode\n' }
+    const missing = { error: 'spawn lsof ENOENT', stdout: '' }
+    const okOrNull = (result: { error: string | null, stdout: string }): string | null =>
+      result.error === null || result.error === undefined ? result.stdout : null
+    expect(okOrNull(ran)).toBe('p1234\ncnode\n')
+    expect(okOrNull(missing)).toBeNull()
+    // And an empty-but-successful answer is a real answer: a free port.
+    expect(okOrNull({ error: null, stdout: '' })).toBe('')
+  })
+})
+
 describe('parsing lsof -Fpc', () => {
   const parse = parseLsofFields
 

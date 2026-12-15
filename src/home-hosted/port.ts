@@ -79,7 +79,12 @@ async function execText(command: string, args: string[]): Promise<string | null>
      * A tool that exits non-zero on "nothing found" is normal (`lsof` does exactly that), which is
      * why an exit code alone is not a failure here — only a spawn error is.
      */
-    return result.error === undefined ? result.stdout : null
+    /**
+     * `error` is `string | null` and a **successful** run sets it to `null`, not `undefined` — so
+     * testing only for `undefined` marked every command as a failure and every lookup as "nothing
+     * is listening". Both `null` and `undefined` mean the command ran.
+     */
+    return result.error === null || result.error === undefined ? result.stdout : null
   }
   catch {
     return null
