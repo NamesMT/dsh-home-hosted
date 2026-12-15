@@ -30,12 +30,26 @@ export interface WhichOptions {
   /** Which OS's locator to ask; defaults to this process's. */
   platform?: NodeJS.Platform
   /**
-   * Test seam: how the locator is run.
+   * Test seam: how `where.exe` is run on Windows.
    *
    * Not a convenience — on a WSL host `where.exe` is genuinely on PATH through interop, so a
    * test that let the real probe run would assert Windows against a machine that is not Windows.
    */
   exec?: (program: string, args: string[]) => Promise<{ code: number | null, stdout: string }>
+  /** The environment whose `PATH` is searched on POSIX; defaults to this process's. */
+  env?: Readonly<Record<string, string | undefined>>
+}
+
+function isExecutableFile(candidate: string): boolean {
+  try {
+    if (!fs.statSync(candidate).isFile())
+      return false
+    fs.accessSync(candidate, fs.constants.X_OK)
+    return true
+  }
+  catch {
+    return false
+  }
 }
 
 /**
@@ -45,22 +59,29 @@ export interface WhichOptions {
  * is the right one: measured on Windows 11, `cmd.exe /c "where hh"` answers `C:\Windows\hh.exe`
  * and exits 0, and that binary is the HTML Help viewer rather than any package's shim.
  *
- * POSIX `which` needs `-a` to list more than the first, so that is asked for. A `which` that
- * lacks the flag exits **non-zero and prints nothing on stdout** (measured: GNU which 2.25
- * answers `no --version in (…)` on *stderr* and exit 1), which is why the retry keys on an
- * empty result rather than on the exit code alone — and why a locator that put its single hit
- * on stderr would be reported as absent rather than as one hit. That is the deliberate trade:
- * one hit silently standing for several is the defect this function exists to remove.
+ * On POSIX the PATH is walked here rather than through `which`: a `which` binary is not a given
+ * (Arch's `base` and minimal Fedora images lack one, and a shell's builtin is not reachable from
+ * Node), and without one every lookup answered nothing. An empty PATH entry is skipped rather than
+ * read as the working directory: a boot entry must not depend on where the panel was started.
  */
 export async function whichAll(command: string, options: WhichOptions = {}): Promise<string[]> {
   const platform = options.platform ?? process.platform
-  const exec = options.exec ?? ((program, args) => run(program, args, { timeoutMs: 5000 }))
-  const lines = (result: { code: number | null, stdout: string }): string[] =>
-    result.code !== 0 ? [] : result.stdout.split(/\r?\n/).map(line => line.trim()).filter(line => line.length > 0)
-  if (platform === 'win32')
-    return lines(await exec('where.exe', [command]))
-  const hits = lines(await exec('which', ['-a', command]))
-  return hits.length > 0 ? hits : lines(await exec('which', [command]))
+  if (platform === 'win32') {
+    const exec = options.exec ?? ((program, args) => run(program, args, { timeoutMs: 5000 }))
+    const result = await exec('where.exe', [command])
+    return result.code !== 0 ? [] : result.stdout.split(/\r?\n/).map(line => line.trim()).filter(line => line.length > 0)
+  }
+  if (command.includes('/'))
+    return isExecutableFile(command) ? [path.resolve(command)] : []
+  const hits: string[] = []
+  for (const dir of ((options.env ?? process.env).PATH ?? '').split(path.delimiter)) {
+    if (dir.length === 0)
+      continue
+    const candidate = path.resolve(dir, command)
+    if (!hits.includes(candidate) && isExecutableFile(candidate))
+      hits.push(candidate)
+  }
+  return hits
 }
 
 export async function which(command: string, options: WhichOptions = {}): Promise<string | null> {

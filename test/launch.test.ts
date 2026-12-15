@@ -78,18 +78,29 @@ describe('which reports every hit, in the order the OS lists them', () => {
     }
   })
 
-  it('falls back to plain `which` when the host has no -a, rather than reporting nothing', async () => {
-    // GNU which 2.25 without the flag: exit 1, nothing on stdout.
-    const asked: string[][] = []
-    const hits = await whichAll('home-hosted', {
+  it('walks PATH itself on POSIX: no `which` binary needed, and only executable files count', async () => {
+    scratch = tempDir()
+    const dir = (name: string): string => {
+      const made = path.join(scratch!.path, name)
+      fs.mkdirSync(made, { recursive: true })
+      return made
+    }
+    const plain = dir('plain')
+    fs.writeFileSync(path.join(plain, 'hh-walk'), '#!/bin/sh\n', 'utf8')
+    fs.chmodSync(path.join(plain, 'hh-walk'), 0o644)
+    fs.mkdirSync(path.join(dir('folder'), 'hh-walk'))
+    const real = dir('real')
+    fs.writeFileSync(path.join(real, 'hh-walk'), '#!/bin/sh\n', 'utf8')
+    fs.chmodSync(path.join(real, 'hh-walk'), 0o755)
+
+    const hits = await whichAll('hh-walk', {
       platform: 'linux',
-      exec: async (_program, args) => {
-        asked.push(args)
-        return args[0] === '-a' ? { code: 1, stdout: '' } : { code: 0, stdout: '/usr/local/bin/home-hosted\n' }
-      },
+      // Measured on this kind of host: no `which` on disk, so any subprocess here would answer nothing.
+      exec: async () => { throw new Error('POSIX must not spawn a locator') },
+      env: { PATH: ['', plain, path.join(scratch.path, 'folder'), real, real].join(path.delimiter) },
     })
-    expect(asked).toEqual([['-a', 'home-hosted'], ['home-hosted']])
-    expect(hits).toEqual(['/usr/local/bin/home-hosted'])
+    expect(hits).toEqual([path.join(real, 'hh-walk')])
+    expect(await whichAll(path.join(real, 'hh-walk'), { platform: 'linux', env: { PATH: '' } })).toEqual([path.join(real, 'hh-walk')])
   })
 
   it('answers nothing rather than throwing for a command that is not there', async () => {
