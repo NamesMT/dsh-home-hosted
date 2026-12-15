@@ -175,9 +175,30 @@ describe('panel API token', () => {
     expect(readStoredToken(state)).toBe('someone-else:secret')
   })
 
-  it('never rotates a credential home-hosted already holds', async () => {
+  /** Every 0.20+ panel holds a person's first-run account: it must not keep the plugin from its own. */
+  it('mints its own token beside a person\'s account, touching nothing of theirs', async () => {
     const { home, state } = dirs()
-    writeJsonFile(secretsFile(home), { accounts: [{ id: 'someone', enabled: true }] })
+    writeJsonFile(secretsFile(home), { accounts: [{ id: 'default', enabled: true, isDefault: true }] })
+    const calls: string[][] = []
+    const result = await ensureToken({
+      home,
+      stateDir: state,
+      exec: async (args) => {
+        calls.push(args)
+        return ok(mintedDocument())
+      },
+    })
+    expect(result.token).not.toBeNull()
+    // A plain create under its own id: no rotation or revoke, which only a claim on the id allows.
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toEqual(expect.arrayContaining(['create', MANAGED_TOKEN_NAME]))
+    expect(calls[0]).not.toContain('reset')
+    expect(calls[0]).not.toContain('revoke')
+  })
+
+  it('never rotates its id while that id sits beside credentials that are not its own', async () => {
+    const { home, state } = dirs()
+    writeJsonFile(secretsFile(home), { accounts: [{ id: 'someone', enabled: true }, { id: MANAGED_TOKEN_NAME, enabled: true }] })
     let called = false
     const result = await ensureToken({
       home,
@@ -190,7 +211,6 @@ describe('panel API token', () => {
     expect(result.token).toBeNull()
     expect(result.detail).toContain('already holds a credential')
     expect(called).toBe(false)
-    expect(credentialEnrolled(home)).toBe(true)
   })
 
   /**

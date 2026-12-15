@@ -208,7 +208,7 @@ export const en = {
   entriesNotRunning: 'not running',
 
   agentTitle: 'Agent tools',
-  skillsTitle: 'Agent skill (other agents)',
+  skillsTitle: 'Agent skill',
   agentCount: '{enabled} of {total} on',
   agentMaster: 'Let the agent use these tools',
   agentApproval: 'The agent gets two tools — the panel CLI and its API — and learns what to run from the home-hosted skill. Reads never ask. Tick a kind of change to run it without asking; a change to another panel, or one that would stop this session\'s own harness, always asks.',
@@ -490,7 +490,7 @@ export const zh: Record<keyof typeof en, string> = {
   entriesNotRunning: '未运行',
 
   agentTitle: 'Agent 工具',
-  skillsTitle: 'Agent 技能（其他智能体）',
+  skillsTitle: 'Agent 技能',
   agentCount: '已开启 {enabled}/{total}',
   agentMaster: '允许 Agent 调用这些工具',
   agentApproval: 'Agent 获得两个工具——面板 CLI 和它的 API——并从 home-hosted 技能中得知要运行什么。读取从不请求批准。勾选一类更改即可免批准运行；对其他面板的更改，或会停止本会话所在 harness 的更改，始终会请求批准。',

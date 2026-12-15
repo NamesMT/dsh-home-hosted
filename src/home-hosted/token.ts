@@ -145,6 +145,26 @@ export function credentialEnrolled(home: string): boolean {
 }
 
 
+/**
+ * Whether minting under this plugin's id could destroy a credential it does not own.
+ *
+ * While the id is free, nothing can: every 0.20+ panel holds a person's first-run account, and that
+ * must not keep the plugin from its own (refusing then left every fresh panel without the API). The
+ * id taken beside credentials that are not ours may be a person's token that shares the name, and a
+ * pre-0.20 file still holding `apiToken`/`password` is migrated on read, so neither is touched.
+ */
+export function credentialInTheWay(home: string): boolean {
+  const secrets = readJson<{ accounts?: unknown, apiToken?: unknown, password?: unknown }>(secretsFile(home))
+  if (secrets === null)
+    return false
+  const accounts = Array.isArray(secrets.accounts) ? secrets.accounts.filter(entry => typeof entry === 'object' && entry !== null) : []
+  if (accounts.length > 0) {
+    const ours = (entry: unknown): boolean => (entry as { id?: unknown }).id === MANAGED_TOKEN_NAME
+    return accounts.some(ours) && accounts.some(entry => !ours(entry))
+  }
+  return secrets.apiToken != null || secrets.password != null
+}
+
 /** Whether the panel's accounts include one with this id — the test for a claimable leftover. */
 function accountsWithId(home: string, id: string): boolean {
   const secrets = readJson<{ accounts?: unknown }>(secretsFile(home))
@@ -395,7 +415,7 @@ async function enrollToken(options: EnsureTokenOptions): Promise<EnsureTokenResu
   if (stored !== null)
     return { token: stored, enrolled: false, detail: 'using the stored panel token' }
 
-  if (credentialEnrolled(options.home)) {
+  if (credentialInTheWay(options.home)) {
     return {
       token: null,
       enrolled: false,

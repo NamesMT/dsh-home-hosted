@@ -43,7 +43,7 @@ import { readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
 import { firstRunPassword } from './home-hosted/first-run-password.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
-import { credentialEnrolled, ensureToken, MANAGED_TOKEN_NAME, readStoredToken, reclaimToken, tokenSlot } from './home-hosted/token.js'
+import { credentialEnrolled, credentialInTheWay, ensureToken, MANAGED_TOKEN_NAME, readStoredToken, reclaimToken, tokenSlot } from './home-hosted/token.js'
 import type { SettingsStore } from './settings.js'
 import { bootUnitName, dshHome } from './util/paths.js'
 import type { RunResult } from './util/exec.js'
@@ -620,7 +620,9 @@ export class HomeHostedService extends Service {
   async panelStatus(): Promise<PanelStatus> {
     const runtime = this.runtime()
     const stored = readStoredToken(this.options.stateDir)
-    const enrolledOnDisk = credentialEnrolled(this.options.home)
+    // `present` means a credential under this plugin's own id that it does not hold; anyone else's
+    // account is not in the way, since the plugin mints under its own id.
+    const enrolledOnDisk = credentialInTheWay(this.options.home)
     // The panel is judged by whether it *answers*, never by whether its pid exists: the OS
     // recycles pids, so a live one is not an identity (home-hosted 0.7.20 fixes the same class).
     // A dead pid is only ever a fallback for something too wedged to answer, and the page
