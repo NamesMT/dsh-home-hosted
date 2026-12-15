@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { EntriesSection } from '../../src/client/section-entries.js'
+import { EntriesSettingsBody } from '../../src/client/section-entries.js'
 import { statusSignals } from '../../src/client/status.js'
 import { en, englishTranslator } from '../../src/client/locales.js'
 import { sectionProps as props } from '../helpers/section-props.js'
@@ -55,7 +55,7 @@ function status(surface: 'web' | 'desktop', manageDsh = true, platform: 'linux' 
 
 
 const markup = (status_: HomeHostedStatus): string =>
-  renderToStaticMarkup(createElement(EntriesSection, props(status_)))
+  renderToStaticMarkup(createElement(EntriesSettingsBody, props(status_)))
 
 /** React escapes apostrophes in static markup, so compare on the rendered text. */
 const asMarkup = (text: string): string => text.replace(/'/g, '&#x27;')

@@ -114,6 +114,38 @@ export const CSS = `
   gap: 10px;
 }
 
+/*
+  One topic inside a grouped section. The heading is a real h4 under the section's h3, so the
+  outline still reads correctly, and the rule is the same faint line the section head uses.
+*/
+.hh-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hh-subsection + .hh-subsection {
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hh-line);
+}
+
+.hh-subsection-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--hh-text);
+}
+
+.hh-subsection-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--hh-dim);
+}
+
 /* -- signal readout ----------------------------------------------------- */
 
 .hh-signals {

@@ -93,6 +93,7 @@ export interface SettingsPatch {
   authNotice?: boolean
   reclaimToken?: boolean
   instancesNotice?: boolean
+  autostartWithDsh?: boolean
   uiStyle?: UiStyle
   agentTools?: Partial<PluginSettings['agentTools']>
   cli?: Partial<PluginSettings['cli']>
@@ -651,6 +652,19 @@ export interface PluginSettings {
    * plugin that owns one panel must not look like the only one there is.
    */
   instancesNotice: boolean
+  /**
+   * Start the panel when dsh starts, if it is not already answering. On by default.
+   *
+   * This is **not** {@link PluginSettings.autostart}: that installs a machine-level boot
+   * entry so the panel survives a reboot whether or not dsh runs. This one covers the case
+   * a person actually hits — they opened dsh and the panel was down — which previously
+   * meant clicking Start, or configuring system autostart for a panel they only drive
+   * through dsh.
+   *
+   * Off is a real choice, not an edge case: someone who keeps the panel down on purpose
+   * must be able to say so once and have it stick.
+   */
+  autostartWithDsh: boolean
   /** `detailed` shows cards and open disclosures; `compact` folds both away. */
   uiStyle: UiStyle
   cli: {
@@ -681,6 +695,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   authNotice: true,
   reclaimToken: true,
   instancesNotice: true,
+  autostartWithDsh: true,
   uiStyle: 'detailed',
   cli: { prefer: 'pinned' },
 }
@@ -733,6 +748,14 @@ export interface HomeHostedStatus {
   settings: PluginSettings
   /** The CLI the plugin drives; absent only from a host older than this field. */
   cli?: CliStatus
+  /**
+   * What the automatic start-with-dsh attempt did, once it has run.
+   *
+   * Absent until the attempt happens; `null` on a surface that never runs it. It is reported
+   * rather than re-run on every status read — the page must be able to say "the panel was
+   * started for you" without starting anything.
+   */
+  startupStart?: string | null
   /** Set when the panel could not be reached, so the UI can show a degraded page. */
   lastError: string | null
 }

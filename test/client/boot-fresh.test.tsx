@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * `BootSection` keeps a "fresh attempt" in local state, so it is the third place a
+ * `BootSettingsBody` keeps a "fresh attempt" in local state, so it is the third place a
  * stored value could describe a context that moved on. `visibleBootAttempt` already
  * gates it on the live `state`/`mechanism`; this drives the real component to show that
  * gate is actually applied, rather than trusting the helper's shape.
@@ -9,7 +9,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { englishTranslator as t } from '../../src/client/locales.js'
-import { BootSection } from '../../src/client/section-boot.js'
+import { BootSettingsBody } from '../../src/client/section-boot.js'
 import type { HomeHostedStatus } from '../../src/shared/contracts.js'
 import { DEFAULT_SETTINGS } from '../../src/shared/contracts.js'
 
@@ -49,7 +49,7 @@ function render(state: HomeHostedStatus['boot']['state'], mechanism: HomeHostedS
     document.body.append(host)
     root = createRoot(host)
   }
-  act(() => root!.render(<BootSection {...props} />))
+  act(() => root!.render(<BootSettingsBody {...props} />))
   return host!
 }
 
@@ -78,7 +78,7 @@ describe('the mechanism a person picked explains itself', () => {
       document.body.append(host)
       root = createRoot(host)
     }
-    act(() => root!.render(<BootSection {...props} />))
+    act(() => root!.render(<BootSettingsBody {...props} />))
     return host!
   }
 

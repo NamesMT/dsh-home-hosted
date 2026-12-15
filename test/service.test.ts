@@ -2434,3 +2434,73 @@ describe('entry snapshots across workspaces', () => {
     expect(written.entries.dsh).toMatchObject({ id: 'dsh' })
   })
 })
+
+/**
+ * Starting the panel because dsh started.
+ *
+ * The everyday case: someone opens dsh to drive their servers, the panel is down, and until now
+ * that meant clicking Start — or configuring machine-level autostart for a panel they only ever
+ * use through dsh. Default on, and deliberately confined to "dsh is running".
+ */
+describe('starting the panel with dsh', () => {
+  it('starts a panel that is down, and says so', async () => {
+    const { service } = await harness()
+    const result = await service.startPanelWithDsh()
+
+    expect(result.ok).toBe(true)
+    expect(service.startupStart()).toBeTruthy()
+  })
+
+  it('does nothing when the setting is off', async () => {
+    const panel = await withPanel()
+    const { service, settings } = await harness({ panel })
+    settings.update({ autostartWithDsh: false })
+
+    const result = await service.startPanelWithDsh()
+
+    expect(result.ok).toBe(false)
+    expect(result.detail).toContain('that setting is off')
+    // A refused start must not have gone near the panel.
+    expect(service.startupStart()).toContain('that setting is off')
+  })
+
+  /**
+   * The rule that keeps the automatic start trustworthy: a panel somebody stopped on purpose
+   * stays stopped until dsh starts again. Coming back by itself after Stop is the behaviour that
+   * makes people distrust an automatic start entirely.
+   */
+  it('leaves alone a panel the person stopped in this session', async () => {
+    const panel = await withPanel()
+    const { service } = await harness({ panel })
+    await service.call('panel.stop', {})
+
+    const result = await service.startPanelWithDsh()
+
+    expect(result.ok).toBe(false)
+    expect(result.detail).toContain('stopped in this session')
+  })
+
+  it('starts again once the person starts it themselves', async () => {
+    const panel = await withPanel()
+    const { service } = await harness({ panel })
+    await service.call('panel.stop', {})
+    await service.call('panel.start', {})
+
+    // The manual start cleared the session's stop, so a later automatic attempt may act again.
+    const result = await service.startPanelWithDsh()
+    expect(result.detail).not.toContain('stopped in this session')
+  })
+
+  it('reports rather than throws when the CLI cannot start it', async () => {
+    const { service } = await harness({
+      execCli: async (args): Promise<RunResult> => ({
+        command: 'home-hosted', args, code: 1, signal: null, stdout: '', stderr: 'up failed', timedOut: false, error: null,
+      }),
+    })
+
+    // Never rejects: a dsh launch must not fail because a panel could not start.
+    const result = await service.startPanelWithDsh()
+    expect(result.ok).toBe(false)
+    expect(service.startupStart()).toBeTruthy()
+  })
+})

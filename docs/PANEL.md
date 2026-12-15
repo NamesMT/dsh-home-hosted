@@ -179,6 +179,33 @@ and `test/client/panel-first-run-password.test.ts` pins what the page does with 
 
 ## Starting and stopping the panel
 
+### Starting it because dsh started
+
+`PluginSettings.autostartWithDsh` (Plugin settings → "Start the panel when dsh starts", **on by
+default**) starts the panel when dsh launches and the panel is not already answering. Before it,
+the everyday case — someone opens dsh to drive their servers and the panel is down — meant either
+clicking Start, or configuring machine-level autostart for a panel they only ever reach through dsh.
+
+It is **not** the Autostart toggle, and the two are deliberately separate. Autostart installs a
+machine-level boot entry: it can need elevation, it changes what the machine does outside dsh, and it
+is off by default. This one only acts while dsh runs, installs nothing, and is on by default.
+
+`startPanelWithDsh()` calls `startPanelNow()` rather than spawning `up` itself, so it inherits every
+rule that path already has: it probes before spawning, defers to an installed entry, and applies the
+configured port. Three properties it adds:
+
+- **Non-blocking.** The startup effect fires 2.5 s after dsh starts and is never awaited, so a cold
+  CLI cannot delay a dsh launch. The outcome is recorded on the service and reported as
+  `HomeHostedStatus.startupStart`; reading status never starts anything.
+- **It never installs a boot entry.** Autostart stays an explicit act.
+- **A stop wins.** `panel.stop` records the person's intent in memory for the session, and the
+  automatic start refuses while it is set; `panel.start` clears it again. A panel that reappears
+  after Stop is the behaviour that makes people distrust an automatic start, and the fix is to
+  remember the intent rather than to shorten a delay. The flag is deliberately not persisted — a
+  fresh dsh start is a fresh decision.
+
+### Who may start and stop it
+
 `panel.start` and `panel.stop` ask the *installed* autostart entry first. They fall back to the CLI's
 `up`/`down` only when nothing supervises the panel — the out-of-the-box path, where the CLI is the
 only thing that can start one.

@@ -14,7 +14,8 @@ function managedId(status: SectionProps['status']): string {
   return status.defaultEntryId ?? 'dsh'
 }
 
-export function EntriesSection({ t, status, run, busy }: SectionProps) {
+/** The managed entry's controls, without the outer card: a subsection of Panel settings. */
+export function EntriesSettingsBody({ t, status, run, busy }: SectionProps) {
   const entries = status.entries ?? []
   const manageDsh = status.settings.manageDsh === true
   const windows = status.boot.platform === 'win32'
@@ -33,7 +34,7 @@ export function EntriesSection({ t, status, run, busy }: SectionProps) {
   }
 
   return (
-    <Section icon={<IconTerminal />} title={t('entriesTitle')}>
+    <>
       <Switch
         label={t('entriesManage', { id })}
         checked={desktop ? false : manageDsh}
@@ -82,6 +83,6 @@ export function EntriesSection({ t, status, run, busy }: SectionProps) {
               })}
             </div>
           )}
-    </Section>
+    </>
   )
 }

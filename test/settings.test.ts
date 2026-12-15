@@ -21,7 +21,7 @@ function store(): SettingsStore {
 }
 
 describe('settings store', () => {
-  it('starts with autostart off, every tool on, and the pinned CLI', () => {
+  it('starts with boot autostart off, start-with-dsh on, every tool on, and the pinned CLI', () => {
     const s = store()
     expect(s.get()).toEqual({
       version: 3,
@@ -32,10 +32,46 @@ describe('settings store', () => {
       authNotice: true,
       reclaimToken: true,
       instancesNotice: true,
+      autostartWithDsh: true,
       uiStyle: 'detailed',
       agentTools: { enabled: true, allow: [...AGENT_TOOL_NAMES] },
       cli: { prefer: 'pinned' },
     })
+  })
+
+  /**
+   * The two autostarts are different promises, and the defaults say so: a machine-level boot entry
+   * is off (it needs elevation and changes what the machine does outside dsh), while starting the
+   * panel because dsh started is on (it only exists while dsh runs).
+   */
+  it('defaults start-with-dsh on but machine autostart off', () => {
+    const s = store()
+    expect(s.get().autostartWithDsh).toBe(true)
+    expect(s.get().autostart.enabled).toBe(false)
+  })
+
+  /**
+   * A settings file written by an earlier release has no `autostartWithDsh`, and must not read as
+   * off: the install already wanted this behaviour, it just had to click Start for it.
+   */
+  it('reads an older file, which has no such key, as on', () => {
+    const created = tempDir()
+    scratch = created
+    const file = path.join(created.path, 'older.json')
+    writeJsonFile(file, { version: 3, autostart: { enabled: false, mechanism: 'auto' }, uiStyle: 'detailed' })
+    const older = new SettingsStore(file, 'dsh')
+    expect(older.get().autostartWithDsh).toBe(true)
+  })
+
+  it('keeps an explicit off, so opting out survives a reload and an upgrade', () => {
+    const s = store()
+    s.update({ autostartWithDsh: false })
+    expect(s.get().autostartWithDsh).toBe(false)
+    // Re-read from disk, as a restart would.
+    expect(new SettingsStore(s.file, 'dsh').get().autostartWithDsh).toBe(false)
+    // And an unrelated patch must not quietly turn it back on.
+    s.update({ uiStyle: 'compact' })
+    expect(s.get().autostartWithDsh).toBe(false)
   })
 
   it('defaults the panel notice on, and persists an explicit off', () => {

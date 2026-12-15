@@ -26,6 +26,15 @@ export { Config }
 
 export const inject: string[] = []
 
+/**
+ * How long after startup the automatic panel start runs.
+ *
+ * Long enough that a panel already being brought up by a boot entry is answering before this
+ * looks (it probes first, so it then does nothing), and late enough not to compete with the
+ * harness's own boot work. Short enough that a person arriving at the page sees a panel.
+ */
+const START_WITH_DSH_DELAY_MS = 2500
+
 export function apply(ctx: Context, config?: ConfigShape): void {
   const resolved: ConfigShape = {
     stateDir: config?.stateDir,
@@ -81,4 +90,20 @@ export function apply(ctx: Context, config?: ConfigShape): void {
     }, 5000)
     return () => clearTimeout(timer)
   }, 'dsh-home-hosted: startup reconcile')
+
+  /**
+   * Start the panel because dsh started, when the person has that on (the default).
+   *
+   * Deliberately *not* awaited inside the same timer as the reconcile: `up` can take seconds
+   * while a cold CLI resolves, and a dsh launch must never wait on it. Nothing here may throw
+   * either — the result is recorded on the service and the status card reports it.
+   */
+  ctx.effect(() => {
+    const timer = setTimeout(() => {
+      void service.startPanelWithDsh().catch(() => {
+        // recorded on the service; a failed start never fails the dsh launch
+      })
+    }, START_WITH_DSH_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, 'dsh-home-hosted: start the panel with dsh')
 }

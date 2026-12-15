@@ -119,6 +119,13 @@ function normalize(raw: Partial<PluginSettings> | null, fallbackEntryId: string)
     reclaimToken: raw?.reclaimToken === undefined ? DEFAULT_SETTINGS.reclaimToken : raw.reclaimToken === true,
     // Absent means on: a plugin that owns one panel should say so by default.
     instancesNotice: raw?.instancesNotice === undefined ? DEFAULT_SETTINGS.instancesNotice : raw.instancesNotice === true,
+    /**
+     * Absent means on, deliberately: an existing file predates this setting, and the
+     * behaviour it enables is what those installs already wanted — a panel they use
+     * through dsh, reachable without clicking Start. Only an explicit `false` turns it
+     * off, so a person who opts out keeps that choice across upgrades.
+     */
+    autostartWithDsh: raw?.autostartWithDsh === undefined ? DEFAULT_SETTINGS.autostartWithDsh : raw.autostartWithDsh === true,
     uiStyle: raw?.uiStyle === 'compact' ? 'compact' : 'detailed',
     agentTools: {
       // Absent means the default (on), and so does the pair the previous
@@ -166,6 +173,7 @@ export class SettingsStore {
       authNotice: patch.authNotice ?? this.current.authNotice,
       reclaimToken: patch.reclaimToken ?? this.current.reclaimToken,
       instancesNotice: patch.instancesNotice ?? this.current.instancesNotice,
+      autostartWithDsh: patch.autostartWithDsh ?? this.current.autostartWithDsh,
       uiStyle: patch.uiStyle ?? this.current.uiStyle,
       agentTools: { ...this.current.agentTools, ...(patch.agentTools ?? {}) },
       cli: { ...this.current.cli, ...(patch.cli ?? {}) },

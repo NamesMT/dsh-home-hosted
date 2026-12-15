@@ -1,0 +1,125 @@
+/**
+ * The two settings cards below the panel card.
+ *
+ * "Panel settings" exists because *will the panel be running* is answered by two different
+ * switches that were previously two sibling cards, and a reader had to decide up front which one
+ * a question belonged to. "Plugin settings" is separate on purpose: the panel's machine-level
+ * autostart outlives dsh and can need elevation, while these only change what the plugin does
+ * while dsh runs — a distinction the page has to make or the two toggles look interchangeable.
+ */
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { en } from '../../src/client/locales.js'
+import { PanelSettingsSection, PluginSettingsSection } from '../../src/client/section-settings.js'
+import { sectionProps } from '../helpers/section-props.js'
+import type { HomeHostedStatus } from '../../src/shared/contracts.js'
+import { DEFAULT_SETTINGS } from '../../src/shared/contracts.js'
+
+const asMarkup = (text: string): string => text.replace(/'/g, '&#x27;').replace(/"/g, '&quot;')
+
+function status(overrides: Partial<HomeHostedStatus> = {}): HomeHostedStatus {
+  return {
+    defaultEntryId: 'dsh',
+    workspace: 'default',
+    workspaces: [],
+    panel: {
+      home: '/h',
+      reachable: false,
+      url: null,
+      version: null,
+      pid: null,
+      writeVia: 'file',
+      token: 'unknown',
+      detail: '',
+    },
+    boot: {
+      platform: 'linux',
+      mechanism: null,
+      recommended: null,
+      state: 'not-installed',
+      bootCapable: true,
+      privileged: false,
+      unitPath: null,
+      commands: [],
+      detail: '',
+      candidates: [],
+    },
+    entries: [],
+    servers: [],
+    settings: DEFAULT_SETTINGS,
+    lastError: null,
+    ...overrides,
+  }
+}
+
+const panelSettings = (s: HomeHostedStatus): string =>
+  renderToStaticMarkup(createElement(PanelSettingsSection, sectionProps(s)))
+
+const pluginSettings = (s: HomeHostedStatus): string =>
+  renderToStaticMarkup(createElement(PluginSettingsSection, sectionProps(s)))
+
+describe('panel settings', () => {
+  it('groups autostart and the managed entry under one card', () => {
+    const html = panelSettings(status())
+
+    expect(html).toContain(asMarkup(en.panelSettingsTitle))
+    // Both former cards are now subsections of it.
+    expect(html).toContain(asMarkup(en.bootTitle))
+    expect(html).toContain(asMarkup(en.entriesTitle))
+    // One card, so the two no longer stand as sibling sections of the page.
+    expect(html.match(/class="hh-section"/g)).toHaveLength(1)
+    expect(html.match(/class="hh-subsection"/g)).toHaveLength(2)
+  })
+
+  it('says what each subsection covers, since the names alone do not', () => {
+    const html = panelSettings(status())
+    expect(html).toContain(asMarkup(en.bootSubsectionNote))
+    expect(html).toContain(asMarkup(en.entriesSubsectionNote.replace('{id}', 'dsh')))
+  })
+
+  it('only offers the mechanism selector once an entry is installed', () => {
+    // Nothing installed: the choice has no meaning yet, so it is disabled rather than misleading.
+    const idle = panelSettings(status())
+    expect(idle).toContain(asMarkup(en.bootMechanism))
+    expect(idle).toMatch(/<select[^>]*disabled/)
+
+    const installed = panelSettings(status({
+      boot: { ...status().boot, mechanism: 'systemd-system', state: 'enabled-running' },
+    }))
+    expect(installed).not.toMatch(/<select[^>]*disabled/)
+  })
+})
+
+describe('plugin settings', () => {
+  it('offers the start-with-dsh toggle, on by default', () => {
+    const html = pluginSettings(status())
+    expect(html).toContain(asMarkup(en.pluginSettingsTitle))
+    expect(html).toContain(asMarkup(en.pluginStartWithDsh))
+    // `Switch` renders a role=switch button whose aria-checked carries the state.
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="true"/)
+  })
+
+  it('shows the toggle off when the person turned it off', () => {
+    const html = pluginSettings(status({ settings: { ...DEFAULT_SETTINGS, autostartWithDsh: false } }))
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="false"/)
+  })
+
+  /**
+   * The two autostarts look alike and behave differently, so the card has to say which one a
+   * person wants when they ask "keep the panel up without dsh".
+   */
+  it('points at the panel autostart for a panel that must outlive dsh', () => {
+    const html = pluginSettings(status())
+    expect(html).toContain(asMarkup(en.pluginStartWithDshVsBoot))
+    expect(html).toContain(asMarkup(en.bootTitle))
+  })
+
+  it('reports the last automatic start once it has run', () => {
+    const quiet = pluginSettings(status())
+    expect(quiet).not.toContain('Last automatic start')
+
+    const ran = pluginSettings(status({ startupStart: 'the panel is answering' }))
+    expect(ran).toContain(asMarkup(en.pluginStartWithDshLast.replace('{detail}', 'the panel is answering')))
+  })
+})

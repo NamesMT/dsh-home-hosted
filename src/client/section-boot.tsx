@@ -8,20 +8,27 @@ import { IconPower } from './icons.js'
 import type { SectionProps } from './props.js'
 import { Button, Code, CommandBox, Details, FailureNote, Hint, Note, Section, Select, Spec } from './ui.js'
 
-export function BootSection({ t, status, run, updateSettings, busy, uiStyle }: SectionProps) {
+/**
+ * The mechanisms this platform can actually use, as selector options.
+ *
+ * Shared with the group that owns the selector, so the option list can never disagree with what
+ * the body explains. `unsupported` is only worth offering when it is the only thing available.
+ */
+export function bootMechanismOptions(status: SectionProps['status'], t: SectionProps['t']): Array<{ value: string, label: string }> {
+  return bootMechanisms(status.boot.candidates ?? [], status.settings.autostart.mechanism).map(mechanism => ({
+    value: mechanism,
+    label: mechanism === 'auto' ? t('bootMechanismAuto') : mechanism,
+  }))
+}
+
+/** What the Autostart controls do, without the outer card: a subsection of Panel settings. */
+export function BootSettingsBody({ t, status, run, updateSettings, busy, uiStyle }: SectionProps) {
   const boot = status.boot
   const autostart = status.settings.autostart
   const candidates = boot.candidates ?? []
   const commands = boot.commands ?? []
   const [freshFailure, setFreshFailure] = useState<FreshBootAttempt | null>(null)
   const installing = busy === 'boot.install' || busy === 'boot.uninstall'
-
-  // `unsupported` is only worth offering when it is the only thing on this platform.
-  const mechanisms = bootMechanisms(candidates, autostart.mechanism)
-  const mechanismOptions = mechanisms.map(mechanism => ({
-    value: mechanism,
-    label: mechanism === 'auto' ? t('bootMechanismAuto') : mechanism,
-  }))
 
   const switching = isSwitchingMechanism(boot.mechanism, autostart.mechanism)
 
@@ -94,22 +101,7 @@ export function BootSection({ t, status, run, updateSettings, busy, uiStyle }: S
   const shown = visibleBootAttempt(freshFailure, persisted, boot.state, boot.mechanism)
 
   return (
-    <Section
-      icon={<IconPower />}
-      title={t('bootTitle')}
-      action={(
-        <Select
-          value={autostart.mechanism}
-          options={mechanismOptions}
-          label={t('bootMechanism')}
-          disabled={busy === 'settings' || installing}
-          onChange={mechanism => updateSettings(current => ({
-            ...current,
-            autostart: { ...current.autostart, mechanism: mechanism as 'auto' | BootMechanism },
-          }))}
-        />
-      )}
-    >
+    <>
       {mechanismNote !== null && mechanismNote.length > 0 ? <Hint>{mechanismNote}</Hint> : null}
       {handover ? <Hint>{t('bootHandover')}</Hint> : null}
       {switchWarning ? <Note tone="warn">{t('bootSwitchRetires')}</Note> : null}
@@ -188,6 +180,6 @@ export function BootSection({ t, status, run, updateSettings, busy, uiStyle }: S
         {installedNote === null ? null : <Hint>{installedNote}</Hint>}
         {boot.detail.length > 0 ? <Hint>{boot.detail}</Hint> : null}
       </Details>
-    </Section>
+    </>
   )
 }

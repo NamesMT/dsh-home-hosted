@@ -37,6 +37,27 @@ export function Section({ icon, title, action, children }: {
   )
 }
 
+/**
+ * One topic inside a grouped {@link Section}.
+ *
+ * The heading is an `h4` under the section's `h3`, so the document outline still says what is
+ * inside what. The sentence is for the distinction a person cannot guess from the toggle alone —
+ * "this one outlives dsh, that one does not" — rather than restating the label.
+ */
+export function Subsection({ title, note, children }: {
+  title: string
+  note?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="hh-subsection">
+      <h4 className="hh-subsection-head">{title}</h4>
+      {note === undefined || note.length === 0 ? null : <p className="hh-subsection-note">{note}</p>}
+      {children}
+    </div>
+  )
+}
+
 /** Label/value pair. Values can be long, so they get the wrapping column. */
 export function Spec({ label, children }: { label: string, children: ReactNode }) {
   return (

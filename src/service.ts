@@ -203,6 +203,17 @@ export class HomeHostedService extends Service {
   private commandRepairAt = 0
   /** The last panel inventory, so a model-step assembly never reads the disk. */
   private instanceCache: { at: number, list: InstanceView[] } | null = null
+  /**
+   * Set when the person stops the panel in this session.
+   *
+   * Startup-with-dsh must not resurrect a panel somebody deliberately stopped: a panel that
+   * comes back by itself after Stop is exactly what makes an automatic behaviour untrustworthy,
+   * and the fix is not a shorter delay but remembering the intent. Deliberately in memory only —
+   * a fresh dsh start is a fresh decision.
+   */
+  private panelStoppedByUser = false
+  /** What the last automatic start did, for the page to report without re-running it. */
+  private startupStartDetail: string | null = null
   private readonly snapshotsFile: string
 
   constructor(ctx: Context, private readonly options: HomeHostedServiceOptions) {
@@ -668,6 +679,8 @@ export class HomeHostedService extends Service {
       ...(password.state === 'recorded' || password.state === 'unrecorded'
         ? { firstRunPassword: password.state === 'recorded' ? { state: 'recorded' as const, account: password.account, password: password.password } : { state: 'unrecorded' as const } }
         : {}),
+      // Reported, never re-run: a status read must not be able to start anything.
+      ...(this.startupStartDetail === null ? {} : { startupStart: this.startupStartDetail }),
       detail: answered
         ? (token === 'enrolled'
             ? (this.tokenDetail || 'the panel is answering and this plugin holds a token')
@@ -1669,6 +1682,9 @@ export class HomeHostedService extends Service {
    * and the entry's `up --foreground` reads the same state root.
    */
   async startPanelNow(): Promise<PanelControlResult> {
+    // A start, however it was asked for, undoes an earlier stop — otherwise the automatic start
+    // would stay suppressed for the rest of the session after one manual restart.
+    this.panelStoppedByUser = false
     const { resolution } = await this.cli()
     const deps = await this.panelControlDeps()
     if (deps.launch === null)
@@ -1821,6 +1837,47 @@ export class HomeHostedService extends Service {
     const result = await (this.options.installGlobal ?? installGlobal)(EXPECTED_RANGE)
     this.cliCache = null
     return { ok: result.ok, detail: result.detail, output: result.output }
+  }
+
+  /**
+   * Start the panel because dsh started, when the setting is on and it is not already up.
+   *
+   * The everyday case this exists for: someone runs dsh to drive their servers and the panel is
+   * down, so previously they had to click Start — or configure machine-level autostart for a
+   * panel they may only ever use through dsh. Reusing {@link startPanelNow} rather than writing
+   * a second `up` is deliberate: that path already probes before spawning, defers to an installed
+   * boot entry, and applies the configured port, and a parallel implementation would drift from
+   * every one of those rules within a release.
+   *
+   * It does **not** install a boot entry: that stays the explicit Autostart toggle, because it
+   * needs elevation and changes what the machine does outside dsh.
+   *
+   * Returns the detail for the page, and never throws — a startup that cannot reach a CLI is a
+   * sentence on the status card, not a failed dsh start.
+   */
+  async startPanelWithDsh(): Promise<PanelControlResult> {
+    const off = (detail: string): PanelControlResult => {
+      this.startupStartDetail = detail
+      return { ok: false, detail }
+    }
+    if (!this.options.settings.get().autostartWithDsh)
+      return off('the panel is not started with dsh; that setting is off')
+    if (this.panelStoppedByUser)
+      return off('the panel was stopped in this session, so it is left down until dsh starts again')
+    // `startPanelNow` already answers a running panel without spawning anything.
+    try {
+      const result = await this.startPanelNow()
+      this.startupStartDetail = result.detail
+      return result
+    }
+    catch (error) {
+      return off(`the panel could not be started: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** What the last automatic start did, so the page can report it without doing it again. */
+  startupStart(): string | null {
+    return this.startupStartDetail
   }
 
   /** Re-assert an entry that is already installed: a node or CLI upgrade moves the
@@ -2277,6 +2334,13 @@ export class HomeHostedService extends Service {
         return await this.startPanelNow()
 
       case 'panel.stop':
+        /**
+         * A Stop is the person's intent for this session, so it is recorded **before** the
+         * attempt: a stop that half-worked must not leave the panel eligible for the automatic
+         * start to bring back, which is the one outcome nobody asked for. A later explicit
+         * Start clears it again (see `startPanelNow`).
+         */
+        this.panelStoppedByUser = true
         return await this.stopPanelNow()
 
       case 'panel.takeover':
