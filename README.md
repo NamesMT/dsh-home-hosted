@@ -104,12 +104,31 @@ the server management, not the thing this plugin is.
 | `home_hosted_autostart_manage` | `install` · `uninstall` |
 | `home_hosted_ui_manage` | `status` · `update` · `revert` · `switch` (official asset or local zip) |
 | `home_hosted_panel_logs` | The panel's own console output. Needs no API token, so it works when the panel is up but not answering. |
+| `home_hosted_skills_manage` | `status` · `install` · `uninstall` — the agent skill below |
 
 Every server tool names its `workspace`, because an id is only unique inside one.
 
 A tool that changes something asks for approval **only** when the session is not already Full access.
 <sub>A refused token is re-enrolled on the spot and the tool retries — see **automatic regeneration** below.</sub>
 <sub>Every tool takes an optional `instance` (a panel's `--home` or URL). Omit it for the panel this plugin manages; with several panels found the call asks which one you mean, and naming another panel asks first too — then reaches it by editing its config file, running the CLI against it, or minting a token and using its API.</sub>
+
+## 🔌 Agents outside dsh
+
+The tools above only reach a model running *inside* dsh. An agent in Claude Code, Codex, Cursor,
+Copilot or Gemini CLI finds nothing about the panel unless something tells it the panel exists — so
+the panel publishes an [Agent Skills](https://agentskills.io) folder that any spec-following client
+lists and loads when a task matches:
+
+```sh
+home-hosted skills          # one install covers every agent on the machine
+```
+
+**Settings → Home Hosted → Agent skill** shows whether it is installed and at which release, and
+installs or removes it through the panel CLI, so the copy on disk is the one the CLI would write.
+A new session picks it up; nothing about the running dsh is involved.
+
+That is what makes the panel the shared memory between sessions: a fresh agent, from any client,
+asks the panel what servers exist and what state they are in, instead of rediscovering the machine.
 
 ## 🧩 Depth
 

@@ -11,7 +11,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ParameterPropertySpec, ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { AgentToolName, ForeignMechanism, HomeHostedStatus, InstanceView, RpcEndpoint, UiAction } from './shared/contracts.js'
+import type { AgentToolName, ForeignMechanism, HomeHostedStatus, InstanceView, RpcEndpoint, SkillsAction, UiAction } from './shared/contracts.js'
 import { BOOT_MECHANISM_NAMES, FOREIGN_MECHANISMS, MUTATING_AGENT_TOOLS, ON_PORT_CONFLICT_POLICIES } from './shared/contracts.js'
 import { canonicalPath, describeInstance } from './home-hosted/instances.js'
 import type { HomeHostedService } from './service.js'
@@ -315,6 +315,19 @@ const TOOL_SPECS: Record<AgentToolName, ToolSpec> = {
       }
     },
   },
+  skills_manage: {
+    description: 'Check, install or remove the home-hosted agent skill, which is what lets coding agents outside dsh find this panel and its servers.',
+    parameters: {
+      instance: INSTANCE_PARAM,
+      action: { type: 'string', required: true, description: 'status, install or uninstall' },
+    },
+    run: (input) => {
+      const action = stringArg(input, 'action')
+      if (action !== 'status' && action !== 'install' && action !== 'uninstall')
+        throw new Error('action must be status, install or uninstall')
+      return { endpoint: 'skills.manage', payload: { action } }
+    },
+  },
   /**
    * The one diagnostic that works when the panel's API does not: it reads the
    * console log off disk, so it needs no session and no API token. Read-only, and
@@ -366,6 +379,7 @@ export function toolNameFor(name: AgentToolName): string {
  */
 const READ_ONLY_ACTIONS: Partial<Record<AgentToolName, (input: Input) => boolean>> = {
   ui_manage: input => stringArg(input, 'action') === 'status',
+  skills_manage: input => stringArg(input, 'action') === 'status',
 }
 
 /**

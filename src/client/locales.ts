@@ -195,6 +195,7 @@ export const en = {
   entriesNotRunning: 'not running',
 
   agentTitle: 'Agent tools',
+  skillsTitle: 'Agent skill (other agents)',
   agentCount: '{enabled} of {total} on',
   agentMaster: 'Let the agent use these tools',
   agentApproval: 'Tools that change something ask for approval first.',
@@ -211,6 +212,7 @@ export const en = {
   agentToolAutostartManage: 'Manage boot autostart',
   agentToolUiManage: 'Manage Panel UI',
   agentToolPanelLogs: 'Panel Logs',
+  agentToolSkillsManage: 'Agent Skill',
   agentToolDescStatus: 'Read the panel, the CLI copy in use and the managed entry. Nothing changes.',
   agentToolDescWorkspacesList: 'List every workspace the panel serves, with its entry and running counts. A server id is only unique inside a workspace.',
   agentToolDescServersList: 'List the servers of one workspace, with status, port and URL.',
@@ -219,6 +221,7 @@ export const en = {
   agentToolDescAutostartManage: 'Install or remove the boot entry that starts the panel.',
   agentToolDescUiManage: 'Inspect, update, revert or install an official UI build.',
   agentToolDescPanelLogs: 'Read the panel\'s own console output. Needs no API token, so it works when the panel is up but not answering.',
+  agentToolDescSkillsManage: 'Install the agent skill that lets coding agents outside dsh find this panel and its servers.',
 
   serversTitle: 'Servers',
   serversCount: '{running} of {total} running',
@@ -471,6 +474,7 @@ export const zh: Record<keyof typeof en, string> = {
   entriesNotRunning: '未运行',
 
   agentTitle: 'Agent 工具',
+  skillsTitle: 'Agent 技能（其他智能体）',
   agentCount: '已开启 {enabled}/{total}',
   agentMaster: '允许 Agent 调用这些工具',
   agentApproval: '会改变状态的工具在运行前会请求批准。',
@@ -487,6 +491,7 @@ export const zh: Record<keyof typeof en, string> = {
   agentToolAutostartManage: '管理开机自启',
   agentToolUiManage: '管理面板 UI',
   agentToolPanelLogs: '面板日志',
+  agentToolSkillsManage: 'Agent 技能',
   agentToolDescStatus: '读取面板、正在使用的 CLI 副本和受管条目。不改变任何状态。',
   agentToolDescWorkspacesList: '列出面板提供的所有工作区及其条目数和运行数。服务器 id 只在工作区内唯一。',
   agentToolDescServersList: '列出某个工作区中被监管的服务器及其状态、端口和 URL。',
@@ -495,6 +500,7 @@ export const zh: Record<keyof typeof en, string> = {
   agentToolDescAutostartManage: '安装或移除启动面板的开机项。',
   agentToolDescUiManage: '查看、更新、回退或安装官方 UI 构建。',
   agentToolDescPanelLogs: '读取面板自身的控制台输出。无需 API 令牌，因此面板在运行但无响应时也能使用。',
+  agentToolDescSkillsManage: '安装 Agent 技能，让 dsh 之外的智能体能发现本面板及其服务器。',
 
   serversTitle: '服务器',
   serversCount: '{total} 个中 {running} 个运行中',

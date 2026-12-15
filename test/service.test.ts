@@ -1222,6 +1222,77 @@ console.error('the panel state root is unreadable'); process.exit(1)
     dir.cleanup()
   })
 
+  /**
+   * The skill is read from the home the service was given, never the machine's own: a page that
+   * reported the developer's real `~/.agents/skills` would be the same defect the UI record had.
+   */
+  it('reads the agent skill from this service\'s home, and reports it missing when it is', async () => {
+    const { home, service } = await harness()
+    const result = await service.skillsManage('status')
+    const agents = result.targets.find(target => target.id === 'agents')
+    expect(agents?.installed).toBe(false)
+    expect(agents?.file.startsWith(home.replace(/home$/, ''))).toBe(true)
+    expect(result.detail).toContain('do not know about this panel')
+    expect(result.ok).toBe(true)
+  })
+
+  it('reports an installed skill and the version it declares', async () => {
+    const { service } = await harness()
+    const homeDir = (service as unknown as { options: { homeDir: string } }).options.homeDir
+    const file = path.join(homeDir, '.agents', 'skills', 'home-hosted', 'SKILL.md')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '---\nname: home-hosted\ndescription: "x"\nmetadata:\n  version: "0.20.2"\n---\nbody\n')
+    const result = await service.skillsManage('status')
+    const agents = result.targets.find(target => target.id === 'agents')
+    expect(agents?.installed).toBe(true)
+    expect(agents?.installedVersion).toBe('0.20.2')
+    expect(result.detail).toContain('agents')
+  })
+
+  /** Reading state must never spawn a command: the page asks on every open. */
+  it('runs no CLI at all for a status read', async () => {
+    const { service, cliCalls } = await harness()
+    await service.skillsManage('status')
+    expect(cliCalls).toEqual([])
+  })
+
+  it('installs through the panel CLI\'s own skills command, so its metadata.version is written', async () => {
+    const { service, cliCalls } = await harness()
+    await service.skillsManage('install')
+    // Recorded argv starts with the CLI itself; the command is what follows it.
+    const install = cliCalls.map(call => call.args).find(args => args.includes('skills'))
+    expect(install).toBeDefined()
+    // The command, aimed at this panel's state root — not a hand-written folder.
+    expect(install?.slice(1, 2)).toEqual(['skills'])
+    expect(install).toContain('--home')
+    expect(install).not.toContain('uninstall')
+  })
+
+  it('removes it through the same command, with `uninstall`', async () => {
+    const { service, cliCalls } = await harness()
+    await service.skillsManage('uninstall')
+    const install = cliCalls.map(call => call.args).find(args => args.includes('skills'))
+    expect(install?.slice(1, 3)).toEqual(['skills', 'uninstall'])
+  })
+
+  /**
+   * A CLI older than the command answers `Unknown command`; saying that is more use than a bare
+   * failed install, and it names the fix.
+   */
+  it('names an old panel CLI as the reason, instead of only failing', async () => {
+    const dir = tempDir()
+    const old = path.join(dir.path, 'home-hosted.mjs')
+    fs.writeFileSync(old, `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('0.20.2'); process.exit(0) }
+console.error('Unknown command: skills'); process.exit(1)
+`, 'utf8')
+    const { service } = await harness({ cli: old, execCli: null })
+    const result = await service.skillsManage('install')
+    expect(result.ok).toBe(false)
+    expect(result.detail).toContain('has no `skills` command')
+    dir.cleanup()
+  })
+
   it('installs an official UI through ui-switch --asset, not a downloaded zip', async () => {
     const { service, cliCalls } = await harness()
     const result = await service.uiManage('switch', { asset: 'noc-console' })

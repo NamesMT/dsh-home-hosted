@@ -17,6 +17,7 @@ import type { SectionProps } from './props.js'
 import { agentToolCount, AgentsSettingsBody } from './section-agents.js'
 import { BootSettingsBody, bootMechanismOptions } from './section-boot.js'
 import { EntriesSettingsBody } from './section-entries.js'
+import { SkillsSettingsBody } from './section-skills.js'
 import { Chip, Hint, Section, Select, Subsection, Switch } from './ui.js'
 
 export function PanelSettingsSection({ t, status, run, updateSettings, busy, uiStyle }: SectionProps) {
@@ -89,6 +90,13 @@ export function PluginSettingsSection({ t, status, run, updateSettings, busy, ui
       </Subsection>
       <Subsection title={t('agentTitle')}>
         <AgentsSettingsBody t={t} status={status} run={run} updateSettings={updateSettings} busy={busy} uiStyle={uiStyle} />
+      </Subsection>
+      {/*
+        The skill sits beside the agent tools because it is the same question — "can an agent act on
+        this panel?" — answered for a wider audience: the tools only reach a model inside dsh.
+      */}
+      <Subsection title={t('skillsTitle')}>
+        <SkillsSettingsBody run={run} busy={busy} />
       </Subsection>
     </Section>
   )

@@ -6,11 +6,16 @@ Related: [server entries](ENTRIES.md)
 
 ## Agent tools are merged and on by default
 
-Eight tools, not ten: `servers_lifecycle` carries start/stop/restart, `servers_edit` carries
+Nine tools, not twelve: `servers_lifecycle` carries start/stop/restart, `servers_edit` carries
 create/update/delete, `autostart_manage` carries install/uninstall, `ui_manage` drives the panel's own
-UI, `panel_logs` reads the panel's console, and `workspaces_list` is the read-only way to see every
-workspace. They register on by default;
-what gates a mutating call is the session's own permission mode, not a plugin-level default.
+UI, `skills_manage` carries the agent skill's status/install/uninstall, `panel_logs` reads the
+panel's console, and `workspaces_list` is the read-only way to see every workspace. They register on
+by default; what gates a mutating call is the session's own permission mode, not a plugin-level default.
+
+`skills_manage` is the one tool whose effect reaches beyond this dsh session: it installs the Agent
+Skills folder that agents *outside* dsh scan to discover the panel. It is a mutating tool by
+allowlist but its `status` action is read-only (see `READ_ONLY_ACTIONS`), because the page asks for
+it on open and a status read must not prompt.
 
 A description is read at the approval prompt, so each is one line a person can glance at: what the tool
 does, and only the consequence they could not predict (restarting this session's own entry ends it;

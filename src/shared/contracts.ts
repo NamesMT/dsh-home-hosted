@@ -53,6 +53,7 @@ export const RPC_ENDPOINT_NAMES = [
   'panel.reclaimToken',
   'panel.resetPassword',
   'panel.console',
+  'skills.manage',
   'cli.installGlobal',
   'ui.manage',
   'settings.update',
@@ -214,6 +215,13 @@ export interface EndpointPayloads {
    * exactly when neither is available.
    */
   'panel.console': { lines?: number }
+  /**
+   * The Agent Skills folder home-hosted publishes, so a coding agent on this machine can find the
+   * panel and drive it. `status` reads what is installed without writing anything; `install` and
+   * `uninstall` go through the panel CLI's own `skills` command, so the copy written here is the one
+   * that CLI would write and its `metadata.version` stays comparable.
+   */
+  'skills.manage': { action: SkillsAction }
   /** Install the pinned range as a global CLI, so the `global` preference can use it. */
   'cli.installGlobal': Record<string, never>
   /**
@@ -433,6 +441,39 @@ export interface CliCandidate {
 
 export type UiAction = 'status' | 'update' | 'revert' | 'switch'
 
+/**
+ * The three things a person wants from the agent skill. `status` reads; `install` and `uninstall`
+ * change the machine, so they run the panel CLI's own `skills` command rather than reproducing its
+ * directory layout here — one copy of that rule, and its `metadata.version` stays comparable.
+ */
+export type SkillsAction = 'status' | 'install' | 'uninstall'
+
+/**
+ * One skills root the CLI writes to, as the plugin reports it.
+ *
+ * `installedVersion` is the `metadata.version` the SKILL.md on disk declares, or null when it
+ * declares none; comparing it with `version` is how the page says "older release" without running
+ * anything that writes.
+ */
+export interface SkillTargetView {
+  /** `agents` (~/.agents/skills, the cross-client root) or `claude` (~/.claude/skills). */
+  id: string
+  root: string
+  file: string
+  installed: boolean
+  installedVersion: string | null
+}
+
+export interface SkillsResult {
+  ok: boolean
+  detail: string
+  /** Linux, macOS and Windows all read the same roots; absent when the CLI could not be asked. */
+  targets: SkillTargetView[]
+  /** The panel CLI's own release, which is what a fresh install records. */
+  version: string | null
+  output?: string
+}
+
 export interface UiResult {
   ok: boolean
   detail: string
@@ -613,6 +654,7 @@ export const AGENT_TOOL_NAMES = [
   'autostart_manage',
   'ui_manage',
   'panel_logs',
+  'skills_manage',
 ] as const
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number]
@@ -626,6 +668,7 @@ export const MUTATING_AGENT_TOOLS: readonly AgentToolName[] = [
   'servers_edit',
   'autostart_manage',
   'ui_manage',
+  'skills_manage',
 ]
 
 /** The shape this release writes; a file without it was written by 0.1.x. */

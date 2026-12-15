@@ -8,10 +8,11 @@
  */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import type { BootInstallResult, BootMechanism, BootStatus, DshSurface, EntryIntent, ForeignMechanism, HomeHostedStatus, InstanceView, ManagedEntryStatus, PanelControlResult, PanelStatus, RpcEndpoint, ServerEntry, ServerEntryPatch, ServerEntryView, UiAction, UiResult, WorkspaceSummary } from './shared/contracts.js'
+import type { BootInstallResult, BootMechanism, BootStatus, DshSurface, EntryIntent, ForeignMechanism, HomeHostedStatus, InstanceView, ManagedEntryStatus, PanelControlResult, PanelStatus, RpcEndpoint, ServerEntry, ServerEntryPatch, ServerEntryView, UiAction, UiResult, SkillsAction, SkillsResult, SkillTargetView, WorkspaceSummary } from './shared/contracts.js'
 import { BOOT_MECHANISM_NAMES, FOREIGN_MECHANISMS, isBootMechanismName, isOnPortConflict, isRecord, isWorkspaceId, ON_PORT_CONFLICT_POLICIES, RPC_ENDPOINT_NAMES } from './shared/contracts.js'
 import type { BootActivation, BootControlResult, BootSpec } from './boot/types.js'
 import type { ActivationPlan } from './home-hosted/panel-control.js'
@@ -35,6 +36,7 @@ import { claimPort, portHolders } from './home-hosted/port.js'
 import type { PortHolder } from './home-hosted/port.js'
 import { activationLogPath, installGlobal, spawnActivation, spawnTakeover, startPanel as startPanelProcess, stopPanel as stopPanelProcess } from './home-hosted/panel-control.js'
 import { launchArgv, NO_INTERPRETER_DETAIL, nodeInterpreter } from './home-hosted/node-interpreter.js'
+import { readSkillTarget, skillTargets } from './home-hosted/agent-skill-state.js'
 import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
 import { PanelClient, PanelError, probeToken, verifyToken } from './home-hosted/panel.js'
 import { readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
@@ -1075,6 +1077,72 @@ export class HomeHostedService extends Service {
    * and downloads it, so nothing here has to reimplement a GitHub lookup or
    * guess which release belongs to the running panel.
    */
+  /**
+   * The agent skill home-hosted publishes, so a coding agent on this machine finds the panel.
+   *
+   * `status` reads the two roots the CLI writes and never runs anything, so it is safe to call on
+   * every page load. `install`/`uninstall` run the panel CLI's own `skills` command instead of
+   * writing the folder here: that keeps one copy of the target list and the `metadata.version`
+   * format, so the page's "older release" reading and the CLI's own refresh always agree.
+   */
+  async skillsManage(action: SkillsAction, target?: string): Promise<SkillsResult> {
+    const home = target ?? this.options.home
+    const cli = await this.cli()
+    const version = cli?.resolution.status.version ?? null
+    // The same home seam discovery uses, so a test reads a scratch home and never the real one.
+    const read = (): SkillTargetView[] => skillTargets(this.options.homeDir ?? os.homedir()).map(entry => readSkillTarget(entry))
+
+    if (action === 'status') {
+      const targets = read()
+      const installed = targets.filter(entry => entry.installed)
+      return {
+        ok: true,
+        targets,
+        version,
+        detail: installed.length === 0
+          ? 'no agent skill is installed, so coding agents do not know about this panel'
+          : `installed for ${installed.map(entry => entry.id).join(', ')}`,
+      }
+    }
+
+    const launch = cli?.resolution.launch ?? null
+    if (launch === null)
+      throw new HomeHostedError(cli?.resolution.status.detail ?? 'no home-hosted CLI could be resolved', 'CLI_NOT_FOUND')
+    const words = ['skills', ...(action === 'uninstall' ? ['uninstall'] : []), '--home', home]
+    const full = [...launch.args, ...words]
+    const env = { ...process.env, HHOSTED_HOME: home }
+    const argv = await launchArgv(launch, words, this.options.nodeInterpreter ?? nodeInterpreter)
+    if (argv === null)
+      throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
+    const result = this.options.execCli !== undefined
+      ? await this.options.execCli(full, env)
+      : await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs: 120_000 })
+    const output = failureOutput(result) ?? ''
+    const targets = read()
+
+    // A CLI older than the command it was asked for answers `Unknown command`; naming that is
+    // more useful than "the install did not run" with no explanation.
+    if (result.code !== 0 && /unknown command|not a thing to do/i.test(output)) {
+      return {
+        ok: false,
+        targets,
+        version,
+        output,
+        detail: 'this home-hosted release has no `skills` command — upgrade the panel CLI, then try again',
+      }
+    }
+
+    return {
+      ok: result.code === 0,
+      targets,
+      version,
+      output,
+      detail: result.code === 0
+        ? (action === 'uninstall' ? 'the agent skill was removed' : 'the agent skill is installed, for a new session to find')
+        : `the ${action} did not run`,
+    }
+  }
+
   async uiManage(action: UiAction, options: { file?: string, asset?: string, repo?: string, tag?: string } = {}, target?: string): Promise<UiResult> {
     const home = target ?? this.options.home
     const cli = action === 'status' ? null : await this.cli()
@@ -2441,6 +2509,17 @@ export class HomeHostedService extends Service {
           ? Math.min(Math.max(Math.trunc(requested), 0), CONSOLE_MAX_LINES)
           : CONSOLE_DEFAULT_LINES
         return readPanelConsole(this.options.home, { lines })
+      }
+
+      /**
+       * The agent skill the panel CLI publishes. It belongs to whichever `home-hosted` CLI drives
+       * this panel, so a name other than this one is read by that CLI or not at all.
+       */
+      case 'skills.manage': {
+        const action = input.action
+        if (action !== 'status' && action !== 'install' && action !== 'uninstall')
+          throw new HomeHostedError('skills.manage takes action status, install or uninstall', 'BAD_REQUEST')
+        return await this.skillsManage(action)
       }
 
       case 'cli.installGlobal':

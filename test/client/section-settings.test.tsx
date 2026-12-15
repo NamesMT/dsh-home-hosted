@@ -143,10 +143,14 @@ describe('page order', () => {
     expect(source).not.toContain('<AgentsSettingsBody')
   })
 
-  it('renders the agent tools inside Plugin settings', () => {
+  it('renders the plugin subsections in reading order, startup first', () => {
     const html = pluginSettings(status())
     expect(html).toContain(asMarkup(en.agentTitle))
-    // One card with two subsections: startup behavior, then the agent tools.
-    expect(html.match(/class="hh-subsection"/g)).toHaveLength(2)
+    // Startup behavior, then the agent tools, then the skill that reaches agents outside dsh.
+    expect(html.match(/class="hh-subsection"/g)).toHaveLength(3)
+    const at = (text: string): number => html.indexOf(asMarkup(text))
+    expect(at(en.pluginStartupTitle)).toBeGreaterThan(-1)
+    expect(at(en.agentTitle)).toBeGreaterThan(at(en.pluginStartupTitle))
+    expect(at(en.skillsTitle)).toBeGreaterThan(at(en.agentTitle))
   })
 })

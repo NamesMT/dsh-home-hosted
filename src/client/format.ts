@@ -50,6 +50,7 @@ export const AGENT_TOOL_KEYS: Record<AgentToolName, string> = {
   autostart_manage: 'agentToolAutostartManage',
   ui_manage: 'agentToolUiManage',
   panel_logs: 'agentToolPanelLogs',
+  skills_manage: 'agentToolSkillsManage',
 }
 
 /** Locale key for each agent tool's one-line description (the detailed cards). */
@@ -62,6 +63,7 @@ export const AGENT_TOOL_DESC_KEYS: Record<AgentToolName, string> = {
   autostart_manage: 'agentToolDescAutostartManage',
   ui_manage: 'agentToolDescUiManage',
   panel_logs: 'agentToolDescPanelLogs',
+  skills_manage: 'agentToolDescSkillsManage',
 }
 
 /** Locale key for a write path. */
