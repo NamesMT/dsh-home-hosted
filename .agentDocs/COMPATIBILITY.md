@@ -144,6 +144,45 @@ checked. **Measure a schema question against the real panel, not `--print-config
 validate the servers file, so a probe built on it reports every case as safe; use `/api/workspaces`
 `configError` or a PATCH status.
 
+## The dsh side
+
+`engines.dsh` is the **only** thing that decides whether dsh loads this plugin. The preflight
+(`@deepseek-ai/dsh-app-boot`'s `evaluatePluginCompatibility`) reads `engines.dsh` alone and never
+looks at `peerDependencies` while that field is present, and a missed range is not a warning: the
+row is denied and the plugin is simply absent. So the range is load-bearing in both directions, and
+it names **every** line this plugin serves — `^0.2.0-rc.1 || ^0.3.0-rc.2` is the 0.2 line the
+client's pre-0.2.2 fallbacks still answer for, plus the 0.3 line the pin is built against.
+
+**A caret on a prerelease stops at the next minor's `-0`, so a new line is a new clause.** The
+preflight evaluates with `includePrerelease: true`, which is not enough on its own: `^0.2.0-rc.1`
+expands to `>=0.2.0-rc.1 <0.3.0-0`, so it excludes `0.3.0-rc.2` as well as `0.3.0`. Widening the
+caret is never the edit; adding the clause is.
+
+**The devDependency pin is the line compiled and tested against; the peer ranges are the lines
+claimed.** 0.3.0-rc.2 moved two of those pins — `@deepseek-ai/cordis` `~4.0.5` → `~4.2.0` and every
+`@deepseek-ai/dsh-*` package to `0.3.0-rc.2` — and `engines.node` to dsh's own
+`^24.22.3 || >=26.13.1`, since that is the runtime the harness now demands.
+
+**0.3.0's breaking changes do not reach this plugin's code, and that was checked by use.** They are
+the `agent-loop`/declarative-`agents` removal, the Session split, the tool-executor Native/PTC
+registries, and the client `ui-slots`/`ui-primitives`/`ui-dockkit`/`ui-react` packages with
+per-package isolation. This plugin registers through `ctx.tools.register` — the documented path,
+unchanged from 0.2.3-alpha.2 — reads `approval`, `sandboxPolicy`, `userQuestions`, `systemPrompt`,
+`connection`, `profileContext` and `webServer` structurally through `ctx.get`/`ctx.inject` and treats
+an absent one as absent, and registers `settings.section` with `settings.section.icon`, both of which
+dsh 0.3.0 still declares. `exec.agent` is still the runtime Agent that owns `session`
+(`@deepseek-ai/dsh-agent`'s root export, which is *not* `dsh-agent/types`' `{ id }` identity), so the
+sandbox-mode read and `approval.request` still see a session. The generated `dsh` entry
+(`dsh web --port … --host … --no-open --trusted-host …`) is still what the 0.3.0 CLI parses.
+
+**Re-check a dsh bump with the harness's own verdict, and revert the range to prove the check
+bites.** `evaluatePluginCompatibility(manifest, {}, runtimeVersion)` is importable from a local dsh
+install; run it over the new release *and* over the range being replaced. The mutation is the point:
+this failure is invisible from inside the repo — `typecheck`, all 1119 tests and the build are green
+against 0.3.0-rc.2 packages while `engines.dsh` still refuses that very release, and only the
+harness's own verdict (or `dsh plugin add`, which answers *installation rejected: … incompatible*)
+says so.
+
 ## Copies of the panel's own semantics
 
 **A copy of the panel's function is a fork of its semantics, so a bump can silently split them.** This
@@ -213,3 +252,9 @@ understands stops it booting.
 `test/service.test.ts` the panel-targeting rules, `test/settings.test.ts` the read migrations,
 `test/config-file.test.ts` the merge-key parity against the pinned dependency. When a compatibility
 claim changes, break the guard you are relying on and watch a test fail before believing it.
+
+The dsh side has no such guard: `engines.dsh` is a semver range evaluated by the harness, and this
+repo carries no semver implementation to evaluate it with. So `engines.dsh` and the peer ranges are
+checked by `typecheck` (which only proves they resolve) and by the harness's own
+`evaluatePluginCompatibility` over the pinned and the previous range — the procedure in *The dsh
+side*, which is the one place this re-check lives.

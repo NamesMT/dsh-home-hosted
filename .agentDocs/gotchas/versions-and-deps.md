@@ -49,3 +49,11 @@ them.
   field is often built in a neighbouring module, so a "can the panel set X" check has to read the
   directory, not one file. Treat a failure that appears only after an upgrade as a question about
   the test before assuming the dependency broke something.
+- **A dsh bump is an `engines.dsh` edit first, and a wider caret is not an edit.** The harness denies
+  a row whose `engines.dsh` misses the running release — no warning, the plugin is just absent — and
+  it ignores `peerDependencies` entirely while that field exists. `^0.2.0-rc.1` expands to
+  `>=0.2.0-rc.1 <0.3.0-0` even with `includePrerelease: true`, so a new line needs its own clause;
+  bumping the pinned `@deepseek-ai/*` devDependencies to a release the range does not name is how
+  this plugin came to be unloadable on 0.3.0 while still typechecking and passing every test. Verify
+  with the harness's own `evaluatePluginCompatibility`, and re-run it against the *old* range to
+  watch it refuse — a probe that never asks the runtime says yes to anything.
