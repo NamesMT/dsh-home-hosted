@@ -78,13 +78,39 @@ export function generatePassword(source: Buffer = randomBytes(SECRET_LENGTH)): s
  */
 export function defaultAccountId(home: string, managedTokenId: string): string {
   const secrets = readJson<{ accounts?: unknown }>(secretsFile(home))
-  const accounts = Array.isArray(secrets?.accounts) ? secrets.accounts : []
-  const flagged = accounts.find(entry => typeof entry === 'object' && entry !== null && (entry as { isDefault?: unknown }).isDefault === true)
-  if (flagged !== undefined) {
-    const id = (flagged as { id?: unknown }).id
-    if (typeof id === 'string' && id.length > 0 && id !== managedTokenId)
-      return id
-  }
+  const accounts = (Array.isArray(secrets?.accounts) ? secrets.accounts : [])
+    .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
+  const usable = (entry: Record<string, unknown>): entry is Record<string, unknown> & { id: string } =>
+    typeof entry.id === 'string' && entry.id.length > 0 && entry.id !== managedTokenId
+
+  // The boot-generated credential first: it is the one a person loses the text of.
+  const flagged = accounts.find(entry => entry.isDefault === true && usable(entry))
+  if (flagged !== undefined && typeof flagged.id === 'string')
+    return flagged.id
+
+  /**
+   * Otherwise an account that already exists and can operate the panel.
+   *
+   * `account reset` **creates** the account it is given when it does not exist (measured on
+   * 0.20.2), so falling back to the literal `default` on a home whose accounts were all created by
+   * hand would add a second, empty `default` account and report success while the person stayed
+   * locked out of the account they actually wanted. Only a home with no account of its own is
+   * allowed to name one that may not exist yet — and there `default` is exactly what the panel
+   * migrates a pre-0.15 `password` record into.
+   *
+   * The plugin's own token is excluded by `usable`, so it can never be the choice.
+   */
+  const candidates = accounts.filter(usable)
+  const enabledAdmin = candidates.find(entry => entry.enabled === true && Array.isArray(entry.scopes) && entry.scopes.includes('admin'))
+  if (enabledAdmin !== undefined && typeof enabledAdmin.id === 'string')
+    return enabledAdmin.id
+  const enabled = candidates.find(entry => entry.enabled === true)
+  if (enabled !== undefined && typeof enabled.id === 'string')
+    return enabled.id
+  const anyAccount = candidates[0]
+  if (anyAccount !== undefined && typeof anyAccount.id === 'string')
+    return anyAccount.id
+
   return DEFAULT_ACCOUNT_ID
 }
 

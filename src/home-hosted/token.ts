@@ -112,10 +112,27 @@ export function credentialEnrolled(home: string): boolean {
   const secrets = readJson<{ accounts?: unknown, apiToken?: unknown, password?: unknown }>(secretsFile(home))
   if (secrets === null)
     return false
-  if (Array.isArray(secrets.accounts) && secrets.accounts.some(entry => typeof entry === 'object' && entry !== null))
+  const accounts = Array.isArray(secrets.accounts)
+    ? secrets.accounts.filter(entry => typeof entry === 'object' && entry !== null)
+    : []
+  // A credential of this plugin's own making is not a foreign one: it can be revoked and re-minted.
+  const foreign = accounts.filter(entry => (entry as { id?: unknown }).id !== MANAGED_TOKEN_NAME)
+  if (foreign.length > 0)
     return true
+  // Only accounts exist and they are all ours — the state directory was cleared while the panel
+  // kept the hash. That is recoverable, so it must not read as "somebody else's credential".
+  if (accounts.length > 0)
+    return false
   return secrets.apiToken !== null && secrets.apiToken !== undefined
     || secrets.password !== null && secrets.password !== undefined
+}
+
+
+/** Whether the panel's accounts include one with this id — the test for a claimable leftover. */
+function accountsWithId(home: string, id: string): boolean {
+  const secrets = readJson<{ accounts?: unknown }>(secretsFile(home))
+  const accounts = Array.isArray(secrets?.accounts) ? secrets.accounts : []
+  return accounts.some(entry => typeof entry === 'object' && entry !== null && (entry as { id?: unknown }).id === id)
 }
 
 /**
@@ -223,7 +240,7 @@ function mintedToken(stdout: string): string | null {
  * still holds the old hash. Revoking **by this plugin's own id** and minting again is the
  * recovery, and it is safe because that id is this plugin's alone.
  */
-async function mintToken(exec: CliExecutor, home: string): Promise<{ token: string | null, failure?: string }> {
+async function mintToken(exec: CliExecutor, home: string, options: { knownOwn: boolean }): Promise<{ token: string | null, failure?: string }> {
   const env = { ...process.env, HHOSTED_HOME: home }
   const first = await runCli(exec, createArgs(home), env)
   if (first.result !== undefined) {
@@ -236,6 +253,26 @@ async function mintToken(exec: CliExecutor, home: string): Promise<{ token: stri
   // Only a duplicate id is worth retrying: any other failure would fail again the same way.
   if (first.failure === undefined || !/already exists/i.test(first.failure))
     return { token: null, failure: first.failure ?? 'the CLI did not answer' }
+
+  /**
+   * A duplicate is only **ours** to revoke when the caller can prove it.
+   *
+   * The panel slugs a token's id from its name (and appends `-2` only on collision), so a person
+   * who happens to have a token *named* `dsh-home-hosted` occupies the very id this plugin would
+   * revoke. Their credential is `read`-only and entirely legitimate; destroying it to install ours
+   * is data loss, not recovery.
+   *
+   * Nothing available here can tell the two apart — the panel keeps only a hash. What separates
+   * them is the caller: `reclaimToken` runs only after the panel has *refused* the plaintext this
+   * plugin holds, which proves the id is dead and safe to replace. `ensureToken` has no such
+   * proof (its state directory is, by definition, empty), so it reports instead of revoking.
+   */
+  if (!options.knownOwn)
+    return {
+      token: null,
+      failure: `a token with the id "${MANAGED_TOKEN_NAME}" already exists and this plugin does not hold it; `
+        + `if it is yours, rename or revoke it, or store its value in this plugin's state directory`,
+    }
 
   // Revoke the duplicate, then mint once more. A revoke that fails is reported as the original
   // problem, since the id is still taken and nothing was replaced.
@@ -267,7 +304,18 @@ async function enrollToken(options: EnsureTokenOptions): Promise<EnsureTokenResu
     }
   }
 
-  const minted = await mintToken(options.exec, options.home)
+  /**
+   * Nothing of ours is held, so the only credential left may be our own leftover.
+   *
+   * `credentialEnrolled` returned false, which means the panel's accounts are either empty or all
+   * this plugin's own id — the state a cleared state directory leaves behind. In the second case
+   * an ordinary `token create` would collide with an id we can claim, so it is minted through the
+   * reclaim path, which is allowed to replace it. That is safe here and not in general: a *foreign*
+   * credential would have made `credentialEnrolled` true and returned above, so an id reaching
+   * this point is either free or ours.
+   */
+  const ownIdOnly = accountsWithId(options.home, MANAGED_TOKEN_NAME)
+  const minted = await mintToken(options.exec, options.home, { knownOwn: ownIdOnly })
   if (minted.token === null)
     return { token: null, enrolled: false, detail: `could not enrol an API token: ${minted.failure ?? 'the CLI did not answer'}` }
 
@@ -279,7 +327,9 @@ async function enrollFreshToken(options: ReclaimTokenOptions): Promise<ReclaimTo
   // One write, not a clear-then-set pair: `token create` revoking its own duplicate id is the
   // single step that replaces the hash, and clearing first would leave a window in which the
   // panel has no credential at all.
-  const minted = await mintToken(options.exec, options.home)
+  // A reclaim is the one path that has a claim on the id: it is replacing a credential this plugin
+  // created, and the caller holds (or held) its plaintext.
+  const minted = await mintToken(options.exec, options.home, { knownOwn: true })
   if (minted.token === null) {
     // Nothing was replaced, so the stored token is still the panel's and is left alone: dropping
     // it would throw away a credential that may still work.

@@ -103,15 +103,66 @@ describe('panel API token', () => {
   })
 
   /**
-   * The recovery a re-enrol needs. Measured on 0.20.2: `token create` exits 1 with
-   * `a token named "dsh-home-hosted" already exists`. That is the state after this plugin's
-   * state directory was cleared while the panel kept the hash, so it must be healed rather than
-   * reported as a hard failure — and healed by revoking **this plugin's own id** only.
+   * A duplicate id is not `ensureToken`'s to destroy.
+   *
+   * The panel slugs a token's id from its name, so a person's own token *named*
+   * `dsh-home-hosted` lands on the very id this plugin would revoke — and their hash is
+   * indistinguishable from ours. `ensureToken` runs with an empty state directory and therefore
+   * has nothing to prove ownership with, so it reports instead of revoking.
    */
-  it('replaces its own stale token when the panel still holds the old one', async () => {
+  it('reports a duplicate id instead of destroying a token it cannot prove is its own', async () => {
     const { home, state } = dirs()
     const seen: string[][] = []
     const result = await ensureToken({
+      home,
+      stateDir: state,
+      exec: async (args) => {
+        seen.push(args)
+        return { ...ok(), code: 1, stderr: `a token named "${MANAGED_TOKEN_NAME}" already exists` }
+      },
+    })
+    expect(result.token).toBeNull()
+    expect(result.detail).toContain('does not hold it')
+    // Never a revoke: that would delete whatever occupies the id, including somebody's own token.
+    expect(seen.map(args => args.slice(0, 2)), 'a revoke must not be issued here').toEqual([['token', 'create']])
+  })
+
+  /**
+   * The cleared-state-directory case, end to end through `ensureToken`.
+   *
+   * Drops the plaintext while the panel keeps the hash, so the only account left is this plugin's
+   * own id. `ensureToken` claims it — it is the one id a clearing can strand — and mints through
+   * the replacement path rather than telling the user to go do it by hand.
+   */
+  it('recovers its own leftover when the state directory was cleared', async () => {
+    const { home, state } = dirs()
+    writeJsonFile(secretsFile(home), { accounts: [{ id: MANAGED_TOKEN_NAME, enabled: true }] })
+    const seen: string[][] = []
+    const result = await ensureToken({
+      home,
+      stateDir: state,
+      exec: async (args) => {
+        seen.push(args)
+        if (args[1] === 'create' && seen.filter(call => call[1] === 'create').length === 1)
+          return { ...ok(), code: 1, stderr: `a token named "${MANAGED_TOKEN_NAME}" already exists` }
+        if (args[1] === 'revoke')
+          return ok(JSON.stringify({ id: MANAGED_TOKEN_NAME, revoked: true }))
+        return ok(mintedDocument('recovered'))
+      },
+    })
+    expect(result.token).toBe('recovered')
+    expect(seen.map(args => args.slice(0, 2))).toEqual([['token', 'create'], ['token', 'revoke'], ['token', 'create']])
+    expect(readStoredToken(state)).toBe('recovered')
+  })
+
+  /**
+   * The path that MAY replace it. `reclaimToken` runs only after the panel refused the plaintext
+   * this plugin holds, which is what proves the id is dead and safe to overwrite.
+   */
+  it('replaces its own stale token on the reclaim path', async () => {
+    const { home, state } = dirs()
+    const seen: string[][] = []
+    const result = await reclaimToken({
       home,
       stateDir: state,
       exec: async (args) => {
@@ -288,6 +339,23 @@ describe('what counts as already enrolled', () => {
     expect(enrolledWith({ apiToken: null, password: null, accounts: [] })).toBe(false)
     scratch = tempDir()
     expect(credentialEnrolled(scratch.path)).toBe(false)
+  })
+
+  /**
+   * The clear-state-directory case, which the first version of this function got wrong.
+   *
+   * Clearing the plugin's state directory drops the plaintext while the panel keeps the hash, so
+   * the only account left is this plugin's own `dsh-home-hosted` token. Counting that as "a
+   * credential we do not have" made `ensureToken` refuse forever and told the user to go mint a
+   * token by hand — while `reclaimToken` handled exactly this state cleanly by revoking its own
+   * id. Own credentials are re-mintable; only somebody else's are not.
+   */
+  it('does not count its own token as a credential it cannot replace', () => {
+    expect(enrolledWith({ accounts: [{ id: MANAGED_TOKEN_NAME, enabled: true }] })).toBe(false)
+  })
+
+  it('still counts a foreign account alongside its own', () => {
+    expect(enrolledWith({ accounts: [{ id: MANAGED_TOKEN_NAME, enabled: true }, { id: 'admin', enabled: true }] })).toBe(true)
   })
 })
 

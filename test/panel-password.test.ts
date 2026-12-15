@@ -88,6 +88,37 @@ describe('choosing the account to reset', () => {
     expect(defaultAccountId(home, 'dsh-home-hosted')).toBe(DEFAULT_ACCOUNT_ID)
   })
 
+  /**
+   * `account reset` **creates** the account it is handed when the id does not exist (measured on
+   * 0.20.2). So a literal `default` fallback on a home whose accounts were all made by hand would
+   * add a second, empty account and report success while the person stayed locked out of the one
+   * they wanted. An existing account is always the better answer.
+   */
+  it('picks an existing account rather than inventing `default` on a home with no flagged account', () => {
+    const home = homeWith({ accounts: [{ id: 'me', enabled: true, scopes: ['admin'] }] })
+    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe('me')
+  })
+
+  it('prefers an enabled admin, then any enabled account, then the first', () => {
+    expect(defaultAccountId(homeWith({ accounts: [
+      { id: 'reader', enabled: true, scopes: ['read'] },
+      { id: 'owner', enabled: true, scopes: ['admin'] },
+    ] }), 'dsh-home-hosted')).toBe('owner')
+
+    expect(defaultAccountId(homeWith({ accounts: [
+      { id: 'disabled-one', enabled: false, scopes: ['admin'] },
+      { id: 'reader', enabled: true, scopes: ['read'] },
+    ] }), 'dsh-home-hosted')).toBe('reader')
+  })
+
+  it('never chooses the plugin\'s own token when another account exists', () => {
+    const home = homeWith({ accounts: [
+      { id: 'dsh-home-hosted', enabled: true, scopes: ['admin'] },
+      { id: 'me', enabled: true, scopes: ['read'] },
+    ] })
+    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe('me')
+  })
+
   it('falls back to the id the panel gives a pre-0.15 home\'s migrated password', () => {
     // A pre-0.15 file has no `accounts` at all: the panel migrates its `password` into an
     // account named `default` on read, so that is the id a reset must name.
