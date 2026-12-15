@@ -21,19 +21,24 @@ import { launchArgv } from './node-interpreter.js'
 import type { NodeInterpreterSource } from './node-interpreter.js'
 
 /** The range the plugin ships and is tested against. `dependencies['home-hosted']` must match. */
-export const EXPECTED_RANGE = '^0.13.1'
+export const EXPECTED_RANGE = '^0.20.2'
 
 /**
  * Oldest release whose API, config schema and CLI this plugin relies on.
  *
- * 0.9.0 raised the config schema to 2 and made an **unstamped** file read as schema 1, so its
- * `up` refuses a config written without a stamp — the shape 0.8 wrote, and the shape this
- * plugin wrote before it stamped one. A 0.8.x panel is not a lesser-supported copy: it reads a
- * schema-2 stamp as a newer release's file and refuses that in turn, so no stamp satisfies both
- * and there is no version-conditional path. The remedy for an old root is the panel's own
- * `home-hosted migrate`, which is what lifts a config; this plugin never does.
+ * 0.20.0 replaced the credential model this plugin depends on. `set-token` and `HHOSTED_TOKEN`
+ * — how every earlier release enrolled the plugin's own API credential — were **removed**, and
+ * a panel authenticates a bearer value as `<accountId>:<secret>`, split on the first colon. An
+ * older release is therefore not a lesser-supported copy: a credential enrolled the 0.13 way is
+ * a value that 0.20 refuses, so no single path satisfies both and there is no version-conditional
+ * enrolment. `set-password` went the same way, and `accounts[]` replaced the `password` field the
+ * first-run reader reads.
+ *
+ * 0.9.0 is still the floor for the *config schema* half of the story (it raised the schema to 2
+ * and made an unstamped file read as schema 1). That constraint is now subordinate: any release
+ * below 0.20 is refused for the credential reason above, so this constant names 0.20.0.
  */
-export const MIN_SUPPORTED_VERSION = '0.9.0'
+export const MIN_SUPPORTED_VERSION = '0.20.0'
 
 export type CliPreference = 'pinned' | 'global'
 

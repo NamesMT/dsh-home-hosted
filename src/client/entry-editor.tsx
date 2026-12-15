@@ -37,6 +37,13 @@ export const OUT_OF_SCOPE_FIELDS = [
   // half-written backup pipeline — the failure it causes is a refused backup, not a bad form.
   'dump',
   'load',
+  // Same reasoning for 0.20's deploy steps: an ordered list of commands with its own cwd and
+  // timeout each, replaced whole on every write. A form that set half of that would silently drop
+  // the steps it did not render, so the group stays the panel's to edit.
+  'deploy',
+  // Values are deliberately unreadable through the API (they live in `.secrets.json`), so a control
+  // here could only ever edit the names while showing none of the values behind them.
+  'secretEnv',
 ] as const
 
 /**

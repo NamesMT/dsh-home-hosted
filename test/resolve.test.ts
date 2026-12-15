@@ -22,7 +22,7 @@ afterEach(() => {
 })
 
 /** A fake installed package with a bin entry. */
-function fakePackage(root: string, version = '0.9.0', bin: unknown = { 'home-hosted': 'bin/home-hosted.mjs' }): string {
+function fakePackage(root: string, version = '0.20.2', bin: unknown = { 'home-hosted': 'bin/home-hosted.mjs' }): string {
   const dir = path.join(root, 'node_modules', 'home-hosted')
   const manifest = path.join(dir, 'package.json')
   writeJsonFile(manifest, { name: 'home-hosted', version, bin })
@@ -128,16 +128,16 @@ describe('CLI resolution order', () => {
     scratch = tempDir()
     const real = path.join(scratch.path, 'bin', 'home-hosted.mjs')
     fs.mkdirSync(path.dirname(real), { recursive: true })
-    fs.writeFileSync(real, '#!/usr/bin/env node\nconsole.log("0.11.0")\n', 'utf8')
+    fs.writeFileSync(real, '#!/usr/bin/env node\nconsole.log("0.20.2")\n', 'utf8')
     const resolution = await resolveCli({
       override: real,
       packageManifest: () => null,
-      readVersion: async () => '0.11.0',
+      readVersion: async () => '0.20.2',
     })
     expect(resolution.launch).not.toBeNull()
     expect(resolution.status.source).toBe('config')
     expect(resolution.status.supported).toBe(true)
-    expect(resolution.status.version).toBe('0.11.0')
+    expect(resolution.status.version).toBe('0.20.2')
   })
 
   it('reports an override that does not exist instead of silently running another copy', async () => {
@@ -163,7 +163,7 @@ describe('CLI resolution order', () => {
     const manifest = fakePackage(scratch.path)
     const resolution = await resolveCli({
       packageManifest: () => manifest,
-      readVersion: async () => '0.9.0',
+      readVersion: async () => '0.20.2',
       findOnPath: async () => '/usr/local/bin/home-hosted',
     })
     expect(resolution.status.source).toBe('dependency')
@@ -177,7 +177,7 @@ describe('CLI resolution order', () => {
     const manifest = fakePackage(scratch.path)
     const resolution = await resolveCli({
       packageManifest: () => null,
-      readVersion: async () => '0.9.0',
+      readVersion: async () => '0.20.2',
       findOnPath: async command => (command === 'home-hosted' ? manifest.replace('package.json', 'bin/home-hosted.mjs') : null),
     })
     expect(resolution.status.source).toBe('path')
@@ -196,20 +196,22 @@ describe('CLI resolution order', () => {
     expect(resolution.status.detail).toContain('oldest supported release')
   })
 
-  it('draws the supported floor at home-hosted 0.9.0', async () => {
+  it('draws the supported floor at home-hosted 0.20.0', async () => {
     scratch = tempDir()
     const manifest = fakePackage(scratch.path)
     const pathOf = async (command: string): Promise<string | null> =>
       command === 'home-hosted' ? manifest.replace('package.json', 'bin/home-hosted.mjs') : null
 
-    const at = await resolveCli({ packageManifest: () => null, readVersion: async () => '0.9.0', findOnPath: pathOf })
+    const at = await resolveCli({ packageManifest: () => null, readVersion: async () => '0.20.0', findOnPath: pathOf })
     expect(at.status.supported).toBe(true)
 
-    // 0.8.3 is the release this floor excludes: it reads a schema-2 stamp as a newer release's
-    // file, so the two gates cannot both be satisfied.
-    const below = await resolveCli({ packageManifest: () => null, readVersion: async () => '0.8.3', findOnPath: pathOf })
+    // 0.13.1 is the release this floor excludes, and it was supported until 0.20.0 moved the
+    // credential model: `set-token`/`HHOSTED_TOKEN` were removed, and a bearer value is now
+    // `<accountId>:<secret>`. A credential enrolled the old way is one 0.20 refuses, so the two
+    // cannot share an enrolment path and there is no version-conditional one to write.
+    const below = await resolveCli({ packageManifest: () => null, readVersion: async () => '0.13.1', findOnPath: pathOf })
     expect(below.status.supported).toBe(false)
-    expect(below.status.detail).toContain('oldest supported release (0.9.0)')
+    expect(below.status.detail).toContain('oldest supported release (0.20.0)')
   })
 
   it('reports no CLI at all instead of inventing one', async () => {
@@ -260,7 +262,7 @@ describe('CLI preference', () => {
     return await resolveCli({
       prefer,
       packageManifest: () => manifest,
-      readVersion: async () => '0.9.0',
+      readVersion: async () => '0.20.2',
       findOnPath: async command => (command === 'home-hosted' ? manifest.replace('package.json', 'bin/home-hosted.mjs') : null),
     })
   }
@@ -269,15 +271,15 @@ describe('CLI preference', () => {
     const resolution = await both('pinned')
     expect(resolution.status.source).toBe('dependency')
     expect(resolution.status.prefer).toBe('pinned')
-    expect(resolution.status.dependency).toMatchObject({ source: 'dependency', version: '0.9.0' })
-    expect(resolution.status.global).toMatchObject({ source: 'path', version: '0.9.0' })
+    expect(resolution.status.dependency).toMatchObject({ source: 'dependency', version: '0.20.2' })
+    expect(resolution.status.global).toMatchObject({ source: 'path', version: '0.20.2' })
   })
 
   it('uses the global install when that is the chosen preference', async () => {
     const resolution = await both('global')
     expect(resolution.status.source).toBe('path')
     expect(resolution.status.prefer).toBe('global')
-    expect(resolution.status.detail).toBe('the global install on PATH (0.9.0)')
+    expect(resolution.status.detail).toBe('the global install on PATH (0.20.2)')
   })
 
   it('falls back to the pinned copy when the chosen global install is missing', async () => {
@@ -299,7 +301,7 @@ describe('CLI preference', () => {
       prefer: 'pinned',
       packageManifest: () => null,
       findOnPath: async command => (command === 'home-hosted' ? manifest.replace('package.json', 'bin/home-hosted.mjs') : null),
-      readVersion: async () => '0.9.0',
+      readVersion: async () => '0.20.2',
     })
     expect(resolution.status.source).toBe('path')
     expect(resolution.status.dependency).toBeNull()
@@ -361,7 +363,7 @@ describe('a PATH hit must prove it is home-hosted', () => {
       readVersion: async (launch) => {
         probed.push(launch.cliEntry ?? launch.shimPath ?? launch.program)
         // It *would* identify if it were probed, so a pass cannot come from a null version.
-        return '0.9.4'
+        return '0.20.2'
       },
     })
     // Never run: probing it can flash its help window, and it is not an install either way.
@@ -383,7 +385,7 @@ describe('a PATH hit must prove it is home-hosted', () => {
       env: { SystemRoot: systemRoot },
       packageManifest: () => null,
       findAllOnPath: async () => [shim],
-      readVersion: async () => '0.9.4',
+      readVersion: async () => '0.20.2',
     })
     expect(resolution.status.source).toBe('path')
     expect(resolution.status.path).toBe(shim)
@@ -404,14 +406,14 @@ describe('a PATH hit must prove it is home-hosted', () => {
         const entry = launch.cliEntry ?? launch.shimPath ?? launch.program
         seen.push(entry)
         // The first two are the impostor shape; only the third answers.
-        return entry === third ? '0.9.4' : null
+        return entry === third ? '0.20.2' : null
       },
     })
     // Each hit in the order `where.exe` gave them, stopping at the one that identifies.
     expect(seen).toEqual([first, second, third])
     expect(resolution.status.source).toBe('path')
     expect(resolution.status.path).toBe(third)
-    expect(resolution.status.version).toBe('0.9.4')
+    expect(resolution.status.version).toBe('0.20.2')
     expect(resolution.status.supported).toBe(true)
     // Every refusal is still named, so the page can explain the ones it passed over.
     expect(resolution.status.detail).toContain(first)
@@ -427,7 +429,7 @@ describe('a PATH hit must prove it is home-hosted', () => {
       platform: 'win32',
       packageManifest: () => null,
       findAllOnPath: async () => [shim],
-      readVersion: async () => '0.9.4',
+      readVersion: async () => '0.20.2',
     })
     // A Windows global install is a .cmd, and it must stay usable — `prefer: 'global'` is a feature.
     expect(resolution.status.source).toBe('path')
@@ -577,7 +579,7 @@ describe('a script override under Desktop', () => {
     return { path: node, marker }
   }
 
-  function scriptOverride(root: string, version = '0.11.0'): string {
+  function scriptOverride(root: string, version = '0.20.2'): string {
     const cli = path.join(root, 'home-hosted.mjs')
     fs.writeFileSync(cli, `console.log('${version}')\n`, 'utf8')
     return cli
@@ -597,7 +599,7 @@ describe('a script override under Desktop', () => {
     expect(resolution.launch).not.toBeNull()
     expect(resolution.status.source).toBe('config')
     expect(resolution.status.supported).toBe(true)
-    expect(resolution.status.version).toBe('0.11.0')
+    expect(resolution.status.version).toBe('0.20.2')
     // And it was the *resolved* interpreter that ran it — not this process by luck, which is
     // what the version alone cannot tell on a host where `process.execPath` is already node.
     expect(fs.existsSync(node.marker), 'the resolved node was the one executed').toBe(true)

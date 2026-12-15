@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       home-hosted:
-        specifier: ^0.13.1
-        version: 0.13.1(zod@4.6.6)
+        specifier: ^0.20.2
+        version: 0.20.2(zod@4.6.6)
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.0
@@ -864,8 +864,8 @@ packages:
     resolution: {integrity: sha512-x/RzkpWO40bTjIoT30iQtt64FLLmH/iRcUCN2X//bLx7H3ifkdfPXyqsro/OYtqzIAhiLMMA7mmiOR9C3NOKjQ==}
     engines: {node: '>=20.0.0'}
 
-  home-hosted@0.13.1:
-    resolution: {integrity: sha512-KSXKKdqa1RCqzgf2M3wJRIQdaUJEjInABUliBIRPeplaila18zerVI99M6L+5GdDoOQ7PVBx7sOCiqpnLxH3rQ==}
+  home-hosted@0.20.2:
+    resolution: {integrity: sha512-fz8HS92SXVxpc832WxC/N1vRch0RRkK0uO0Juzt3uD1TURkkqOZS6ymilbQyq3hctUkt4sx7Py1p3Enimg1xrQ==}
     engines: {node: '>=24.0.0'}
     hasBin: true
 
@@ -874,8 +874,8 @@ packages:
     peerDependencies:
       hono: ^4.11.2
 
-  hono@4.13.13:
-    resolution: {integrity: sha512-CQ46U0ZkAGmbT/4UxdzzGJpacP2IeKgY4a5/tOI9AABbpOMfK739wfDXmv1usCk+3RkKj1hQy4/fjhiwa2xlrA==}
+  hono@4.13.27:
+    resolution: {integrity: sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==}
     engines: {node: '>=16.9.0'}
 
   loupe@3.2.1:
@@ -1365,10 +1365,10 @@ snapshots:
   '@esbuild/win32-x64@0.24.2':
     optional: true
 
-  '@hono/standard-validator@0.4.0(@standard-schema/spec@1.1.0)(hono@4.13.13)':
+  '@hono/standard-validator@0.4.0(@standard-schema/spec@1.1.0)(hono@4.13.27)':
     dependencies:
       '@standard-schema/spec': 1.1.0
-      hono: 4.13.13
+      hono: 4.13.27
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
@@ -1657,15 +1657,15 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  home-hosted@0.13.1(zod@4.6.6):
+  home-hosted@0.20.2(zod@4.6.6):
     dependencies:
       '@namesmt/utils': 0.5.21
       '@zip.js/zip.js': 2.24.0
       arktype: 2.2.8
       citty: 0.2.2
       consola: 3.4.2
-      hono: 4.13.13
-      hono-openapi: 1.5.0(arktype@2.2.8)(hono@4.13.13)(zod@4.6.6)
+      hono: 4.13.27
+      hono-openapi: 1.5.0(arktype@2.2.8)(hono@4.13.27)(zod@4.6.6)
       srvx: 1.0.6
       std-env: 4.3.0
     transitivePeerDependencies:
@@ -1678,14 +1678,14 @@ snapshots:
       - zod-openapi
       - zod-to-json-schema
 
-  hono-openapi@1.5.0(arktype@2.2.8)(hono@4.13.13)(zod@4.6.6):
+  hono-openapi@1.5.0(arktype@2.2.8)(hono@4.13.27)(zod@4.6.6):
     dependencies:
-      '@hono/standard-validator': 0.4.0(@standard-schema/spec@1.1.0)(hono@4.13.13)
+      '@hono/standard-validator': 0.4.0(@standard-schema/spec@1.1.0)(hono@4.13.27)
       '@standard-community/standard-json': 0.3.7(@standard-schema/spec@1.1.0)(@types/json-schema@7.0.15)(arktype@2.2.8)(zod@4.6.6)
       '@standard-community/standard-openapi': 0.2.11(@standard-community/standard-json@0.3.7(@standard-schema/spec@1.1.0)(@types/json-schema@7.0.15)(arktype@2.2.8)(zod@4.6.6))(@standard-schema/spec@1.1.0)(arktype@2.2.8)(openapi-types@12.1.3)(zod@4.6.6)
       '@standard-schema/spec': 1.1.0
       '@types/json-schema': 7.0.15
-      hono: 4.13.13
+      hono: 4.13.27
       openapi-types: 12.1.3
     transitivePeerDependencies:
       - '@valibot/to-json-schema'
@@ -1698,7 +1698,7 @@ snapshots:
       - zod-openapi
       - zod-to-json-schema
 
-  hono@4.13.13: {}
+  hono@4.13.27: {}
 
   loupe@3.2.1: {}
 

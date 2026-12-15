@@ -165,6 +165,13 @@ const ENTRY_FIELDS: ParameterSchemaSpec = {
   backupIgnoreGenerated: { type: 'boolean', description: 'Skip build output and dependency directories (node_modules, dist, caches) inside the declared backup paths' },
   dump: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }], description: 'Backup hook run before this entry\'s data is captured: command, args, env, timeoutMs. Write into {dumpDir}; a failed dump refuses the backup — or null' },
   load: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }], description: 'Restore hook run on this entry\'s next start, once its port answers: command, args, env, timeoutMs, waitMs. Read from {dumpDir} — or null' },
+  // 0.20.0. Ordered steps run, then a restart; a failed step stops the deploy and leaves the old
+  // process running. The patch form is `deployPatch | null`, so a null clears the group and a
+  // partial group is replaced whole — which is why the step fields are shown as optional here.
+  deploy: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }], description: 'Deploy steps run in order, then a restart: { steps: [{ command, args, cwd, timeoutMs }], restart } — or null to clear it' },
+  // Names only. The values live in the workspace's `.secrets.json` and never travel through the
+  // API, so this is a `string[]` of declared names and carries no secret material.
+  secretEnv: { type: 'array', items: { type: 'string' }, description: 'Names of secret env vars this entry receives; values are stored in the workspace secrets file and never returned' },
 }
 const ENTRY_PARAM = {
   type: 'object',

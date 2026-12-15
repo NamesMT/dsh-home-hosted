@@ -61,16 +61,32 @@ describe('the migration anchor', () => {
    */
   it('matches the line the pinned release prints, read from its own source', () => {
     const source = pinnedMigrateSource()
-    // The write that produces the header line, exactly as the release carries it.
-    const at = source.indexOf("process.stdout.write(`migrating ")
-    expect(at, 'the migrate module should still print a `migrating …` line').toBeGreaterThan(-1)
+    /**
+     * The write that produces the header line, exactly as the release carries it.
+     *
+     * Found by its **content**, not by the first `migrating ` in the file. 0.20.0 added a jobs
+     * migration that prints `migrating workspace <id> jobs: …` *above* this one, so anchoring on
+     * the first occurrence read the wrong line and reported the anchor as reworded — a false alarm
+     * about a pattern that had not changed.
+     */
+    const at = source.search(/process\.stdout\.write\(`migrating \$\{[^}]*\}: config schema /)
+    expect(at, 'the migrate module should still print a `migrating …: config schema …` line').toBeGreaterThan(-1)
     const line = source.slice(at, source.indexOf('\n', at))
     // Rebuild the line the way interpolating it would read, then match the anchor against it.
     expect(line).toContain('config schema')
     const sample = 'migrating global settings: config schema 1 → 2'
     expect(sample).toMatch(MIGRATION_STEP_ANCHOR)
-    // The line the release writes is the shape the sample stands for.
-    expect(line.replace(/\\n$/, '')).toContain('config schema ${from} → ${plan.to}')
+    // The line the release writes is the shape the sample stands for. The interpolation is matched
+    // structurally, not by variable name: 0.20.0 renamed `${from}`/`${plan.to}` to
+    // `${entry.from}`/`${entry.plan.to}`, and a test that pinned the old spelling reported a
+    // reworded anchor when only the identifier had moved. The source's own trailing `\n` + backtick
+    // + paren is stripped first, so the assertion is about the message and not the call syntax.
+    const message = line.replace(/\\n`\)$/, '').replace(/^process\.stdout\.write\(`/, '')
+    expect(message).toMatch(/config schema \$\{[\w.]+\} → \$\{[\w.]+\}$/)
+    // And the jobs line 0.20.0 added above it must NOT match the anchor: it names no transition,
+    // so treating it as a step would report a pending migration for a jobs-only change.
+    const jobs = 'migrating workspace web jobs: `timeoutMs` → `timeoutSeconds` on a, b'
+    expect(jobs, 'a jobs line is not a config-schema step').not.toMatch(MIGRATION_STEP_ANCHOR)
   })
 
   it('is anchored at column 0, so an indented step line is not mistaken for a file header', () => {
