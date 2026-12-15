@@ -138,6 +138,65 @@ export function Note({ tone = 'bad', icon = true, title, children }: {
  * failure. The title and the optional body are the element's children, in that
  * order, and the body is omitted when the host gave no detail.
  */
+/**
+ * A failure whose detail is **multi-line output** — a CLI's stderr, a log tail.
+ *
+ * The plain `FailureNote` puts the detail in a `<p>`, where HTML collapses every newline and the
+ * whole log arrives as one run-on paragraph with its boxes and escapes spliced together. That is
+ * exactly the text a person needs to *read* when a start fails, so it gets a preserving block:
+ * `white-space: pre-wrap` keeps the breaks and still wraps long paths.
+ *
+ * ANSI escapes are stripped: they are written for a terminal, and rendered literally they turn
+ * into `[41m[30m` noise in the middle of the line.
+ */
+export function OutputNote({ title, output }: { title: string, output: string }) {
+  return (
+    <div className="hh-note" role="alert">
+      <span className="hh-note-icon" aria-hidden="true"><IconWarning size={13} /></span>
+      <div className="hh-note-body">
+        <strong>{title}</strong>
+        <pre className="hh-output">{stripAnsi(output)}</pre>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Remove ANSI colour and control sequences.
+ *
+ * Written as a character scan rather than one regex: the escape grammar has several forms (CSI,
+ * OSC, single-character ESC) and a single pattern that misses one leaks half an escape into the
+ * output, which is worse than leaving it. Anything unrecognised after ESC is dropped, because no
+ * legitimate log line starts with a raw ESC.
+ */
+export function stripAnsi(text: string): string {
+  let out = ''
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]
+    if (char !== '\u001B') {
+      out += char
+      continue
+    }
+    const next = text[index + 1]
+    // CSI: ESC [ … final byte in @–~  ·  OSC: ESC ] … terminated by BEL or ESC \
+    if (next === '[') {
+      index += 2
+      while (index < text.length && !(text.charCodeAt(index) >= 0x40 && text.charCodeAt(index) <= 0x7E))
+        index++
+    }
+    else if (next === ']') {
+      index += 2
+      while (index < text.length && text[index] !== '\u0007' && !(text[index] === '\u001B' && text[index + 1] === '\\'))
+        index++
+      if (text[index] === '\u001B') index++
+    }
+    else {
+      index++
+    }
+  }
+  return out
+}
+
 export function FailureNote({ title, detail }: { title: string, detail: string }) {
   return (
     <div className="hh-note" role="alert">

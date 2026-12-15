@@ -48,6 +48,8 @@ export const RPC_ENDPOINT_NAMES = [
   'panel.start',
   'panel.stop',
   'panel.takeover',
+  'panel.portHolders',
+  'panel.claimPort',
   'panel.reclaimToken',
   'panel.resetPassword',
   'panel.console',
@@ -179,6 +181,19 @@ export interface EndpointPayloads {
   'panel.stop': Record<string, never>
   /** Stop the answering panel and start the preferred copy instead. */
   'panel.takeover': { force?: boolean }
+  /**
+   * Who is listening on a port, so the page can offer to free it.
+   *
+   * `port` defaults to the panel's control port. Read-only.
+   */
+  'panel.portHolders': { port?: number }
+  /**
+   * Stop whatever holds the port and confirm it is free.
+   *
+   * Destructive, and the page confirms in a popover first. This plugin's own process and the
+   * panel's current supervisor are never targets: they are refused by name.
+   */
+  'panel.claimPort': { port?: number }
   /**
    * Mint a fresh panel API token and enrol it, replacing one the panel refuses.
    * Clearing first is what makes it work when home-hosted already holds a hash.

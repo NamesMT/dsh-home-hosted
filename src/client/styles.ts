@@ -254,6 +254,21 @@ export const CSS = `
 
 /* -- spec rows ---------------------------------------------------------- */
 
+.hh-holder-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hh-holder-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .hh-spec {
   display: grid;
   grid-template-columns: minmax(88px, 34%) minmax(0, 1fr);
@@ -556,6 +571,25 @@ export const CSS = `
 .hh-note-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .hh-note-title { font-weight: 500; }
 .hh-note p { margin: 0; overflow-wrap: anywhere; }
+/*
+  Multi-line CLI output inside a note. pre-wrap keeps the log's own line breaks — without it a
+  failed start arrives as one run-on paragraph — while still wrapping a long path instead of
+  forcing a horizontal scrollbar in a narrow settings pane.
+*/
+.hh-output {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hh-line);
+  border-radius: var(--hh-radius);
+  background: var(--hh-surface);
+  font-family: var(--hh-code);
+  font-size: 0.92em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow-y: auto;
+}
 .hh-note code {
   font-family: var(--hh-code);
   font-size: 0.94em;

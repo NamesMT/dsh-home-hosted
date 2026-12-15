@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { AgentsSection } from '../../src/client/section-agents.js'
+import { AgentsSettingsBody } from '../../src/client/section-agents.js'
 import { PanelSection, reclaimNote } from '../../src/client/section-panel.js'
 import { en, englishTranslator, zh } from '../../src/client/locales.js'
 import type { SectionProps } from '../../src/client/props.js'
@@ -164,7 +164,7 @@ function labelled(node: unknown, label: string): ElementLike[] {
 }
 
 function agentsBlocks(status_: HomeHostedStatus, overrides: Partial<SectionProps> = {}): ElementLike[] {
-  const element = AgentsSection(props(status_, overrides)) as unknown as { props: { children: unknown[] } }
+  const element = AgentsSettingsBody(props(status_, overrides)) as unknown as { props: { children: unknown[] } }
   return element.props.children as ElementLike[]
 }
 

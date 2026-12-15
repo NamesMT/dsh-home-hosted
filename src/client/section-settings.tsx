@@ -10,12 +10,14 @@
  * panel's. The distinction is worth a card of its own: the panel's autostart outlives dsh and can
  * need elevation, while these only change what the plugin does while dsh runs.
  */
+import { AGENT_TOOL_NAMES } from '../shared/contracts.js'
 import type { BootMechanism } from '../shared/contracts.js'
 import { IconPower, IconTerminal } from './icons.js'
 import type { SectionProps } from './props.js'
+import { agentToolCount, AgentsSettingsBody } from './section-agents.js'
 import { BootSettingsBody, bootMechanismOptions } from './section-boot.js'
 import { EntriesSettingsBody } from './section-entries.js'
-import { Hint, Section, Select, Subsection, Switch } from './ui.js'
+import { Chip, Hint, Section, Select, Subsection, Switch } from './ui.js'
 
 export function PanelSettingsSection({ t, status, run, updateSettings, busy, uiStyle }: SectionProps) {
   const autostart = status.settings.autostart
@@ -54,27 +56,40 @@ export function PanelSettingsSection({ t, status, run, updateSettings, busy, uiS
   )
 }
 
-export function PluginSettingsSection({ t, status, updateSettings, busy }: SectionProps) {
+export function PluginSettingsSection({ t, status, run, updateSettings, busy, uiStyle }: SectionProps) {
   const settings = status.settings
 
   return (
-    <Section icon={<IconTerminal />} title={t('pluginSettingsTitle')}>
-      <Switch
-        label={t('pluginStartWithDsh')}
-        checked={settings.autostartWithDsh === true}
-        disabled={busy === 'settings'}
-        onChange={checked => updateSettings(current => ({ ...current, autostartWithDsh: checked }))}
-      />
-      <Hint>{t('pluginStartWithDshHint')}</Hint>
+    <Section
+      icon={<IconTerminal />}
+      title={t('pluginSettingsTitle')}
+      action={<Chip>{t('agentCount', { enabled: agentToolCount(status), total: AGENT_TOOL_NAMES.length })}</Chip>}
+    >
       {/*
-        Said plainly, because the two toggles look alike and are not: this one cannot survive dsh
-        closing, and the panel autostart above can. A person who wants the panel up without dsh is
-        looking for the other switch, and guessing wrong leaves them with a panel that keeps dying.
+        The plugin's own behaviour first: it is what a person comes to this page for, and the
+        panel's settings below are about a separate thing that outlives dsh.
       */}
-      <Hint>{t('pluginStartWithDshVsBoot')}</Hint>
-      {status.startupStart === undefined || status.startupStart === null || status.startupStart.length === 0
-        ? null
-        : <Hint>{t('pluginStartWithDshLast', { detail: status.startupStart })}</Hint>}
+      <Subsection title={t('pluginStartupTitle')}>
+        <Switch
+          label={t('pluginStartWithDsh')}
+          checked={settings.autostartWithDsh === true}
+          disabled={busy === 'settings'}
+          onChange={checked => updateSettings(current => ({ ...current, autostartWithDsh: checked }))}
+        />
+        <Hint>{t('pluginStartWithDshHint')}</Hint>
+        {/*
+          Said plainly, because the two toggles look alike and are not: this one cannot survive dsh
+          closing, and the panel autostart can. A person who wants the panel up without dsh is
+          looking for the other switch, and guessing wrong leaves them with a panel that keeps dying.
+        */}
+        <Hint>{t('pluginStartWithDshVsBoot')}</Hint>
+        {status.startupStart === undefined || status.startupStart === null || status.startupStart.length === 0
+          ? null
+          : <Hint>{t('pluginStartWithDshLast', { detail: status.startupStart })}</Hint>}
+      </Subsection>
+      <Subsection title={t('agentTitle')}>
+        <AgentsSettingsBody t={t} status={status} run={run} updateSettings={updateSettings} busy={busy} uiStyle={uiStyle} />
+      </Subsection>
     </Section>
   )
 }

@@ -5,7 +5,6 @@ import type { TranslateFn } from './context.js'
 import { IconHouse, IconRefresh } from './icons.js'
 import { resolveTranslator } from './locales.js'
 import type { Runner, SectionProps, SettingsUpdater } from './props.js'
-import { AgentsSection } from './section-agents.js'
 import { PanelSection } from './section-panel.js'
 import { PanelSettingsSection, PluginSettingsSection } from './section-settings.js'
 import { ServersSection } from './section-servers.js'
@@ -197,9 +196,9 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
       <ErrorNote error={error} title={t('errorTitle')} />
       <ErrorNote error={actionError} title={t('errorTitle')} />
       <PanelSection {...sectionProps} />
-      <PanelSettingsSection {...sectionProps} />
+      {/* Plugin behaviour first, then the panel itself: the panel's settings outlive dsh. */}
       <PluginSettingsSection {...sectionProps} />
-      <AgentsSection {...sectionProps} />
+      <PanelSettingsSection {...sectionProps} />
       <WorkspacesSection
         {...sectionProps}
         viewing={viewedWorkspace}

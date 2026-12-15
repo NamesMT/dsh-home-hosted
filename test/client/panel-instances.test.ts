@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { AgentsSection } from '../../src/client/section-agents.js'
+import { AgentsSettingsBody } from '../../src/client/section-agents.js'
 import { PanelSection } from '../../src/client/section-panel.js'
 import { en } from '../../src/client/locales.js'
 import type { SectionProps } from '../../src/client/props.js'
@@ -94,7 +94,7 @@ describe('panel inventory on the page', () => {
 
 describe('the agent notice toggle', () => {
   it('shows the setting and its explanation', () => {
-    const markup = renderToStaticMarkup(createElement(AgentsSection, props(status([managed, other]))))
+    const markup = renderToStaticMarkup(createElement(AgentsSettingsBody, props(status([managed, other]))))
     expect(markup).toContain(en.instancesNoticeLabel)
     // The apostrophe is escaped in the markup, so match the stable fragment.
     expect(markup).toContain('Adds the panel inventory to the agent')
@@ -103,7 +103,7 @@ describe('the agent notice toggle', () => {
 
 describe('the agent switches while a settings write is in flight', () => {
   const markup = (busy: SectionProps['busy']): string =>
-    renderToStaticMarkup(createElement(AgentsSection, { ...props(status([managed])), busy }))
+    renderToStaticMarkup(createElement(AgentsSettingsBody, { ...props(status([managed])), busy }))
 
   it('disables every switch, so a second write cannot race the first', () => {
     // The two sub-switches already carried this guard; the master switch did not,

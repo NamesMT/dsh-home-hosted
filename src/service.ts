@@ -31,6 +31,8 @@ import type { CliResolution } from './home-hosted/resolve.js'
 import { EXPECTED_RANGE, MIN_SUPPORTED_VERSION, resolveCli } from './home-hosted/resolve.js'
 import { preflightLauncher, writeLauncher } from './home-hosted/launcher.js'
 import type { PanelControlDeps } from './home-hosted/panel-control.js'
+import { claimPort, portHolders } from './home-hosted/port.js'
+import type { PortHolder } from './home-hosted/port.js'
 import { activationLogPath, installGlobal, spawnActivation, spawnTakeover, startPanel as startPanelProcess, stopPanel as stopPanelProcess } from './home-hosted/panel-control.js'
 import { launchArgv, NO_INTERPRETER_DETAIL, nodeInterpreter } from './home-hosted/node-interpreter.js'
 import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
@@ -1675,6 +1677,58 @@ export class HomeHostedService extends Service {
   }
 
   /**
+   * The port a port-conflict action should act on: the one the caller named, else the one the
+   * panel will try to bind — the configured port, falling back to the plugin's own preferred port
+   * setting. Never the wildcard `0`: an unknown port is reported, not guessed.
+   */
+  private portArg(requested: unknown): number {
+    if (typeof requested === 'number' && Number.isInteger(requested) && requested >= 1 && requested <= 65535)
+      return requested
+    const port = this.configuredPort() ?? this.options.settings.get().panel.port
+    if (port === null)
+      throw new HomeHostedError('no panel port is configured, so there is no port to inspect', 'NO_PANEL_PORT')
+    return port
+  }
+
+  /**
+   * Pids a port action must never stop: this process, and whatever answers as the panel right now.
+   *
+   * The first is the dsh hosting this page — killing it would end the session the person is
+   * clicking in. The second is the panel itself, which is a thing to stop through `down` so its
+   * supervised servers are handled, not through a raw process kill.
+   */
+  private protectedPids(): number[] {
+    const pids = [process.pid]
+    const runtime = this.runtime()
+    if (runtime !== null && typeof runtime.pid === 'number')
+      pids.push(runtime.pid)
+    return pids
+  }
+
+  /** Who holds the panel's port, so the page can offer to free it. Read-only. */
+  async portHoldersNow(requested?: number): Promise<{ port: number, holders: PortHolder[], failure: string | null }> {
+    const port = this.portArg(requested)
+    const lookup = await portHolders(port)
+    return {
+      port,
+      // A protected pid is still listed — the page must show *what* is there — but flagged, so the
+      // offer to kill it is never made for something this plugin would refuse anyway.
+      holders: lookup.holders.map(holder => ({ ...holder, protected: this.protectedPids().includes(holder.pid) })),
+      failure: lookup.failure,
+    }
+  }
+
+  /** Stop whatever holds the panel's port, then confirm it is actually free. */
+  async claimPortNow(requested?: number): Promise<PanelControlResult & { port: number }> {
+    const port = this.portArg(requested)
+    const result = await claimPort({ port, protect: this.protectedPids() })
+    // The panel may now be able to start where it could not; the page refetches status anyway.
+    this.clientCache = null
+    this.tokenProof = null
+    return { ok: result.ok, detail: result.detail, port }
+  }
+
+  /**
    * Start the panel: through its autostart entry when one supervises it, else
    * through the preferred CLI's `up`, which detaches itself.
    *
@@ -2345,6 +2399,12 @@ export class HomeHostedService extends Service {
 
       case 'panel.takeover':
         return await this.takeoverPanel(input.force === true)
+
+      case 'panel.portHolders':
+        return await this.portHoldersNow(typeof input.port === 'number' ? input.port : undefined)
+
+      case 'panel.claimPort':
+        return await this.claimPortNow(typeof input.port === 'number' ? input.port : undefined)
 
       case 'panel.reclaimToken':
         return await this.reclaimPanelToken()

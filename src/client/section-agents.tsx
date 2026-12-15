@@ -3,12 +3,18 @@ import { AGENT_TOOL_DESC_KEYS, AGENT_TOOL_KEYS, isMutatingTool } from './format.
 import { IconSliders } from './icons.js'
 import type { SectionProps } from './props.js'
 import { toggleAllowed } from './settings.js'
-import { Check, Chip, Hint, Section, Switch } from './ui.js'
+import { Check, Chip, Hint, Switch } from './ui.js'
 
-export function AgentsSection({ t, status, updateSettings, busy, uiStyle }: SectionProps) {
+/** How many tools are on, for the subsection heading: "3 of 8 on". */
+export function agentToolCount(status: SectionProps['status']): number {
+  const allow = status.settings.agentTools.allow ?? []
+  return AGENT_TOOL_NAMES.filter(name => allow.includes(name)).length
+}
+
+/** The agent tool switches, without the outer card: a subsection of Plugin settings. */
+export function AgentsSettingsBody({ t, status, updateSettings, busy, uiStyle }: SectionProps) {
   const agentTools = status.settings.agentTools
   const allow = agentTools.allow ?? []
-  const granted = AGENT_TOOL_NAMES.filter(name => allow.includes(name)).length
 
   const toggle = (name: typeof AGENT_TOOL_NAMES[number], enabled: boolean): void => {
     updateSettings(current => ({
@@ -21,11 +27,7 @@ export function AgentsSection({ t, status, updateSettings, busy, uiStyle }: Sect
   }
 
   return (
-    <Section
-      icon={<IconSliders />}
-      title={t('agentTitle')}
-      action={<Chip>{t('agentCount', { enabled: granted, total: AGENT_TOOL_NAMES.length })}</Chip>}
-    >
+    <>
       <Switch
         label={t('agentMaster')}
         checked={agentTools.enabled}
@@ -95,6 +97,6 @@ export function AgentsSection({ t, status, updateSettings, busy, uiStyle }: Sect
               ))}
             </div>
           )}
-    </Section>
+    </>
   )
 }

@@ -123,3 +123,30 @@ describe('plugin settings', () => {
     expect(ran).toContain(asMarkup(en.pluginStartWithDshLast.replace('{detail}', 'the panel is answering')))
   })
 })
+
+/**
+ * The page order is a claim about what matters, not a preference.
+ *
+ * Plugin settings answered the question a person opens this page for — what does the plugin do —
+ * and the panel's own settings outlive dsh, so they sit below it.
+ */
+describe('page order', () => {
+  it('puts Plugin settings above Panel settings', async () => {
+    const fs = await import('node:fs')
+    const source = fs.readFileSync(new URL('../../src/client/page.tsx', import.meta.url), 'utf8')
+    const pluginAt = source.indexOf('<PluginSettingsSection')
+    const panelAt = source.indexOf('<PanelSettingsSection')
+    expect(pluginAt).toBeGreaterThan(-1)
+    expect(panelAt).toBeGreaterThan(-1)
+    expect(pluginAt).toBeLessThan(panelAt)
+    // Agent tools are a subsection of Plugin settings, not a card of their own.
+    expect(source).not.toContain('<AgentsSettingsBody')
+  })
+
+  it('renders the agent tools inside Plugin settings', () => {
+    const html = pluginSettings(status())
+    expect(html).toContain(asMarkup(en.agentTitle))
+    // One card with two subsections: startup behavior, then the agent tools.
+    expect(html.match(/class="hh-subsection"/g)).toHaveLength(2)
+  })
+})
