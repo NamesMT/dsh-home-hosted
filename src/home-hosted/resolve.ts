@@ -20,8 +20,14 @@ import { isWindowsSystemPath, parseVersion, resolveShimmedCli, which, whichAll }
 import { launchArgv } from './node-interpreter.js'
 import type { NodeInterpreterSource } from './node-interpreter.js'
 
-/** The range the plugin ships and is tested against. `dependencies['home-hosted']` must match. */
-export const EXPECTED_RANGE = '^0.20.2'
+/**
+ * The range the plugin ships and is tested against. `dependencies['home-hosted']` must match.
+ *
+ * 0.21 is the floor here, not merely the newest: it introduced the `skills` subcommand the agent
+ * skill runs, and the range is what the page offers to install. `MIN_SUPPORTED_VERSION` is a
+ * different question — what a *global* copy may be and still be driven at all.
+ */
+export const EXPECTED_RANGE = '^0.21.0'
 
 /**
  * Oldest release whose API, config schema and CLI this plugin relies on.
