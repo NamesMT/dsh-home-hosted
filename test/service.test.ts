@@ -1250,6 +1250,22 @@ console.error('the panel state root is unreadable'); process.exit(1)
   })
 
   /** Reading state must never spawn a command: the page asks on every open. */
+  /**
+   * The CLI writes the skill into `$HOME`, and the reader reads `homeDir`. Both must be the same
+   * home or an install reports success while the page still says nothing is installed — and, worse,
+   * the CLI writes the *developer's* real `~/.agents/skills` during a test.
+   */
+  it('tells the CLI which home to write into, so writer and reader agree', async () => {
+    const { service, cliCalls } = await harness()
+    await service.skillsManage('install')
+    const call = cliCalls.find(entry => entry.args.includes('skills'))
+    const homeDir = (service as unknown as { options: { homeDir: string } }).options.homeDir
+    expect(call?.env.HOME).toBe(homeDir)
+    expect(call?.env.USERPROFILE).toBe(homeDir)
+    // The panel root is a different thing and still rides in its own variable.
+    expect(call?.env.HHOSTED_HOME).not.toBe(homeDir)
+  })
+
   it('runs no CLI at all for a status read', async () => {
     const { service, cliCalls } = await harness()
     await service.skillsManage('status')

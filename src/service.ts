@@ -1089,8 +1089,11 @@ export class HomeHostedService extends Service {
     const home = target ?? this.options.home
     const cli = await this.cli()
     const version = cli?.resolution.status.version ?? null
-    // The same home seam discovery uses, so a test reads a scratch home and never the real one.
-    const read = (): SkillTargetView[] => skillTargets(this.options.homeDir ?? os.homedir()).map(entry => readSkillTarget(entry))
+    // One home for both halves: the reader below and the CLI this runs must agree on where the
+    // skill lives, or an install reports success while the page keeps saying nothing is installed.
+    // The same seam discovery uses, so a test reads a scratch home and never the real one.
+    const userHome = this.options.homeDir ?? os.homedir()
+    const read = (): SkillTargetView[] => skillTargets(userHome).map(entry => readSkillTarget(entry))
 
     if (action === 'status') {
       const targets = read()
@@ -1110,7 +1113,10 @@ export class HomeHostedService extends Service {
       throw new HomeHostedError(cli?.resolution.status.detail ?? 'no home-hosted CLI could be resolved', 'CLI_NOT_FOUND')
     const words = ['skills', ...(action === 'uninstall' ? ['uninstall'] : []), '--home', home]
     const full = [...launch.args, ...words]
-    const env = { ...process.env, HHOSTED_HOME: home }
+    // `HOME` decides which skills root the CLI writes, exactly as it does for `os.homedir()` in the
+    // reader above; the panel root rides in `HHOSTED_HOME`. Without this the CLI writes the real
+    // home's skill while the page reads a different one.
+    const env = { ...process.env, HHOSTED_HOME: home, HOME: userHome, USERPROFILE: userHome }
     const argv = await launchArgv(launch, words, this.options.nodeInterpreter ?? nodeInterpreter)
     if (argv === null)
       throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
