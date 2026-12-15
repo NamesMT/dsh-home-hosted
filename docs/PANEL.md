@@ -14,9 +14,8 @@ globally. An operator's `homeHostedCommand` always wins — that is an instructi
 The range is stated twice and both must agree: `dependencies['home-hosted']` in `package.json` and
 `EXPECTED_RANGE` in `resolve.ts` (what the page offers to install, and warns about when a global copy
 is older). Bumping one alone makes the page recommend a range the plugin is not built against.
-`test/resolve` **enforces** that agreement — it was a rule the docs stated and nothing checked, so
-setting the manifest to `^0.7.99` while the constant stayed put failed nothing until the guard
-existed. The same file asserts `MIN_SUPPORTED_VERSION` lies inside the advertised range, since a floor
+`test/resolve` **enforces** that agreement: changing the manifest alone fails, with the constant
+named. The same file asserts `MIN_SUPPORTED_VERSION` lies inside the advertised range, since a floor
 above it would advertise a copy the plugin then refuses.
 
 A bump is therefore those two plus the version-coupled tests — *unless* the release moved something
