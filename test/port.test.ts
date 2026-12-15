@@ -7,7 +7,7 @@
  */
 import { createServer } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { claimPort, portBusy, portHolders } from '../src/home-hosted/port.js'
+import { claimPort, parseLsofFields, portBusy, portHolders } from '../src/home-hosted/port.js'
 import type { Server } from 'node:net'
 
 let server: Server | null = null
@@ -71,5 +71,35 @@ describe('claiming a port', () => {
     expect(result.stopped).toEqual([])
     // Still listening: a refusal must not have half-killed anything.
     expect(await portBusy(4793)).toBe(true)
+  })
+})
+
+/**
+ * The `lsof -Fpc` dialects, which is where this module broke on macOS.
+ *
+ * The macOS platform gate caught it: a parser that cleared the pid after each `c` line dropped
+ * every holder when lsof repeats the p/c pair — once per matching file descriptor, which a
+ * listening socket with both an IPv4 and an IPv6 address produces. Linux never showed it because
+ * `lsof` was not installed there, so the `/proc` fallback answered instead.
+ */
+describe('parsing lsof -Fpc', () => {
+  const parse = parseLsofFields
+
+  it('reads the one-block-per-process shape', () => {
+    expect(parse('p1234\ncnode\n')).toEqual([{ pid: 1234, name: 'node', command: null, detail: null }])
+  })
+
+  it('keeps a process that lsof repeats per descriptor', () => {
+    expect(parse('p1234\ncnode\np1234\ncnode\n')).toEqual([{ pid: 1234, name: 'node', command: null, detail: null }])
+  })
+
+  it('keeps a block whose command lsof could not read', () => {
+    // A `p` with no following `c` is a real block, not noise.
+    expect(parse('p1234\np5678\ncpython3\n').map(holder => holder.pid)).toEqual([1234, 5678])
+    expect(parse('p5678\ncpython3\n')[0]?.name).toBe('python3')
+  })
+
+  it('reads a free port as no holders', () => {
+    expect(parse('')).toEqual([])
   })
 })

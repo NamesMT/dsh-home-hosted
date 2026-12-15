@@ -133,23 +133,46 @@ async function holdersWindows(port: number): Promise<PortLookup> {
   return { holders, failure: null }
 }
 
+/**
+ * Parse `lsof -Fpc` output: one field per line, `p<pid>` then `c<command>`.
+ *
+ * The two are **not** reliably paired per block across implementations, and the macOS platform
+ * gate caught exactly that: lsof repeats the pair once per matching file descriptor, and a block
+ * can carry a `p` with no `c` at all when the command cannot be read. A parser that cleared the
+ * pid after each `c` therefore dropped every holder on macOS, where a listening socket bound to
+ * both an IPv4 and an IPv6 address produces two matches. Linux never showed it: `lsof` is often
+ * absent there, so the `/proc` fallback answered instead.
+ *
+ * So a `p` starts a record and a later `c` fills in **that** record; nothing is cleared until the
+ * next `p` arrives.
+ */
+export function parseLsofFields(out: string): PortHolder[] {
+  const holders: PortHolder[] = []
+  let current: PortHolder | null = null
+  for (const raw of out.split('\n')) {
+    const line = raw.trim()
+    if (line.startsWith('p')) {
+      const pid = numberOrNull(line.slice(1))
+      current = pid === null || holders.some(holder => holder.pid === pid)
+        ? null
+        : { pid, name: null, command: null, detail: null }
+      if (current !== null)
+        holders.push(current)
+    }
+    else if (line.startsWith('c') && current !== null && current.name === null) {
+      current.name = line.slice(1) || null
+    }
+  }
+  return holders
+}
+
 /** POSIX: `lsof`, with `/proc` as the fallback. */
 async function holdersPosix(port: number): Promise<PortLookup> {
   const out = await execText('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc'])
   if (out !== null) {
-    // `-Fpc` emits `p<pid>` then `c<command>` lines, one block per process.
-    const holders: PortHolder[] = []
-    let pid: number | null = null
-    for (const line of out.split('\n')) {
-      if (line.startsWith('p'))
-        pid = numberOrNull(line.slice(1))
-      else if (line.startsWith('c') && pid !== null) {
-        if (!holders.some(holder => holder.pid === pid))
-          holders.push({ pid, name: line.slice(1) || null, command: null, detail: null })
-        pid = null
-      }
-    }
-    return { holders, failure: null }
+    // An empty answer is trustworthy only because `execText` already turned a spawn failure into
+    // `null`: lsof exits 1 with no output for "no matching file", which is a free port.
+    return { holders: parseLsofFields(out), failure: null }
   }
 
   // `/proc/net/tcp` lists listening sockets only as hex addresses; the owning socket then has to
