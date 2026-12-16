@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.12.1
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.0...v0.12.1)
+
+### 🩹 Fixes
+
+- **launch:** Find home-hosted and node on a host with no `which` binary ([e6eef9e](https://github.com/NamesMT/dsh-home-hosted/commit/e6eef9e))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.12.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.11.1...v0.12.0)
