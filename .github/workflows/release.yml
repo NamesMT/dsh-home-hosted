@@ -47,7 +47,8 @@ jobs:
   # It runs from the same commit being released, on a dry run as well — the gate is exactly
   # what a rehearsal needs to exercise.
   platform-gate:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'dispatch patch v0.12.2'
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'ci: run the patch release gate on macOS 15'
     uses: ./.github/workflows/platform-gate.yml
 
   release:
