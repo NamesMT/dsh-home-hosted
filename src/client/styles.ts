@@ -785,6 +785,15 @@ export const CSS = `
   max-width: 120px;
 }
 
+.hh-field-home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  max-width: none;
+  align-items: center;
+}
+.hh-field-home label { grid-column: 1 / -1; }
+.hh-field-home input { min-width: 0; }
+
 .hh-field-label { color: var(--hh-dim); font-size: var(--hh-fs-sm); }
 
 .hh-input {

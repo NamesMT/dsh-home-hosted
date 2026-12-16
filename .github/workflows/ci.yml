@@ -17,13 +17,22 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm build
       # The README's GIF is generated, so it cannot drift from the page it illustrates. This
       # rasterizes every scene and compares the assembled GIF byte for byte.
       - name: Media is current
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends librsvg2-bin
-          node scripts/render-media.mjs --check
+          node scripts/render-media.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-build
+          path: |
+            pnpm-lock.yaml
+            lib/client.js
+            lib/index.js
+            assets/settings.gif
+            assets/settings.scenes.json

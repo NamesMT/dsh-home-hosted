@@ -67,8 +67,8 @@ const FRAME_DELAY_CS = 160
 const SCENES = [
   { scroll: 0, cursor: [812, 452], caption: 'Where the panel is: port, URL, and the pinned version' },
   { scroll: 88, cursor: [462, 330], caption: 'Panel: the CLI that runs it, pinned or global' },
-  { scroll: 168, cursor: [330, 300], caption: 'The port the panel holds, and when it may change' },
-  { scroll: 232, cursor: [620, 420], caption: 'Runtime details: where $HHOSTED_HOME points' },
+  { scroll: 168, cursor: [330, 300], caption: 'Change the port in Details while the panel is stopped' },
+  { scroll: 232, cursor: [620, 420], caption: 'Choose the panel state directory in Details' },
   { scroll: 0, cursor: [752, 150], caption: 'Three facts first: the panel, autostart, the dsh entry' },
   { scroll: 344, cursor: [470, 300], caption: 'Servers: the entries the panel supervises' },
   { scroll: 424, cursor: [470, 380], caption: 'Each entry expands to its configuration and raw config' },
@@ -167,7 +167,7 @@ function sceneSvg({ scroll, cursor, caption }) {
   parts.push(text(838, top, '↻ Refresh', { size: 12, fill: T.textSecondary, anchor: 'end' }))
 
   const rows = [
-    ['Panel', 'answering', T.success, '0.20.2 · http://127.0.0.1:6301'],
+    ['Panel', 'answering', T.success, '0.22.3 · http://127.0.0.1:6301'],
     ['Autostart', 'systemd-user', T.success, 'installed · enabled'],
     ['dsh entry', 'managed', T.success, 'running · pid 3210223'],
   ]
@@ -187,23 +187,25 @@ function sceneSvg({ scroll, cursor, caption }) {
     sub: '/home/you/…/node_modules/home-hosted/bin/home-hosted.mjs',
     recommended: true,
     selected: true,
-    version: '0.20.2',
+    version: '0.22.3',
   }))
   parts.push(candidateRow(section + 86, {
     label: 'Global install',
     sub: '/usr/local/bin/home-hosted',
     recommended: false,
     selected: false,
-    version: '0.20.2',
+    version: '0.22.3',
   }))
   parts.push(text(306, section + 140, 'The pinned copy ships with this plugin; the global one is on PATH.', { size: 13, fill: T.textSecondary }))
-  parts.push(text(306, section + 176, 'Panel port', { size: 13, fill: T.textTertiary }))
-  parts.push(`<rect x="306" y="${section + 188}" width="140" height="34" rx="8" fill="${T.surface}" stroke="${T.border}" stroke-width="1"/>`)
-  parts.push(text(320, section + 211, '6301', { size: 13, fill: T.textTertiary }))
-  parts.push(text(306, section + 246, 'Only changeable while the panel is stopped.', { size: 12, fill: T.textTertiary }))
-  parts.push(text(306, section + 288, '▾  Details', { size: 13, fill: T.textSecondary }))
-  parts.push(text(306, section + 318, '$HHOSTED_HOME', { size: 12, fill: T.textTertiary }))
-  parts.push(text(470, section + 318, '/home/you/.cache/dsh-home-hosted/panel', { size: 12 }))
+  parts.push(text(306, section + 172, '▾  Details', { size: 13, fill: T.textSecondary }))
+  parts.push(text(306, section + 201, 'Panel port', { size: 13, fill: T.textTertiary }))
+  parts.push(`<rect x="306" y="${section + 211}" width="140" height="34" rx="8" fill="${T.surface}" stroke="${T.border}" stroke-width="1"/>`)
+  parts.push(text(320, section + 234, '6301', { size: 13, fill: T.textTertiary }))
+  parts.push(text(306, section + 264, 'Only changeable while the panel is stopped.', { size: 12, fill: T.textTertiary }))
+  parts.push(text(306, section + 292, 'Panel state directory', { size: 13, fill: T.textSecondary }))
+  parts.push(`<rect x="306" y="${section + 302}" width="440" height="34" rx="8" fill="${T.surface}" stroke="${T.border}"/>`)
+  parts.push(text(318, section + 324, '/home/you/.dsh/dsh-home-hosted/panel', { size: 12 }))
+  parts.push(text(774, section + 324, 'Apply', { size: 13, fill: T.textSecondary }))
 
   const serversTop = section + 378
   parts.push(`<line x1="306" y1="${serversTop - 30}" x2="866" y2="${serversTop - 30}" stroke="${T.border}" stroke-width="1"/>`)

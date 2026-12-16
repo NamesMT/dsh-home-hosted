@@ -137,7 +137,7 @@ function HomeField({ value, current, label, hint, applyLabel, disabled, onChange
 
   return (
     <div className="hh-field-block">
-      <div className="hh-field">
+      <div className="hh-field hh-field-home">
         <label className="hh-field-label" htmlFor="hh-panel-home">{label}</label>
         <input
           id="hh-panel-home"

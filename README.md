@@ -40,8 +40,10 @@ Open **Settings → Home Hosted** and add your servers — or just ask the agent
 
 > add a Gitea on 3000, and a Jellyfin on 8096
 
-Then, optionally, turn on **Manage dsh** and **Autostart**, so the panel — and everything in it —
-comes back after a reboot.
+- **Panel → Details** holds the port and state directory.
+- **Autostart** lets you choose a method before enabling it.
+- **Manage dsh** adds this web session to the panel. If the port is occupied by this dsh,
+  choose **Restart dsh** and reconnect after the panel starts it.
 
 ## 🤔 Why
 
@@ -88,7 +90,7 @@ the server management, not the thing this plugin is.
 | 🤖 **Agent tools** | Two thin tools plus the home-hosted skill; reads run at once, changes ask unless you auto-approve their kind. |
 | 🚀 **Boot autostart** | *Highlight:* installs, verifies and removes the OS entry, so the panel starts at boot. Opt in per machine. |
 | 🧭 **Token warnings that mean something** | A missing or refused API token is called out on the page, with one click to mint a working one. |
-| 🪟 **Knows the other panels** | Several panels on one machine? The agent is told which one this plugin manages, and a change to another one asks first. Pick the managed panel's state directory in **Panel**. |
+| 🪟 **Knows the other panels** | Several panels on one machine? The agent is told which one this plugin manages, and a change to another one asks first. Pick the managed panel's state directory in **Panel → Details**. |
 
 ## 🤖 Agent tools
 
