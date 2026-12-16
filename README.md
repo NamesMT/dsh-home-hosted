@@ -45,6 +45,15 @@ Open **Settings → Home Hosted** and add your servers — or just ask the agent
 - **Manage dsh** adds this web session to the panel. If the port is occupied by this dsh,
   choose **Restart dsh** and reconnect after the panel starts it.
 
+### After an upgrade
+
+Check the running panel version under **Panel → Details**. If the LAN dialog still mentions a
+12-character minimum, select the pinned copy and restart the panel. Use **Global settings →
+Accounts** to replace the first-run secret. Choose a long, unique one.
+
+If **Restart dsh** cannot verify the listener, it leaves the process running. Check the entry's
+port and workspace before retrying.
+
 ## 🤔 Why
 
 Ever tried setting up a media server, a Gitea and a few more yourself — then keeping them all
@@ -90,7 +99,7 @@ the server management, not the thing this plugin is.
 | 🤖 **Agent tools** | Two thin tools plus the home-hosted skill; reads run at once, changes ask unless you auto-approve their kind. |
 | 🚀 **Boot autostart** | *Highlight:* installs, verifies and removes the OS entry, so the panel starts at boot. Opt in per machine. |
 | 🧭 **Token warnings that mean something** | A missing or refused API token is called out on the page, with one click to mint a working one. |
-| 🪟 **Knows the other panels** | Several panels on one machine? The agent is told which one this plugin manages, and a change to another one asks first. Pick the managed panel's state directory in **Panel → Details**. |
+| 🪟 **Knows the other panels** | Several panels on one machine? The agent is told which one this plugin manages, and which changes need approval. Pick the managed panel's state directory in **Panel → Details**. |
 
 ## 🤖 Agent tools
 
@@ -105,10 +114,11 @@ The plugin installs the home-hosted [Agent Skills](https://agentskills.io) folde
 skills root (`$DSH_HOME/skills`) when it starts, so a dsh session already knows the commands; the
 tools carry no instructions of their own and cost a few lines of context.
 
-The tools are the approval gate. A read never asks. A change asks unless you tick its kind under
-**Agent tools** — *start, stop, restart*, *declare and change servers*, or *panel upkeep* — and the
-session is below Full access. Stopping the harness this session runs as, stopping the whole panel, or
-changing another panel always asks. The call runs host-side, outside the session's file sandbox.
+**Agent tools** controls three kinds of changes. Reads need no approval. In a restricted session,
+ticking a category lets the agent make those changes without asking. Actions that stop this
+harness or the whole panel, and changes to another panel, still require approval.
+
+**Full access** skips these prompts. Both tools run on the host outside the session's file sandbox.
 
 <sub>A refused token is re-enrolled on the spot and the call retries once — see **automatic regeneration** below.</sub>
 

@@ -108,7 +108,7 @@ nobody reads is worse than a long file.
   what to run is the home-hosted skill's job, installed into dsh's root while `dshSkill` is on. A
   change asks unless its class is in `agentTools.autoApprove` or the session is
   `danger-full-access`, and fails closed without an approval service. Stopping the harness entry,
-  stopping the whole panel, or naming another panel's `--home` asks regardless. Never add a
+  stopping the whole panel, or naming another panel's `--home` bypasses category exceptions in restricted sessions. Never add a
   per-operation tool: teach it in the panel's skill instead.
 - **A panel is a state root**: the plugin drives exactly one — chosen in settings (`panel.home`),
   else resolved, with `$HHOSTED_HOME` winning — and discovery names the others. An agent reaches
@@ -160,9 +160,11 @@ nobody reads is worse than a long file.
   enforced, and a literal `t('…')` key that does not exist is a test failure).
 - **A refused mutation is `ok: false` inside a successful envelope**: read the payload, not just
   `envelope.ok`, and surface it.
-- **Only `home-hosted@^0.22.1` is supported, and the floor is `0.22.1`**: the agent tools teach
-  nothing themselves, so a CLI without the skill's `--target dsh` root, its `--home`-carrying text and
-  the `edit`/`rm` commands the CLI tool names leaves dsh sessions unable to drive the panel. See [COMPATIBILITY](.agentDocs/COMPATIBILITY.md).
+- **Panel compatibility** lives in [COMPATIBILITY](.agentDocs/COMPATIBILITY.md). Keep the dependency
+  range, `EXPECTED_RANGE`, minimum version, lockfile and tracked bundles in sync. Check the running
+  panel version separately. A plugin upgrade can leave the previous process serving requests.
+- **Restarting the current harness** requires a managed web entry in the selected workspace, a
+  live conflict and a listener owned by this process. Never substitute a blanket port kill.
 - **The panel console is a first-class diagnostic** (`panel.console`): read from disk, so it needs no
   session, no token and no answering panel, and matches `home-hosted logs` line for line.
 
