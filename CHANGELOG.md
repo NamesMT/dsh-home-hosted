@@ -1,6 +1,32 @@
 # Changelog
 
 
+## v0.12.2
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.1...v0.12.2)
+
+### 🩹 Fixes
+
+- Sync skill state, select autostart before install and hand off managed dsh ([bfbd7c5](https://github.com/NamesMT/dsh-home-hosted/commit/bfbd7c5))
+- Require home-hosted 0.22.3 and show the full panel directory in Details ([af3e64c](https://github.com/NamesMT/dsh-home-hosted/commit/af3e64c))
+
+### 📖 Documentation
+
+- **readme:** Remove GIF generation caption ([33af785](https://github.com/NamesMT/dsh-home-hosted/commit/33af785))
+
+### ✅ Tests
+
+- Cover dsh handoff scope and skill refresh, rebuild plugin and preview ([66c326b](https://github.com/NamesMT/dsh-home-hosted/commit/66c326b))
+
+### 🤖 CI
+
+- Run the patch release gate on macOS 15 ([5fe6187](https://github.com/NamesMT/dsh-home-hosted/commit/5fe6187))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.12.1
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.0...v0.12.1)
