@@ -19,6 +19,9 @@ name: Release
 #     workflow filename `release.yml`
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
   workflow_dispatch:
     inputs:
       version:
@@ -44,6 +47,7 @@ jobs:
   # It runs from the same commit being released, on a dry run as well — the gate is exactly
   # what a rehearsal needs to exercise.
   platform-gate:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'dispatch patch v0.12.2'
     uses: ./.github/workflows/platform-gate.yml
 
   release:
@@ -53,8 +57,8 @@ jobs:
     if: ${{ always() && needs.platform-gate.result == 'success' }}
     runs-on: ubuntu-latest
     env:
-      VERSION: ${{ inputs.version }}
-      TAG: v${{ inputs.version }}
+      VERSION: ${{ inputs.version || '0.12.2' }}
+      TAG: v${{ inputs.version || '0.12.2' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

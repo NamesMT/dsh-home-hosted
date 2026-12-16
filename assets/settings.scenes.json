@@ -10,10 +10,10 @@
       "caption": "Panel: the CLI that runs it, pinned or global"
     },
     {
-      "caption": "The port the panel holds, and when it may change"
+      "caption": "Change the port in Details while the panel is stopped"
     },
     {
-      "caption": "Runtime details: where $HHOSTED_HOME points"
+      "caption": "Choose the panel state directory in Details"
     },
     {
       "caption": "Three facts first: the panel, autostart, the dsh entry"
