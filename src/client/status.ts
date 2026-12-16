@@ -79,7 +79,7 @@ function autostartSignal(status: HomeHostedStatus, t: TranslateFn): Signal {
 }
 
 function entrySignal(status: HomeHostedStatus, t: TranslateFn): Signal {
-  const entries = status.entries ?? []
+  const entries = (status.entries ?? []).filter(entry => entry.intent.id === (status.defaultEntryId ?? 'dsh'))
   // The host names the entry it manages; `dsh` is only the older-host fallback.
   const name = t('sigEntry', { id: status.defaultEntryId ?? 'dsh' })
   // The host always reports the harness entry, managed or not, so the intent is
@@ -99,7 +99,7 @@ function entrySignal(status: HomeHostedStatus, t: TranslateFn): Signal {
     tone,
     name,
     state: desktop ? t('stateWebOnly') : managed ? t('stateManaged') : t('stateNotManaged'),
-    meta: live === null ? t('entriesNotRunning') : join(dash(live.status), live.pid === null ? null : `pid ${live.pid}`),
+    meta: !managed || desktop ? '' : live === null ? t('entriesNotRunning') : join(dash(live.status), live.pid === null ? null : `pid ${live.pid}`),
     href: null,
   }
 }

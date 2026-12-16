@@ -44,14 +44,18 @@ export function Section({ icon, title, action, children }: {
  * inside what. The sentence is for the distinction a person cannot guess from the toggle alone —
  * "this one outlives dsh, that one does not" — rather than restating the label.
  */
-export function Subsection({ title, note, children }: {
+export function Subsection({ title, note, action, children }: {
+  action?: ReactNode
   title: string
   note?: string
   children: ReactNode
 }) {
   return (
     <div className="hh-subsection">
-      <h4 className="hh-subsection-head">{title}</h4>
+      <div className="hh-subsection-head">
+        <h4 style={{ margin: 0, font: 'inherit' }}>{title}</h4>
+        {action}
+      </div>
       {note === undefined || note.length === 0 ? null : <p className="hh-subsection-note">{note}</p>}
       {children}
     </div>

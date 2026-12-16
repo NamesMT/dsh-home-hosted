@@ -476,28 +476,6 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
         </>
       )}
 
-      <PortField
-        value={status.settings.panel?.port ?? null}
-        label={t('panelPort')}
-        hint={panel.reachable ? t('panelPortHint') : t('panelPortFree')}
-        invalidLabel={t('panelPortInvalid')}
-        placeholder={panel.configPort == null ? undefined : String(panel.configPort)}
-        disabled={panel.reachable || busy !== null}
-        onChange={port => updateSettings(current => ({ ...current, panel: { ...current.panel, port } }))}
-      />
-
-      <HomeField
-        value={status.settings.panel?.home ?? null}
-        current={status.panelRoot ?? ''}
-        label={t('panelHomeField')}
-        hint={status.panelRootSource === 'env' ? t('panelHomeEnv') : t('panelHomeHint')}
-        applyLabel={t('panelHomeApply')}
-        disabled={status.panelRootSource === 'env' || busy !== null}
-        onChange={home => updateSettings(current => ({ ...current, panel: { ...current.panel, home } }))}
-      />
-
-      {status.panelRootSource !== 'legacy' ? null : <Hint>{t('panelRootLegacy')}</Hint>}
-
       {instances.length <= 1
         ? null
         : (
@@ -682,6 +660,27 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
         : null}
 
       <Details label={t('details')} open={uiStyle === 'detailed'}>
+        <PortField
+          value={status.settings.panel?.port ?? null}
+          label={t('panelPort')}
+          hint={panel.reachable ? t('panelPortHint') : t('panelPortFree')}
+          invalidLabel={t('panelPortInvalid')}
+          placeholder={panel.configPort == null ? undefined : String(panel.configPort)}
+          disabled={panel.reachable || busy !== null}
+          onChange={port => updateSettings(current => ({ ...current, panel: { ...current.panel, port } }))}
+        />
+
+        <HomeField
+          value={status.settings.panel?.home ?? null}
+          current={status.panelRoot ?? ''}
+          label={t('panelHomeField')}
+          hint={status.panelRootSource === 'env' ? t('panelHomeEnv') : t('panelHomeHint')}
+          applyLabel={t('panelHomeApply')}
+          disabled={status.panelRootSource === 'env' || busy !== null}
+          onChange={home => updateSettings(current => ({ ...current, panel: { ...current.panel, home } }))}
+        />
+
+        {status.panelRootSource !== 'legacy' ? null : <Hint>{t('panelRootLegacy')}</Hint>}
         <Spec label={t('panelHome')}>
           <Code>{panel.home}</Code>
           {status.bootUnitName === undefined ? null : <>{' · '}{status.bootUnitName}</>}

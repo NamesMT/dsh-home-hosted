@@ -62,7 +62,8 @@ export function scopedSelection<T>(workspace: string, selection: ScopedSelection
 }
 
 /** The three lifecycle buttons, identical in both styles. */
-function ServerActions({ t, workspace, server, run, busy, offline, onEdit, onDelete, onFreePort }: {
+function ServerActions({ handoff, t, workspace, server, run, busy, offline, onEdit, onDelete, onFreePort }: {
+  handoff: boolean
   t: ServersSectionProps['t']
   workspace: string
   server: ServerEntryView
@@ -77,14 +78,14 @@ function ServerActions({ t, workspace, server, run, busy, offline, onEdit, onDel
   const running = server.status === 'running'
   return (
     <>
-      <Button
+      {handoff ? null : <Button
         variant="ghost"
         disabled={offline || running}
         busy={busy === busyKey(workspace, 'servers.start', server.id)}
         onClick={() => { void run(busyKey(workspace, 'servers.start', server.id), () => rpc('servers.start', lifecyclePayload(workspace, server.id))) }}
       >
         {t('serversStart')}
-      </Button>
+      </Button>}
       <Button
         variant="ghost"
         disabled={offline || !running}
@@ -95,9 +96,13 @@ function ServerActions({ t, workspace, server, run, busy, offline, onEdit, onDel
       </Button>
       <Button
         variant="ghost"
-        disabled={offline || !running}
+        disabled={offline || (!running && !handoff)}
         busy={busy === busyKey(workspace, 'servers.restart', server.id)}
-        onClick={() => { void run(busyKey(workspace, 'servers.restart', server.id), () => rpc('servers.restart', lifecyclePayload(workspace, server.id))) }}
+        onClick={() => {
+          if (handoff && !window.confirm(t('restartDshConfirm', { id: server.id }))) return
+          void run(busyKey(workspace, 'servers.restart', server.id), () =>
+            rpc('servers.restart', { ...lifecyclePayload(workspace, server.id), ...(handoff ? { handoff: true } : {}) }))
+        }}
       >
         {t('serversRestart')}
       </Button>
@@ -107,7 +112,7 @@ function ServerActions({ t, workspace, server, run, busy, offline, onEdit, onDel
       <Button variant="ghost" disabled={offline} onClick={onDelete}>
         {t('serversDelete')}
       </Button>
-      {server.config.port == null
+      {handoff || server.config.port == null
         ? null
         : (
             <Button variant="ghost" disabled={offline} onClick={onFreePort}>
@@ -347,6 +352,9 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
                   : null
                 const actions = (
                   <ServerActions
+                    handoff={server.status === 'conflict' && status.settings.manageDsh === true
+                      && status.surface !== 'desktop' && workspace === status.workspace
+                      && server.id === (status.defaultEntryId ?? 'dsh')}
                     t={t}
                     workspace={workspace}
                     server={server}

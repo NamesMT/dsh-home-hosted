@@ -34,7 +34,7 @@ import { preflightLauncher, writeLauncher } from './home-hosted/launcher.js'
 import type { PanelControlDeps } from './home-hosted/panel-control.js'
 import { claimPort, portHolders } from './home-hosted/port.js'
 import type { PortHolder } from './home-hosted/port.js'
-import { activationLogPath, installGlobal, spawnActivation, spawnTakeover, startPanel as startPanelProcess, stopPanel as stopPanelProcess } from './home-hosted/panel-control.js'
+import { activationLogPath, installGlobal, spawnActivation, spawnDetached, spawnTakeover, startPanel as startPanelProcess, stopPanel as stopPanelProcess } from './home-hosted/panel-control.js'
 import { launchArgv, NO_INTERPRETER_DETAIL, nodeInterpreter } from './home-hosted/node-interpreter.js'
 import { readSkillTarget, skillTargets } from './home-hosted/agent-skill-state.js'
 import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
@@ -1118,6 +1118,7 @@ export class HomeHostedService extends Service {
     const cli = await this.cli()
     const version = cli?.resolution.status.version ?? null
     if (action === 'status') {
+      await this.skillSync
       const targets = this.readSkills()
       const installed = targets.filter(entry => entry.installed)
       return {
@@ -1149,7 +1150,15 @@ export class HomeHostedService extends Service {
    * while it is on, gone while it is off. Runs at startup and when the setting changes; a copy that
    * is already right costs one file read. Once installed, the panel itself keeps it current.
    */
-  async ensureDshSkill(): Promise<void> {
+  ensureDshSkill(): Promise<void> {
+    const task = this.skillSync.then(() => this.syncDshSkill())
+    this.skillSync = task.catch(() => {})
+    return task
+  }
+
+  private skillSync: Promise<void> = Promise.resolve()
+
+  private async syncDshSkill(): Promise<void> {
     const want = this.options.settings.get().dshSkill
     const target = this.readSkills().find(entry => entry.id === 'dsh')
     const pointsHere = target?.installedHome != null && path.resolve(target.installedHome) === path.resolve(this.options.home)
@@ -1294,6 +1303,55 @@ export class HomeHostedService extends Service {
       entries: current.entries.filter(entry => entry.id !== id),
     })
     return await this.entriesStatus()
+  }
+
+  /** The current host cannot finish a second RPC after it exits. Queue start outside it. */
+  private async handoffDsh(id: string, workspace: string): Promise<{ queued: true }> {
+    if (this.options.surface === 'desktop' || id !== this.options.defaultEntryId
+      || workspace !== this.managedWorkspace() || !this.options.settings.get().manageDsh
+      || this.snapshots()[id] === undefined)
+      throw new HomeHostedError('Only the managed web harness can be handed over.', 'BAD_REQUEST')
+
+    const { resolution } = await this.cli()
+    const source = this.options.nodeInterpreter ?? nodeInterpreter
+    const node = await source()
+    if (!node || !resolution.launch)
+      throw new HomeHostedError('A working panel CLI and Node are required.', 'CLI_NOT_FOUND')
+    const argv = await launchArgv(resolution.launch, ['start', id, '--workspace', workspace, '--home', this.options.home], source)
+    if (!argv)
+      throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
+
+    const view = await (await this.requireClient()).getServer(id, workspace)
+    const port = view.config.port
+    if (view.status !== 'conflict' || !port)
+      throw new HomeHostedError('The conflict changed. Refresh the page.', 'BAD_REQUEST')
+    const lookup = await portHolders(port)
+    if (lookup.failure || !lookup.holders.length || lookup.holders.some(holder => holder.pid !== process.pid))
+      throw new HomeHostedError('Cannot verify this dsh owns the port. Nothing was stopped.', 'BAD_REQUEST')
+
+    // Pass argv as data, never shell text. A slow shutdown must not launch a duplicate.
+    const waitForExit = `
+      const { spawnSync } = require('node:child_process')
+      const [pid, program, ...args] = process.argv.slice(1)
+      const deadline = Date.now() + 30000
+      const timer = setInterval(() => {
+        if (Date.now() > deadline) process.exit(1)
+        try { process.kill(Number(pid), 0) }
+        catch (error) {
+          if (error.code !== 'ESRCH') process.exit(1)
+          clearInterval(timer)
+          process.exit(spawnSync(program, args, { windowsHide: true, timeout: 60000 }).status ?? 1)
+        }
+      }, 200)
+    `
+    const helper = spawnDetached(node.path, ['--input-type=commonjs', '-e', waitForExit, '--', String(process.pid), ...argv])
+    await new Promise<void>((resolve, reject) => {
+      helper.once('error', reject)
+      helper.once('spawn', resolve)
+    })
+    helper.unref()
+    setTimeout(() => process.kill(process.pid, 'SIGTERM'), 500).unref()
+    return { queued: true }
   }
 
   async entriesStatus(): Promise<ManagedEntryStatus[]> {
@@ -2342,6 +2400,8 @@ export class HomeHostedService extends Service {
       case 'settings.update': {
         const patch = (input.patch ?? {}) as Parameters<SettingsStore['update']>[0]
         this.options.settings.update(patch)
+        if (patch.dshSkill !== undefined)
+          await this.skillSync
         return await this.status()
       }
 
@@ -2463,6 +2523,8 @@ export class HomeHostedService extends Service {
           }
           return await this.lifecycleForeign(target.home, 'restart', id, workspace)
         }
+        if (input.handoff === true)
+          return await this.handoffDsh(id, workspace)
         await (await this.requireClient()).restartServer(id, workspace)
         return await this.entriesStatus()
       }

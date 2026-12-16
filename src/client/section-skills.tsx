@@ -38,19 +38,19 @@ export function SkillsSettingsBody({ t, status, run, busy, updateSettings }: Pic
   const [state, setState] = useState<SkillsResult | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
 
-  const read = async (): Promise<void> => {
-    const envelope = await run('skills.status', () => rpc('skills.manage', { action: 'status' }))
-    if (envelope.ok)
-      setState(envelope.value as SkillsResult)
-    else
-      setFailure(envelope.error.message)
-  }
-
   useEffect(() => {
-    void read()
-    // One read per mount, and again after the dsh switch moves; each action reads through its `run`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `run` is stable and re-reading on every render would poll the disk
-  }, [status.settings.dshSkill])
+    let current = true
+    setState(null)
+    setFailure(null)
+    void rpc('skills.manage', { action: 'status' }).then((result) => {
+      if (!current) return
+      if (result.ok) setState(result.value as SkillsResult)
+      else setFailure(result.error.message)
+    }).catch((error: unknown) => {
+      if (current) setFailure(String(error))
+    })
+    return () => { current = false }
+  }, [status.settings.dshSkill, status.panelRoot])
 
   const act = async (action: 'install' | 'uninstall'): Promise<void> => {
     const envelope = await run(`skills.${action}`, () => rpc('skills.manage', { action }))
@@ -73,7 +73,7 @@ export function SkillsSettingsBody({ t, status, run, busy, updateSettings }: Pic
       <Switch
         label={t('skillsDshLabel')}
         checked={status.settings.dshSkill !== false}
-        disabled={busy === 'settings'}
+        disabled={busy !== null}
         onChange={dshSkill => updateSettings(current => ({ ...current, dshSkill }))}
       />
       <Hint>{t('skillsDshHint')}</Hint>

@@ -131,6 +131,8 @@ export const CSS = `
 }
 
 .hh-subsection-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;

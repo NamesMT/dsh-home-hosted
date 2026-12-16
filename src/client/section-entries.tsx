@@ -3,7 +3,7 @@ import { rpc } from './api.js'
 import { dash, formatDrift } from './format.js'
 import { IconTerminal } from './icons.js'
 import type { SectionProps } from './props.js'
-import { Chip, Hint, Note, Section, Switch } from './ui.js'
+import { Button, Chip, Hint, Note, Section, Switch } from './ui.js'
 
 /**
  * The entry this page manages — the harness itself. Its id comes from the host
@@ -16,7 +16,7 @@ function managedId(status: SectionProps['status']): string {
 
 /** The managed entry's controls, without the outer card: a subsection of Panel settings. */
 export function EntriesSettingsBody({ t, status, run, busy }: SectionProps) {
-  const entries = status.entries ?? []
+  const entries = (status.entries ?? []).filter(entry => entry.intent.id !== managedId(status) || (status.settings.manageDsh && status.surface !== 'desktop'))
   const manageDsh = status.settings.manageDsh === true
   const windows = status.boot.platform === 'win32'
   const desktop = status.surface === 'desktop'
@@ -45,17 +45,10 @@ export function EntriesSettingsBody({ t, status, run, busy }: SectionProps) {
         ? <Note tone="warn">{t('entriesManageDesktop', { id })}</Note>
         : <Hint>{t('entriesManageNote', { id })}</Hint>}
 
-      {/*
-        Only where the entry is actually handed over. The sentence describes what
-        happens to an entry *managed* through the `kill` policy, and on Desktop the
-        harness entry is never managed at all (the switch above is forced off), so
-        there it warns about a state the person cannot reach — noise next to the
-        web-only note that already explains why.
-      */}
-      {windows && !desktop ? <Note tone="warn">{t('entriesManageWinWarning', { id })}</Note> : null}
+      {windows && manageDsh && !desktop ? <Note tone="warn">{t('entriesManageWinWarning', { id })}</Note> : null}
 
       {entries.length === 0
-        ? <Hint>{t('entriesEmpty', { id })}</Hint>
+        ? null
         : (
             <div className="hh-list">
               {entries.map((entry) => {
@@ -73,6 +66,16 @@ export function EntriesSettingsBody({ t, status, run, busy }: SectionProps) {
                         : null}
                     </span>
                     <span className="hh-item-spacer" />
+                    {entry.intent.id === id && entry.managed && live?.status === 'conflict'
+                      ? (
+                          <Button disabled={busy !== null} onClick={() => {
+                            if (window.confirm(t('restartDshConfirm', { id })))
+                              void run('servers.restart', () => rpc('servers.restart', { id, workspace: status.workspace, handoff: true }))
+                          }}>
+                            {t('serversRestart')} {id}
+                          </Button>
+                        )
+                      : null}
                     <span className="hh-item-meta">
                       {live === null
                         ? t('entriesNotRunning')

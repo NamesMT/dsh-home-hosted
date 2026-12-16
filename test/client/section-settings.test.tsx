@@ -78,16 +78,17 @@ describe('panel settings', () => {
     expect(html).toContain(asMarkup(en.entriesSubsectionNote.replace('{id}', 'dsh')))
   })
 
-  it('only offers the mechanism selector once an entry is installed', () => {
-    // Nothing installed: the choice has no meaning yet, so it is disabled rather than misleading.
+  it('offers the mechanism before installation and disables a healthy no-op', () => {
     const idle = panelSettings(status())
     expect(idle).toContain(asMarkup(en.bootMechanism))
-    expect(idle).toMatch(/<select[^>]*disabled/)
+    expect(idle).not.toMatch(/<select[^>]*disabled/)
+    expect(idle.indexOf('<select')).toBeGreaterThan(idle.indexOf(asMarkup(en.bootTitle)))
 
     const installed = panelSettings(status({
       boot: { ...status().boot, mechanism: 'systemd-system', state: 'enabled-running' },
     }))
     expect(installed).not.toMatch(/<select[^>]*disabled/)
+    expect(installed).toMatch(/<button[^>]*disabled[^>]*>Enable autostart<\/button>/)
   })
 })
 

@@ -30,7 +30,7 @@ export function BootSettingsBody({ t, status, run, updateSettings, busy, uiStyle
   const [freshFailure, setFreshFailure] = useState<FreshBootAttempt | null>(null)
   const installing = busy === 'boot.install' || busy === 'boot.uninstall'
 
-  const switching = isSwitchingMechanism(boot.mechanism, autostart.mechanism)
+  const switching = autostart.mechanism !== 'auto' && isSwitchingMechanism(boot.mechanism, autostart.mechanism)
 
   // The option values *are* internal names (`systemd-system`, `xdg-autostart`), because
   // that is what the setting stores and what the host reports back. The host already
@@ -109,14 +109,14 @@ export function BootSettingsBody({ t, status, run, updateSettings, busy, uiStyle
       <div className="hh-btn-row">
         <Button
           variant={installed ? 'default' : 'primary'}
-          disabled={autostart.mechanism === 'unsupported'}
+          disabled={installing || busy === 'settings' || autostart.mechanism === 'unsupported' || (installed && !switching && boot.state === 'enabled-running')}
           busy={busy === 'boot.install'}
           onClick={() => { void attempt('install') }}
         >
           {switching ? t('bootSwitchMode') : t('bootEnabled')}
         </Button>
         <Button
-          disabled={!installed}
+          disabled={!installed || installing}
           busy={busy === 'boot.uninstall'}
           onClick={() => { void attempt('uninstall') }}
         >

@@ -148,7 +148,7 @@ describe('entry signal', () => {
       tone: 'idle',
       name: 'dsh entry',
       state: 'not managed',
-      meta: 'running · pid 99',
+      meta: '',
     })
   })
 
@@ -168,8 +168,8 @@ describe('entry signal', () => {
     })
   })
 
-  it('says nothing is running when there is no entry at all', () => {
-    expect(byKey(status(), 'entry').meta).toBe('not running')
+  it('hides runtime details when management is off', () => {
+    expect(byKey(status(), 'entry').meta).toBe('')
   })
 
   it('fails loudly when a managed entry is missing from the config', () => {

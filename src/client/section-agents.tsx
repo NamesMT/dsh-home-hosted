@@ -1,16 +1,9 @@
 import type { ApprovalClass } from '../shared/contracts.js'
 import { APPROVAL_CLASSES } from '../shared/contracts.js'
 import { APPROVAL_CLASS_DESC_KEYS, APPROVAL_CLASS_KEYS } from './format.js'
-import { IconSliders } from './icons.js'
 import type { SectionProps } from './props.js'
 import { toggleAllowed } from './settings.js'
-import { Check, Chip, Hint, Switch } from './ui.js'
-
-/** How many kinds of change run without asking, for the subsection heading: "1 of 3 on". */
-export function agentAutoApprovedCount(status: SectionProps['status']): number {
-  const autoApprove = status.settings.agentTools.autoApprove ?? []
-  return APPROVAL_CLASSES.filter(name => autoApprove.includes(name)).length
-}
+import { Check, Hint, Switch } from './ui.js'
 
 /** The agent tool switches, without the outer card: a subsection of Plugin settings. */
 export function AgentsSettingsBody({ t, status, updateSettings, busy, uiStyle }: SectionProps) {
@@ -73,7 +66,6 @@ export function AgentsSettingsBody({ t, status, updateSettings, busy, uiStyle }:
                   <span className="hh-tool-card-body">
                     <span className="hh-tool-card-head">
                       <span className="hh-tool-card-name">{t(APPROVAL_CLASS_KEYS[name])}</span>
-                      <Chip tone="warn">{autoApprove.includes(name) ? t('agentAutoApproved') : t('agentNeedsApproval')}</Chip>
                     </span>
                     <span className="hh-tool-card-desc">{t(APPROVAL_CLASS_DESC_KEYS[name])}</span>
                   </span>
@@ -86,12 +78,7 @@ export function AgentsSettingsBody({ t, status, updateSettings, busy, uiStyle }:
               {APPROVAL_CLASSES.map(name => (
                 <Check
                   key={name}
-                  label={(
-                    <>
-                      <span className="hh-check-text">{t(APPROVAL_CLASS_KEYS[name])}</span>
-                      <Chip tone="warn">{t('agentApprovalBadge')}</Chip>
-                    </>
-                  )}
+                  label={<span className="hh-check-text">{t(APPROVAL_CLASS_KEYS[name])}</span>}
                   checked={autoApprove.includes(name)}
                   disabled={!agentTools.enabled || busy === 'settings'}
                   onChange={enabled => toggle(name, enabled)}

@@ -10,44 +10,40 @@
  * panel's. The distinction is worth a card of its own: the panel's autostart outlives dsh and can
  * need elevation, while these only change what the plugin does while dsh runs.
  */
-import { APPROVAL_CLASSES } from '../shared/contracts.js'
 import type { BootMechanism } from '../shared/contracts.js'
 import { IconPower, IconTerminal } from './icons.js'
 import type { SectionProps } from './props.js'
-import { agentAutoApprovedCount, AgentsSettingsBody } from './section-agents.js'
+import { AgentsSettingsBody } from './section-agents.js'
 import { BootSettingsBody, bootMechanismOptions } from './section-boot.js'
 import { EntriesSettingsBody } from './section-entries.js'
 import { SkillsSettingsBody } from './section-skills.js'
-import { Chip, Hint, Section, Select, Subsection, Switch } from './ui.js'
+import { Hint, Section, Select, Subsection, Switch } from './ui.js'
 
 export function PanelSettingsSection({ t, status, run, updateSettings, busy, uiStyle }: SectionProps) {
   const autostart = status.settings.autostart
   const installing = busy === 'boot.install' || busy === 'boot.uninstall'
-  const installed = status.boot.mechanism !== null
 
   return (
     <Section
       icon={<IconPower />}
       title={t('panelSettingsTitle')}
-      action={(
-        <Select
-          value={autostart.mechanism}
-          options={bootMechanismOptions(status, t)}
-          label={t('bootMechanism')}
-          disabled={busy === 'settings' || installing || !installed}
-          onChange={mechanism => updateSettings(current => ({
-            ...current,
-            autostart: { ...current.autostart, mechanism: mechanism as 'auto' | BootMechanism },
-          }))}
-        />
-      )}
     >
-      {/*
-        The mechanism selector lives on the card head instead of inside the subsection, so the
-        group keeps one chrome row and the subsection stays about the on/off decision. It only
-        applies to an *installed* entry, so it is disabled until one exists.
-      */}
-      <Subsection title={t('bootTitle')} note={t('bootSubsectionNote')}>
+      <Subsection
+        title={t('bootTitle')}
+        note={t('bootSubsectionNote')}
+        action={(
+          <Select
+            value={autostart.mechanism}
+            options={bootMechanismOptions(status, t)}
+            label={t('bootMechanism')}
+            disabled={busy === 'settings' || installing}
+            onChange={mechanism => updateSettings(current => ({
+              ...current,
+              autostart: { ...current.autostart, mechanism: mechanism as 'auto' | BootMechanism },
+            }))}
+          />
+        )}
+      >
         <BootSettingsBody t={t} status={status} run={run} updateSettings={updateSettings} busy={busy} uiStyle={uiStyle} />
       </Subsection>
       <Subsection title={t('entriesTitle')} note={t('entriesSubsectionNote', { id: status.defaultEntryId ?? 'dsh' })}>
@@ -64,7 +60,6 @@ export function PluginSettingsSection({ t, status, run, updateSettings, busy, ui
     <Section
       icon={<IconTerminal />}
       title={t('pluginSettingsTitle')}
-      action={<Chip>{t('agentCount', { enabled: agentAutoApprovedCount(status), total: APPROVAL_CLASSES.length })}</Chip>}
     >
       {/*
         The plugin's own behaviour first: it is what a person comes to this page for, and the

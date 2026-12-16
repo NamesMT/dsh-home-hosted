@@ -163,7 +163,7 @@ export interface EndpointPayloads {
   'servers.delete': ForeignTarget & { id: string }
   'servers.start': ForeignTarget & { id: string }
   'servers.stop': ForeignTarget & { id: string }
-  'servers.restart': ForeignTarget & { id: string }
+  'servers.restart': ForeignTarget & { id: string, handoff?: boolean }
   'servers.freePort': ForeignTarget & { id: string }
   /** Every workspace a panel serves, with its counts. */
   'workspaces.list': { home?: string }
