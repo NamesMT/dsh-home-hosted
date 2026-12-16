@@ -1293,6 +1293,36 @@ console.error('the panel state root is unreadable'); process.exit(1)
     expect(removal!.slice(at, at + 4)).toEqual(['skills', 'uninstall', '--target', 'agents,claude'])
   })
 
+  it('waits for the pending dsh skill write before reporting the installation', async () => {
+    let started!: () => void
+    let finish!: () => void
+    const writing = new Promise<void>((resolve) => { started = resolve })
+    const ready = new Promise<void>((resolve) => { finish = resolve })
+    const { service } = await harness({
+      execCli: async (args, env) => {
+        started()
+        await ready
+        const file = path.join(env.DSH_HOME!, 'skills', 'home-hosted', 'SKILL.md')
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, '---\nname: home-hosted\n---\n')
+        return { command: 'home-hosted', args, code: 0, signal: null, stdout: '', stderr: '', timedOut: false, error: null }
+      },
+    })
+    const installing = service.ensureDshSkill()
+    await writing
+    const status = service.skillsManage('status')
+    await new Promise(resolve => setImmediate(resolve))
+    finish()
+    await installing
+    expect((await status).targets.find(target => target.id === 'dsh')?.installed).toBe(true)
+  })
+
+  it('refuses to hand off an unmanaged process or another workspace', async () => {
+    const { service } = await harness()
+    for (const workspace of ['default', 'other'])
+      await expect(service.call('servers.restart', { id: 'dsh', workspace, handoff: true })).rejects.toThrow('Only the managed web harness')
+  })
+
   it('installs dsh\'s own copy at startup, and removes it when the setting goes off', async () => {
     const { service, settings, cliCalls } = await harness()
     await service.ensureDshSkill()

@@ -82,13 +82,13 @@ afterEach(() => {
 })
 
 /** Mount the section and return the element, so a test can read and click it. */
-function mount(workspace: string, servers: ServerEntryView[]): HTMLDivElement {
+function mount(workspace: string, servers: ServerEntryView[], manageDsh = false): HTMLDivElement {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   const sectionProps: SectionProps & { workspace: string, servers: ServerEntryView[], serversError: null } = {
     t,
-    status: status(),
+    status: { ...status(), settings: { ...DEFAULT_SETTINGS, manageDsh } },
     run: async () => ({ ok: true, value: null }),
     updateSettings: () => {},
     busy: null,
@@ -180,5 +180,18 @@ describe('a selection made in one workspace is inert in another (driven)', () =>
 
     switchTo('default', [server('default', 'node-default')])
     expect(host.querySelector('input[value="node-default"]'), 'the editor should still be open').not.toBeNull()
+  })
+})
+
+describe('managed dsh takeover', () => {
+  it.each([
+    ['default', true, true],
+    ['default', false, false],
+    ['edge', true, false],
+  ] as const)('offers restart in %s with management %s only when scoped', (workspace, managed, expected) => {
+    const entry = { ...server(workspace, 'dsh'), id: 'dsh', status: 'conflict', pid: null }
+    const page = mount(workspace, [entry], managed)
+    expect(button(page, t('serversRestart')).disabled).toBe(!expected)
+    expect([...page.querySelectorAll('button')].some(node => node.textContent === t('serversStart'))).toBe(!expected)
   })
 })
