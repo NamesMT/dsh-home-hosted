@@ -27,9 +27,3 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends librsvg2-bin
           node scripts/render-media.mjs --check
-      - uses: actions/upload-artifact@v4
-        with:
-          name: plugin-build
-          path: |
-            lib/client.js
-            lib/index.js
