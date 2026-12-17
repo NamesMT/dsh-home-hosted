@@ -1,6 +1,19 @@
 # Changelog
 
 
+## v0.12.6
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.5...v0.12.6)
+
+### 🩹 Fixes
+
+- Avoid synchronous reverse DNS in Linux dsh web session startup ([88fe52a](https://github.com/NamesMT/dsh-home-hosted/commit/88fe52a))
+- Suggest the dsh host LAN IPv4 when selecting Custom bind ([a1945e0](https://github.com/NamesMT/dsh-home-hosted/commit/a1945e0))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.12.5
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.3...v0.12.5)
