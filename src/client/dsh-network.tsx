@@ -79,10 +79,10 @@ export function networkPatch(config: ServerEntry, bind: string, hosts: string[])
 export function DshNetwork({ config, status, run, busy, t }: Pick<SectionProps, 'status' | 'run' | 'busy' | 't'> & { config: ServerEntry }) {
   const current = config.bind ?? 'local'
   const [mode, setMode] = useState(current === 'local' || current === 'lan' ? current : 'custom')
-  const [ip, setIp] = useState(mode === 'custom' ? current : '')
+  const [ip, setIp] = useState<string | null>(mode === 'custom' ? current : null)
   const saved = networkArgs(config.args ?? []).hosts
   const [list, setList] = useState(saved.join('\n'))
-  const bind = mode === 'custom' ? ip.trim() : mode
+  const bind = mode === 'custom' ? (ip ?? '').trim() : mode
   const edited = list !== saved.join('\n')
   const hosts = !edited ? saved : [...new Set(list.split(/[\n,]/).map(s => s.trim().toLowerCase()).filter(Boolean))]
   const badIp = mode === 'custom' && !validAddress(bind)
@@ -94,13 +94,16 @@ export function DshNetwork({ config, status, run, busy, t }: Pick<SectionProps, 
     <Details label={t('networkTitle')}>
       <div className="hh-field-block">
         <span className="hh-field-label">{t('networkBind')}</span>
-        <Select label={t('networkBind')} disabled={disabled} value={mode} onChange={setMode} options={[
+        <Select label={t('networkBind')} disabled={disabled} value={mode} onChange={(next) => {
+          if (next === 'custom' && ip === null) setIp(status.lanAddress ?? '')
+          setMode(next)
+        }} options={[
           { value: 'local', label: t('networkLocal') },
           { value: 'lan', label: t('networkLan') },
           { value: 'custom', label: t('networkCustom') },
         ]} />
         {mode === 'custom' && <input className="hh-input" aria-label={t('networkCustom')} aria-invalid={badIp}
-          placeholder="192.168.1.20" disabled={disabled} value={ip} onChange={e => setIp(e.target.value)} />}
+          disabled={disabled} value={ip ?? ''} onChange={e => setIp(e.target.value)} />}
         {badIp && <Note tone="warn">{t('networkBadIp')}</Note>}
       </div>
       <label className="hh-field-block">

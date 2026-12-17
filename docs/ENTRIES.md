@@ -58,6 +58,7 @@ toggle on with no entry behind it, which is why the entry is recreated from the 
 switch is on.
 
 Generated entries default to **Local**. Set **Bind** in the panel and restart dsh to apply it.
+**Custom** suggests the first non-internal IPv4 on the dsh host and keeps any address you enter.
 `--host {displayHost}` uses loopback for Local, the detected LAN IPv4 address for LAN, or the
 specific IP you select. dsh rejects wildcard addresses. On a multi-interface host, choose the
 IP you want. The plugin updates its original loopback arguments on managed entries and preserves

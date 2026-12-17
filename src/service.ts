@@ -2332,6 +2332,7 @@ export class HomeHostedService extends Service {
 
     return {
       defaultEntryId: this.options.defaultEntryId,
+      lanAddress: detectLanAddress(),
       surface: this.options.surface ?? 'web',
       workspace: this.managedWorkspace(),
       workspaces: await this.workspaceSummaries(this.options.home, false).catch(() => []),
@@ -2664,4 +2665,18 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     homeHosted: HomeHostedService
   }
+}
+
+/** Match the panel's interface order. A failed lookup must not break the settings page. */
+export function detectLanAddress(): string | null {
+  try {
+    for (const entries of Object.values(os.networkInterfaces())) {
+      const ipv4 = entries?.find(entry => entry.family === 'IPv4' && !entry.internal)
+      if (ipv4) return ipv4.address
+    }
+  }
+  catch {
+    // Some restricted environments cannot list interfaces.
+  }
+  return null
 }

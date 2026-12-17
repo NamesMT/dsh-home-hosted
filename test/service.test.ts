@@ -12,7 +12,7 @@ import { panelConsolePath } from '../src/home-hosted/panel-console.js'
 import { EXPECTED_RANGE, MIN_SUPPORTED_VERSION } from '../src/home-hosted/resolve.js'
 import { launcherPath, readLauncherRecord } from '../src/home-hosted/launcher.js'
 import { canonicalPath } from '../src/home-hosted/instances.js'
-import { HomeHostedService } from '../src/service.js'
+import { detectLanAddress, HomeHostedService } from '../src/service.js'
 import type { DshLaunch } from '../src/home-hosted/dsh-entry.js'
 import type { BootLadderLike, BootInstallResult } from '../src/service.js'
 import { takeoverHelperPath } from '../src/home-hosted/panel-control.js'
@@ -2669,4 +2669,23 @@ describe('starting the panel with dsh', () => {
     expect(result.ok).toBe(false)
     expect(service.startupStart()).toBeTruthy()
   })
+})
+
+it('suggests the full first external IPv4 and degrades safely without interfaces', () => {
+  const interfaces = vi.spyOn(os, 'networkInterfaces')
+  try {
+    const entry = { family: 'IPv4' as const, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null }
+    interfaces.mockReturnValue({
+      lo: [{ ...entry, internal: true, address: '127.0.0.1' }],
+      eth0: [{ ...entry, internal: false, address: '192.168.1.201' }],
+    })
+    expect(detectLanAddress()).toBe('192.168.1.201')
+    interfaces.mockReturnValue({})
+    expect(detectLanAddress()).toBeNull()
+    interfaces.mockImplementation(() => { throw new Error('unavailable') })
+    expect(detectLanAddress()).toBeNull()
+  }
+  finally {
+    interfaces.mockRestore()
+  }
 })

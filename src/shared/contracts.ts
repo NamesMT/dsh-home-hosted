@@ -787,6 +787,8 @@ export interface WorkspaceSummary {
 export type DshSurface = 'web' | 'desktop'
 
 export interface HomeHostedStatus {
+  /** First non-internal IPv4 on the dsh host, for the Custom bind suggestion. */
+  lanAddress?: string | null
   /** The entry id this plugin manages; the page must not assume "dsh". */
   defaultEntryId: string
   /** The surface this host runs in; absent from a host older than this field. */

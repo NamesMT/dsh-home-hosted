@@ -48,7 +48,7 @@ Open **Settings → Home Hosted** and add your servers — or just ask the agent
 ### Remote access
 
 Under **Manage dsh → Remote access**, choose **Local only**, **LAN (automatic)** or a local
-IPv4 address such as your VPN address. Enter trusted hosts one per line, then save and restart dsh.
+IPv4 address. **Custom** suggests the first non-internal IPv4 on the dsh host. Check the interface if you use a VPN. Enter trusted hosts one per line, then save and restart dsh.
 
 For a same-machine [HTTPS reverse proxy](https://github.com/NamesMT/home-hosted/blob/main/docs/REVERSE_PROXY.md),
 keep dsh local and trust the domain clients use, such as `dsh.example.com`. Include a nonstandard
