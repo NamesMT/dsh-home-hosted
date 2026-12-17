@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.12.5
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.3...v0.12.5)
+
+### 🚀 Enhancements
+
+- Configure managed dsh bind addresses and trusted hosts in settings ([4ddd887](https://github.com/NamesMT/dsh-home-hosted/commit/4ddd887))
+
+### 🩹 Fixes
+
+- Follow the panel bind address for managed dsh web entries ([a5db8c1](https://github.com/NamesMT/dsh-home-hosted/commit/a5db8c1))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.12.3
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.2...v0.12.3)
