@@ -1,6 +1,37 @@
 # Changelog
 
 
+## v0.12.3
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.2...v0.12.3)
+
+### 🔥 Performance
+
+- Share server snapshots across managed views and bound repair checks ([cf13ba5](https://github.com/NamesMT/dsh-home-hosted/commit/cf13ba5))
+
+### 🩹 Fixes
+
+- Isolate workspace responses, respect failed stops and own the harness skill path ([1bc9b43](https://github.com/NamesMT/dsh-home-hosted/commit/1bc9b43))
+- Register existing skill directories for upgrades outside the harness ([763e1a2](https://github.com/NamesMT/dsh-home-hosted/commit/763e1a2))
+- **deps:** Ship home-hosted 0.23.1 with the pinned CLI ([9a3b2c6](https://github.com/NamesMT/dsh-home-hosted/commit/9a3b2c6))
+- Sync the committed host bundle with home-hosted 0.23.1 ([eb17e4d](https://github.com/NamesMT/dsh-home-hosted/commit/eb17e4d))
+
+### 📖 Documentation
+
+- Clarify upgrade checks, approval scope and safe dsh handoff ([a20d9a1](https://github.com/NamesMT/dsh-home-hosted/commit/a20d9a1))
+
+### 📦 Build
+
+- Refresh tracked plugin bundles after workspace and agent fixes ([89931ac](https://github.com/NamesMT/dsh-home-hosted/commit/89931ac))
+
+### 🏡 Chore
+
+- Restore manual dispatch and default macOS runner after v0.12.2 ([25a1c8a](https://github.com/NamesMT/dsh-home-hosted/commit/25a1c8a))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.12.2
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.1...v0.12.2)
