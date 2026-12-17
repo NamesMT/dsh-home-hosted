@@ -1161,13 +1161,14 @@ export class HomeHostedService extends Service {
   private async syncDshSkill(): Promise<void> {
     const want = this.options.settings.get().dshSkill
     const target = this.readSkills().find(entry => entry.id === 'dsh')
-    const pointsHere = target?.installedHome != null && path.resolve(target.installedHome) === path.resolve(this.options.home)
+    if (!target) return
+    const pointsHere = target.installedHome != null && path.resolve(target.installedHome) === path.resolve(this.options.home)
     // On: a copy naming this panel is already right (one naming none predates the stamp, and is
     // rewritten). Off: only a copy this panel could have written is removed.
     if (want ? pointsHere : target?.installed !== true || !(pointsHere || target.installedHome === null))
       return
     try {
-      const result = await this.runSkillsCli(want ? ['install', '--target', 'dsh'] : ['uninstall', '--target', 'dsh'])
+      const result = await this.runSkillsCli([want ? 'install' : 'uninstall', '--dir', target.root])
       this.dshSkillOutcome = {
         ok: result.ok,
         detail: result.ok ? (want ? 'installed for dsh' : 'removed from dsh') : result.output || 'the panel CLI refused',

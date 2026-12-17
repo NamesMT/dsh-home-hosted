@@ -163,11 +163,15 @@ export function useStatus(pollMs: number = STATUS_POLL_MS): StatusState {
   const [data, setData] = useState<HomeHostedStatus | null>(null)
   const [error, setError] = useState<RpcError | null>(null)
   const [loading, setLoading] = useState(true)
-  const alive = useRef(true)
+  const sequence = useRef(0)
+  const pending = useRef(false)
 
   const refresh = useCallback(async () => {
+    const request = ++sequence.current
+    pending.current = true
     const envelope = await rpc('status', {})
-    if (!alive.current) return
+    if (request !== sequence.current) return
+    pending.current = false
     if (envelope.ok) {
       setData(envelope.value)
       setError(null)
@@ -179,14 +183,34 @@ export function useStatus(pollMs: number = STATUS_POLL_MS): StatusState {
   }, [])
 
   useEffect(() => {
-    alive.current = true
     void refresh()
-    const timer = setInterval(() => { void refresh() }, pollMs)
+    const timer = setInterval(() => {
+      if (!pending.current) void refresh()
+    }, pollMs)
     return () => {
-      alive.current = false
+      sequence.current++
       clearInterval(timer)
     }
   }, [refresh, pollMs])
 
   return { data, error, loading, refresh }
+}
+
+/** A list is usable only in the workspace that answered the request. */
+export function useWorkspaceServers(workspace: string | null, revision: number) {
+  const [snapshot, setSnapshot] = useState<{ workspace: string, result: Envelope<ServerEntryView[]> } | null>(null)
+  useEffect(() => {
+    if (workspace === null) return
+    let current = true
+    void rpc('servers.list', { workspace }).then(result => {
+      if (current) setSnapshot({ workspace, result })
+    })
+    return () => { current = false }
+  }, [workspace, revision])
+  const result = snapshot?.workspace === workspace ? snapshot.result : null
+  return {
+    servers: result?.ok ? result.value : [],
+    serversError: result?.ok === false ? result.error : null,
+    loadingServers: workspace !== null && result === null,
+  }
 }

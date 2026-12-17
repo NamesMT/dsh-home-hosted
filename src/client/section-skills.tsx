@@ -16,13 +16,6 @@ import { Button, Chip, Hint, Switch } from './ui.js'
 
 type T = SectionProps['t']
 
-/** The roots, as a person recognises them. */
-const TARGET_LABEL: Record<string, string> = {
-  dsh: '~/.dsh/skills',
-  agents: '~/.agents/skills',
-  claude: '~/.claude/skills',
-}
-
 /** One target's state, in the words the page shows. */
 export function skillTargetState(t: T, target: SkillTargetView, version: string | null): string {
   if (!target.installed)
@@ -81,7 +74,7 @@ export function SkillsSettingsBody({ t, status, run, busy, updateSettings }: Pic
       {targets.map(target => (
         <div className="hh-field-block" key={target.id}>
           <Chip tone={target.installed ? 'ok' : 'idle'}>
-            {`${TARGET_LABEL[target.id] ?? target.root} — ${skillTargetState(t, target, state?.version ?? null)}`}
+            {`${target.root} — ${skillTargetState(t, target, state?.version ?? null)}`}
           </Chip>
         </div>
       ))}

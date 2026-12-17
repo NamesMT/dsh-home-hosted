@@ -1327,7 +1327,7 @@ console.error('the panel state root is unreadable'); process.exit(1)
     const { service, settings, cliCalls } = await harness()
     await service.ensureDshSkill()
     const install = cliCalls.map(call => call.args).find(args => args.includes('skills'))
-    expect(install).toEqual(expect.arrayContaining(['install', '--target', 'dsh', '--home']))
+    expect(install).toEqual(expect.arrayContaining(['install', '--dir', path.join(cliCalls.find(call => call.args.includes('skills'))!.env.DSH_HOME!, 'skills'), '--home']))
     const env = cliCalls.find(call => call.args.includes('skills'))!.env
     const homeDir = (service as unknown as { options: { homeDir: string } }).options.homeDir
     expect(env.DSH_HOME).toBe(path.join(homeDir, '.dsh'))
@@ -1342,7 +1342,7 @@ console.error('the panel state root is unreadable'); process.exit(1)
 
     settings.update({ dshSkill: false })
     await service.ensureDshSkill()
-    expect(cliCalls.map(call => call.args).find(args => args.includes('skills'))).toEqual(expect.arrayContaining(['uninstall', '--target', 'dsh']))
+    expect(cliCalls.map(call => call.args).find(args => args.includes('skills'))).toEqual(expect.arrayContaining(['uninstall', '--dir', path.join(homeDir, '.dsh', 'skills')]))
   })
 
   it('runs an agent\'s CLI command against the managed root unless it names another', async () => {

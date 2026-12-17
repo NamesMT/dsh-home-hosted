@@ -27,6 +27,7 @@ function harness(options: {
   enabled?: boolean
   sandbox?: string | null
   approval?: (reason: string) => string
+  stopOk?: boolean
   api?: (method: string, path: string, body: unknown) => Promise<unknown>
 } = {}) {
   const scratch = tempDir()
@@ -76,6 +77,7 @@ function harness(options: {
     },
     call: async (endpoint: RpcEndpoint) => {
       calls.push(endpoint)
+      if (endpoint === 'panel.stop') return { ok: options.stopOk ?? true, detail: 'stop result' }
       return endpoint === 'status' ? { panel: { token: 'stale' } } : { endpoint }
     },
   }
@@ -149,14 +151,14 @@ describe('planApi', () => {
     expect(planApi('POST', '/api/servers/web/restart', FACTS)).toEqual({ kind: 'lifecycle' })
     expect(planApi('POST', '/api/jobs/nightly/run', FACTS)).toEqual({ kind: 'lifecycle' })
     expect(planApi('PATCH', '/api/servers/web', FACTS)).toEqual({ kind: 'config' })
-    expect(planApi('DELETE', '/api/servers/web?workspace=staging', FACTS)).toEqual({ kind: 'config' })
+    expect(planApi('DELETE', '/api/servers/web?workspace=staging', FACTS)).toMatchObject({ kind: 'config', always: expect.any(String) })
     expect(planApi('PATCH', '/api/settings', FACTS)).toEqual({ kind: 'maintenance' })
   })
 
   it('never removes the harness entry, and always asks before stopping it', () => {
     expect(planApi('DELETE', '/api/servers/dsh', FACTS).kind).toBe('refuse')
     expect(planApi('POST', '/api/servers/dsh/stop?workspace=default', FACTS)).toMatchObject({ kind: 'lifecycle', always: expect.any(String) })
-    expect(planApi('DELETE', '/api/servers/dsh?workspace=staging', FACTS)).toEqual({ kind: 'config' })
+    expect(planApi('DELETE', '/api/servers/dsh?workspace=staging', FACTS)).toMatchObject({ kind: 'config', always: expect.stringContaining('removes') })
   })
 })
 
@@ -197,6 +199,22 @@ describe('the agent tools', () => {
     await h.run('cli', { args: ['restart'] })
     expect(h.calls).toEqual(['panel.stop', 'panel.start'])
     expect(h.cli).toEqual([])
+  })
+
+  it('returns a refused stop and does not restart over it', async () => {
+    const h = harness({ sandbox: 'danger-full-access', stopOk: false })
+    expect(JSON.parse(await h.run('cli', { args: ['restart'] }))).toEqual({ ok: false, detail: 'stop result' })
+    expect(h.calls).toEqual(['panel.stop'])
+  })
+
+  it('uses the credential-free status output and scopes flags to the panel command', async () => {
+    const h = harness()
+    await h.run('cli', { args: ['status'] })
+    expect(h.cli[0]?.args).toEqual(['status', '--json'])
+    expect(planCli(['add', 'web', '--', 'node', '--help'], FACTS).verdict.kind).toBe('config')
+    expect(planApi('GET', 'https://example.org/api/state', FACTS).kind).toBe('refuse')
+    expect(planApi('GET', '/api/%zz', FACTS).kind).toBe('refuse')
+    expect(planApi('POST', '/api/backups/restore?confirm=true', FACTS)).toMatchObject({ always: expect.any(String) })
   })
 
   it('passes stdin through, and withholds panel secrets from the output', async () => {

@@ -16,7 +16,7 @@ import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
 import type { AgentToolName, ApprovalClass, HomeHostedStatus } from './shared/contracts.js'
-import { AGENT_TOOL_NAMES } from './shared/contracts.js'
+import { AGENT_TOOL_NAMES, isRecord } from './shared/contracts.js'
 import type { HomeHostedService } from './service.js'
 import type { SettingsStore } from './settings.js'
 import { flagValue } from './util/args.js'
@@ -104,7 +104,9 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   if (args.length === 0)
     return { verdict: { kind: 'refuse', reason: 'args is empty — e.g. ["ls"], ["status"], ["start", "web"]' } }
   const [command, second, third] = positionals(args)
-  const has = (flag: string): boolean => args.includes(flag)
+  const separator = args.indexOf('--')
+  const flags = separator < 0 ? args : args.slice(0, separator)
+  const has = (flag: string): boolean => flags.includes(flag)
   if (command === undefined || has('--help') || has('-h') || command === 'help' || command === 'version' || has('--version'))
     return { verdict: { kind: 'read' } }
   if (has('--follow') || has('-f'))
@@ -131,7 +133,7 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
       return foreign === null ? { verdict: { kind: 'lifecycle' }, panel: 'start' } : change('lifecycle')
     case 'down':
       return foreign === null
-        ? { verdict: { kind: 'lifecycle', always: 'it stops the whole panel and every server it supervises' }, panel: 'stop' }
+        ? { verdict: { kind: 'lifecycle', always: 'it stops the panel and its non-persistent servers' }, panel: 'stop' }
         : change('lifecycle', 'it stops a whole panel')
     case 'restart':
       if (second === undefined) {
@@ -218,10 +220,18 @@ export function planApi(method: string, apiPath: string, facts: Facts): Verdict 
   const verb = method.toUpperCase()
   if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(verb))
     return { kind: 'refuse', reason: 'method must be GET, POST, PUT, PATCH or DELETE' }
+  if (!apiPath.startsWith('/api/') || /[\\#\r\n\t]/.test(apiPath))
+    return { kind: 'refuse', reason: 'Use a panel-relative /api/ path with an optional query.' }
   const url = new URL(apiPath, 'http://panel')
-  const pathname = url.pathname
-  if (!pathname.startsWith('/api/') || apiPath.startsWith('//'))
-    return { kind: 'refuse', reason: 'path must start with /api/ — the panel documents every route at /openapi/spec.json' }
+  let pathname: string
+  try {
+    pathname = decodeURIComponent(url.pathname)
+  }
+  catch {
+    return { kind: 'refuse', reason: 'Invalid path encoding.' }
+  }
+  if (!pathname.startsWith('/api/') || url.searchParams.getAll('workspace').length > 1)
+    return { kind: 'refuse', reason: 'Choose one workspace and a route under /api/.' }
   if (pathname === '/api/mcp')
     return { kind: 'refuse', reason: '/api/mcp is for MCP clients; call the route a tool would call instead' }
   if (verb === 'GET')
@@ -232,7 +242,12 @@ export function planApi(method: string, apiPath: string, facts: Facts): Verdict 
   const harness = harnessPath.test(pathname) && (workspace === null || workspace === '' || workspace === 'default')
   if (harness && verb === 'DELETE')
     return { kind: 'refuse', reason: `"${facts.entryId}" is the dsh harness running this session; it is not removed from here` }
-  const always = harness ? HARNESS_WARNING(facts.entryId) : undefined
+  const always = harness ? HARNESS_WARNING(facts.entryId)
+    : verb === 'DELETE' && /^\/api\/(servers|jobs|workspaces)\/[^/]+\/?$/.test(pathname)
+      ? 'it removes a server, job or workspace'
+      : pathname === '/api/backups/restore' && url.searchParams.get('confirm') === 'true'
+        ? 'a restore overwrites the panel state'
+        : undefined
   const kind: ApprovalClass = LIFECYCLE_API.some(pattern => pattern.test(pathname)) && verb === (pathname.startsWith('/api/logs/') ? 'DELETE' : 'POST')
     ? 'lifecycle'
     : CONFIG_API.some(pattern => pattern.test(pathname)) ? 'config' : 'maintenance'
@@ -291,8 +306,8 @@ async function tokenStale(service: HomeHostedService, error: unknown): Promise<b
 }
 
 const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
-  cli: 'Run a home-hosted CLI command against the panel this plugin manages; the home-hosted skill lists them. Pass the words after the program, e.g. ["ls"], ["start","web"], ["logs","web","--lines","100"], ["add","api","--port","8080","--cwd","/abs/dir","--","node","server.js"], ["edit","api","--set","env.NODE_ENV=production"], ["rm","api","--yes"]. Add "--json" to read the answer as data. Use this rather than running the CLI from a shell: it runs outside the sandbox, and asks the user before a change unless they auto-approved it.',
-  api: 'Call the managed panel\'s HTTP API with this plugin\'s token, for what the CLI does not offer (settings, DDNS, notifications, the proxy). Routes are documented at GET /api/meta and /openapi/spec.json. Reads run at once; a change asks the user unless auto-approved.',
+  cli: 'Manage servers and jobs through the host. Pass command words, e.g. ["ls"], ["show","web"], ["logs","web","--lines","100"]. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
+  api: 'Call the managed panel with its enrolled credential. Read /api/meta first. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
 }
 
 const TOOL_PARAMETERS: Record<AgentToolName, ParameterSchemaSpec> = {
@@ -347,18 +362,27 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
   try {
     if (plan.panel !== undefined) {
       // The panel itself goes through whoever supervises it (a boot entry, else the CLI).
-      if (plan.panel !== 'start')
-        await service.call('panel.stop', {})
-      const result = plan.panel === 'stop' ? { stopped: true } : await service.call('panel.start', {})
+      if (plan.panel !== 'start') {
+        const stopped = await service.call('panel.stop', {})
+        if (!isRecord(stopped) || stopped.ok !== true)
+          return redactSecrets(JSON.stringify(stopped ?? { ok: false, detail: 'No stop result' }))
+        if (plan.panel === 'stop')
+          return redactSecrets(JSON.stringify(stopped))
+      }
+      const result = await service.call('panel.start', {})
       return redactSecrets(JSON.stringify(redactForAgent(result)))
     }
-    const result = await service.runCli(args as string[], stdin)
+    // The human status table can include the initial secret. JSON omits it.
+    const words = args as string[]
+    const safeArgs = positionals(words)[0] === 'status' && !words.includes('--json')
+      ? [...words, '--json'] : words
+    const result = await service.runCli(safeArgs, stdin)
     const output = [result.stdout.trimEnd(), result.stderr.trimEnd(), result.error ?? ''].filter(part => part.length > 0).join('\n')
     const status = result.timedOut ? 'timed out' : `exit ${String(result.code)}`
-    return redactSecrets(`${status}\n${tail(output)}`.trimEnd())
+    return `${status}\n${tail(redactSecrets(output))}`.trimEnd()
   }
   catch (error) {
-    return `failed: ${messageOf(error)}`
+    return `failed: ${redactSecrets(messageOf(error))}`
   }
 }
 
@@ -372,20 +396,20 @@ async function runApiTool(ctx: Context, exec: unknown, service: HomeHostedServic
   if (denied !== null)
     return denied
 
-  const call = async (): Promise<string> => redactSecrets(tail(JSON.stringify(redactForAgent(await service.apiRequest(method, apiPath, input.body))) ?? 'null'))
+  const call = async (): Promise<string> => tail(redactSecrets(JSON.stringify(redactForAgent(await service.apiRequest(method, apiPath, input.body))) ?? 'null'))
   try {
     return await call()
   }
   catch (error) {
     if (!settings.get().reclaimToken || !(await tokenStale(service, error)))
-      return `failed: ${messageOf(error)}`
+      return `failed: ${redactSecrets(messageOf(error))}`
     // One repair of this plugin's own credential, one retry, behind the approval already given.
     try {
       await service.call('panel.reclaimToken', {})
       return await call()
     }
     catch (retryError) {
-      return `failed: ${messageOf(retryError)}`
+      return `failed: ${redactSecrets(messageOf(retryError))}`
     }
   }
 }

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Envelope, RpcError, ServerEntryView, UiStyle } from '../shared/contracts.js'
-import { rpc, rpcSettingsUpdate, useStatus } from './api.js'
+import { useCallback, useEffect, useState } from 'react'
+import type { Envelope, RpcError, UiStyle } from '../shared/contracts.js'
+import { rpc, rpcSettingsUpdate, useStatus, useWorkspaceServers } from './api.js'
 import type { TranslateFn } from './context.js'
 import { IconHouse, IconRefresh } from './icons.js'
 import { resolveTranslator } from './locales.js'
@@ -59,37 +59,11 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
   // Which workspace the page lists. `null` means "follow the plugin's managed
   // one", so a person who never picked stays in step with the setting.
   const [viewing, setViewing] = useState<string | null>(null)
-  const [servers, setServers] = useState<ServerEntryView[]>([])
-  const [serversError, setServersError] = useState<RpcError | null>(null)
   // Bumped after every mutation: `status` is the managed workspace's snapshot,
   // while the list below it is whatever workspace the person picked.
   const [serversVersion, setServersVersion] = useState(0)
-  const loadedWorkspace = useRef<string | null>(null)
-
   const activeWorkspace = viewing ?? data?.workspace ?? null
-
-  const loadServers = useCallback(async (workspace: string): Promise<void> => {
-    const envelope = await rpc('servers.list', { workspace })
-    if (envelope.ok) {
-      setServers(envelope.value as ServerEntryView[])
-      setServersError(null)
-    }
-    else {
-      setServersError(envelope.error)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (activeWorkspace === null) return
-    // Never show one workspace's entries under another workspace's heading while
-    // the new list is in flight.
-    if (loadedWorkspace.current !== activeWorkspace) {
-      loadedWorkspace.current = activeWorkspace
-      setServers([])
-      setServersError(null)
-    }
-    void loadServers(activeWorkspace)
-  }, [activeWorkspace, serversVersion, loadServers])
+  const { servers, serversError, loadingServers } = useWorkspaceServers(activeWorkspace, serversVersion)
 
   const run = useCallback<Runner>((key, call) => {
     setBusy(key)
@@ -109,9 +83,9 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
         return { ok: false, error }
       }
       finally {
-        setBusy(null)
         await refresh()
         setServersVersion(version => version + 1)
+        setBusy(null)
       }
     })()
   }, [refresh])
@@ -204,12 +178,9 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
         viewing={viewedWorkspace}
         onView={setViewing}
       />
-      <ServersSection
-        {...sectionProps}
-        workspace={viewedWorkspace}
-        servers={servers}
-        serversError={serversError}
-      />
+      {loadingServers
+        ? <Hint>{t('loading')}</Hint>
+        : <ServersSection {...sectionProps} workspace={viewedWorkspace} servers={servers} serversError={serversError} />}
     </div>
   )
 }
