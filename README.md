@@ -55,6 +55,10 @@ keep dsh local and trust the domain clients use, such as `dsh.example.com`. Incl
 port if needed. Configure the proxy separately in home-hosted and connect from **Remote connection**
 in dsh. Keep authentication enabled. Trusted hosts alone do not restrict who can connect.
 
+On Linux, the web plugin skips network lookups in Node diagnostic reports while loaded.
+This prevents slow reverse DNS from freezing dsh when it opens a workspace. It leaves
+ordinary DNS, server bindings and child process settings unchanged.
+
 ### After an upgrade
 
 Check the running panel version under **Panel → Details**. If the LAN dialog still mentions a

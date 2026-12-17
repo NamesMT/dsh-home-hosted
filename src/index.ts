@@ -18,6 +18,7 @@ import { SettingsStore } from './settings.js'
 import { registerAgentTools } from './tools.js'
 import { ensureDir } from './util/fsx.js'
 import { pluginStateDir, resolveHomeHostedHome } from './util/paths.js'
+import { excludeReportNetwork } from './util/report-network.js'
 import { readSurface } from './util/surface.js'
 
 export const name = 'dsh-home-hosted'
@@ -36,6 +37,10 @@ export const inject: string[] = []
 const START_WITH_DSH_DELAY_MS = 2500
 
 export function apply(ctx: Context, config?: ConfigShape): void {
+  const surface = readSurface(ctx)
+  ctx.effect(() => excludeReportNetwork(process.platform, surface, process.report as { excludeNetwork?: boolean }),
+    'dsh-home-hosted: avoid synchronous DNS during Linux session startup')
+
   const resolved: ConfigShape = {
     stateDir: config?.stateDir,
     homeHostedCommand: config?.homeHostedCommand,
@@ -58,7 +63,7 @@ export function apply(ctx: Context, config?: ConfigShape): void {
     homeHostedCommand: resolved.homeHostedCommand,
     defaultEntryId: resolved.defaultEntryId,
     instanceRoots: resolved.instanceRoots,
-    surface: readSurface(ctx),
+    surface,
     settings,
   })
 
