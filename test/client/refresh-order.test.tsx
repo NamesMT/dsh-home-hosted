@@ -13,7 +13,9 @@ afterEach(() => {
 
 function pendingReads() {
   const reads: Array<(value: unknown) => void> = []
-  vi.stubGlobal('fetch', () => new Promise<Response>(resolve => {
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise<Response>(resolve => {
+    const { endpoint, payload } = JSON.parse(String(init.body))
+    if (endpoint === 'servers.list') expect(payload.workspace).toBe(reads.length === 0 ? 'one' : 'two')
     reads.push(value => resolve(new Response(JSON.stringify({ result: { ok: true, value } }))))
   }))
   root = createRoot(host)

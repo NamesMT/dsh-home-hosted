@@ -1356,8 +1356,11 @@ export class HomeHostedService extends Service {
   }
 
   async entriesStatus(): Promise<ManagedEntryStatus[]> {
+    return this.describeEntries(await this.liveEntries())
+  }
+
+  private describeEntries(live: Map<string, LiveEntry>): ManagedEntryStatus[] {
     const settings = this.options.settings.get()
-    const live = await this.liveEntries()
     const snapshots = this.snapshots()
     const ids = new Set<string>([this.options.defaultEntryId, ...settings.entries.map(entry => entry.id)])
     return [...ids].map((id) => {
@@ -2215,13 +2218,15 @@ export class HomeHostedService extends Service {
     // so sharing it would mean this repair never gets a turn.
     if (now - this.commandRepairAt < ENTRY_RECOVERY_INTERVAL_MS)
       return
+    this.commandRepairAt = now
+    if (this.snapshots()[id] === undefined)
+      return
     const live = (await this.liveEntries()).get(id)?.config ?? null
-    if (live === null || this.snapshots()[id] === undefined || !needsLauncherRepair(live))
+    if (live === null || !needsLauncherRepair(live))
       return
     const repair = await this.dshCommandRepair(live)
     if (repair === null)
       return
-    this.commandRepairAt = now
     try {
       await this.writeOwned({ ...this.options.settings.intentFor(id), autostart: true })
     }
@@ -2291,6 +2296,9 @@ export class HomeHostedService extends Service {
         ? `${cliDetail}; the running panel is ${panelVersion}`
         : cliDetail,
     }
+    // Finish repairs first so the list and managed entry describe the same generation.
+    await this.ensureManagedEntry()
+    await this.repairManagedCommand()
     let servers: ServerEntryView[] = []
     let lastError: string | null = null
     if (client !== null) {
@@ -2301,9 +2309,9 @@ export class HomeHostedService extends Service {
         lastError = error instanceof Error ? error.message : String(error)
       }
     }
-    else {
+    if (client === null || lastError !== null) {
       if (panel.reachable)
-        lastError = clientError ?? panel.detail
+        lastError ??= clientError ?? panel.detail
       // No client: the workspace's own file is still the best available truth,
       // and it is what the `source: 'file'` counts are read from.
       const read = this.fileServers(this.options.home, this.managedWorkspace())
@@ -2329,11 +2337,7 @@ export class HomeHostedService extends Service {
       bootUnitName: bootUnitName(this.options.stateDir),
       instances: await this.instances(refresh),
       boot: await this.bootStatus(),
-      // A deleted managed entry is put back here as well as at startup: whoever
-      // deleted it is looking at the page that reports it missing.
-      entries: await this.ensureManagedEntry()
-        .then(async () => await this.repairManagedCommand())
-        .then(async () => await this.entriesStatus()),
+      entries: this.describeEntries(new Map(servers.map(view => [view.id, { view, config: view.config }]))),
       servers,
       settings: this.options.settings.get(),
       cli,

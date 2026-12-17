@@ -601,6 +601,7 @@ describe('home-hosted service', () => {
     const status = await service.status()
     expect(status.panel.reachable).toBe(true)
     expect(status.panel.writeVia).toBe('api')
+    expect(status.entries[0]?.live).toBe(status.servers[0])
     expect(status.entries[0]?.drift).toEqual(['autostart', 'onPortConflict', 'persistent', 'stop.killPortHolders'])
 
     const entries = await service.call('entries.apply', {
@@ -2347,6 +2348,7 @@ describe('a managed entry someone deleted', () => {
 
     const status = await service.status()
 
+    expect(status.servers.map(server => server.id)).toContain('dsh')
     expect(status.entries.find(entry => entry.intent.id === 'dsh')?.exists).toBe(true)
     expect(panel.servers.map(entry => entry.id)).toEqual(['dsh'])
   })

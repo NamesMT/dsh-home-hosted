@@ -63,7 +63,8 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
   // while the list below it is whatever workspace the person picked.
   const [serversVersion, setServersVersion] = useState(0)
   const activeWorkspace = viewing ?? data?.workspace ?? null
-  const { servers, serversError, loadingServers } = useWorkspaceServers(activeWorkspace, serversVersion)
+  const managed = activeWorkspace === data?.workspace
+  const { servers, serversError, loadingServers } = useWorkspaceServers(managed ? null : activeWorkspace, serversVersion)
 
   const run = useCallback<Runner>((key, call) => {
     setBusy(key)
@@ -180,7 +181,7 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
       />
       {loadingServers
         ? <Hint>{t('loading')}</Hint>
-        : <ServersSection {...sectionProps} workspace={viewedWorkspace} servers={servers} serversError={serversError} />}
+        : <ServersSection {...sectionProps} workspace={viewedWorkspace} servers={managed ? data.servers : servers} serversError={serversError} />}
     </div>
   )
 }

@@ -149,6 +149,7 @@ function OneLine({ text }: { text: string }) {
 
 export function ServersSection({ t, status, run, busy, uiStyle, workspace, servers, serversError }: ServersSectionProps) {
   const offline = !status.panel.reachable || busy !== null
+  const unavailable = serversError !== null || (workspace === status.workspace && Boolean(status.lastError))
   // The intent belongs to the managed workspace only: a same-named entry in
   // another workspace is a different server, so it must not inherit its badge.
   const intents = new Map<string, EntryIntent>(
@@ -240,7 +241,7 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
     <Section
       icon={<IconLayers />}
       title={t('serversTitle')}
-      action={<Chip>{serversRunning(servers, t)}</Chip>}
+      action={unavailable ? null : <Chip>{serversRunning(servers, t)}</Chip>}
     >
       <Hint>
         {`${t('serversWorkspace')} `}
@@ -312,7 +313,7 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
       {freeNoteText === null ? null : <Hint>{freeNoteText}</Hint>}
 
       {servers.length === 0
-        ? <Hint>{t('serversEmpty')}</Hint>
+        ? unavailable ? null : <Hint>{t('serversEmpty')}</Hint>
         : (
             <div className={uiStyle === 'detailed' ? 'hh-cards' : 'hh-list'}>
               {servers.map((server) => {

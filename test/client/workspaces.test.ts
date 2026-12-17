@@ -235,9 +235,11 @@ describe('every servers call carries its workspace', () => {
     for (const call of calls) expect(call[1]).toContain('Payload(workspace')
   })
 
-  it('lists the picked workspace rather than the status snapshot', () => {
+  it('only reuses the managed snapshot in its own workspace', () => {
     const source = readFileSync('src/client/page.tsx', 'utf8')
-    expect(source).toMatch(/rpc\('servers\.list',\s*\{\s*workspace\s*\}\)/)
+    expect(source).toContain('activeWorkspace === data?.workspace')
+    expect(source).toContain('useWorkspaceServers(managed ? null : activeWorkspace,')
+    expect(source).toContain('servers={managed ? data.servers : servers}')
   })
 })
 
