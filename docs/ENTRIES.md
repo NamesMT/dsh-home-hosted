@@ -57,9 +57,11 @@ instead would leave an entry nobody manages. The state that must never happen is
 toggle on with no entry behind it, which is why the entry is recreated from the intent while the
 switch is on.
 
-The generated entry always binds loopback (`bind: 'local'`, `--host 127.0.0.1`): `dsh` rejects
-`--host 0.0.0.0` as a usage error, so repeating a running harness's network bind would produce an
-entry that can never start.
+Generated entries default to **Local**. Set **Bind** in the panel and restart dsh to apply it.
+`--host {displayHost}` uses loopback for Local, the detected LAN IPv4 address for LAN, or the
+specific IP you select. dsh rejects wildcard addresses. On a multi-interface host, choose the
+IP you want. The plugin updates its original loopback arguments on managed entries and preserves
+adopted or customized arguments.
 
 ## The page's editor covers the common fields on purpose
 

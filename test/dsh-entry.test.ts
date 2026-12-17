@@ -86,8 +86,9 @@ describe('generated dsh entry', () => {
     expect(entry.args!.slice(1)).toEqual([
       'web',
       '--port', '{port}',
-      '--host', '127.0.0.1',
+      '--host', '{displayHost}',
       '--no-open',
+      '--trusted-host', '{displayHost}:{port}',
       '--trusted-host', 'localhost:{port}',
     ])
     expect(entry.bind).toBe('local')
@@ -115,19 +116,42 @@ describe('generated dsh entry', () => {
       launcherPath,
       '--profile', 'work',
       '--port', '{port}',
-      '--host', '127.0.0.1',
+      '--host', '{displayHost}',
       '--no-open',
+      '--trusted-host', '{displayHost}:{port}',
       '--trusted-host', 'localhost:{port}',
     ])
     // No known port: app flags are dropped, the app argument is not.
     expect(buildDshEntry(facts({ launcherPath, port: null })).args).toEqual([launcherPath, 'web'])
   })
 
-  it('never asks dsh to bind beyond loopback, which its CLI refuses', () => {
+  it('uses a concrete interface even for a LAN bind', () => {
     const entry = buildDshEntry(facts({ launcherPath: '/home/me/.dsh/dsh-home-hosted/bin/dsh.mjs' }))
     expect(entry.args).not.toContain('0.0.0.0')
     expect(entry.args).not.toContain('{host}')
     expect(entry.args).not.toContain('{lanIp}:{port}')
+  })
+})
+
+describe('upgrading the generated bind arguments', () => {
+  const old = ['--port', '{port}', '--host', '127.0.0.1', '--no-open', '--trusted-host', 'localhost:{port}']
+  const owned = { ownedCommand: true }
+
+  it('repairs a managed launcher without resolving dsh and only writes once', () => {
+    const prefix = [path.resolve('dsh.mjs'), 'web']
+    const row = { command: process.execPath, args: [...prefix, ...old] }
+    const patch = launcherRepair(row, null, owned)
+    expect(patch?.args).toEqual([...prefix, '--port', '{port}', '--host', '{displayHost}', '--no-open',
+      '--trusted-host', '{displayHost}:{port}', '--trusted-host', 'localhost:{port}'])
+    expect(launcherRepair({ ...row, ...patch }, null, owned)).toBeNull()
+    expect(launcherRepair(row, null)).toBeNull()
+  })
+
+  it('keeps a bare command and profile, and leaves customized arguments alone', () => {
+    const row = { command: 'dsh', args: ['--profile', 'work', ...old] }
+    expect(launcherRepair(row, null, owned)?.args.slice(0, 2)).toEqual(['--profile', 'work'])
+    for (const args of [[...row.args, '--tls-cert', 'cert'], ['web', ...old.slice(0, -1), 'custom:{port}'], ['web', ...old.map(a => a === '127.0.0.1' ? '10.0.0.2' : a)]])
+      expect(launcherRepair({ command: 'dsh', args }, null, owned)).toBeNull()
   })
 })
 
@@ -407,7 +431,7 @@ describe('repairing an entry that boots a clone directly', () => {
       launcherPath: '/state/bin/dsh.mjs',
     }))
     expect(generated.command).toBe('dsh')
-    expect(generated.args).toEqual(['web', '--port', '{port}', '--host', '127.0.0.1', '--no-open', '--trusted-host', 'localhost:{port}'])
+    expect(generated.args).toEqual(['web', '--port', '{port}', '--host', '{displayHost}', '--no-open', '--trusted-host', '{displayHost}:{port}', '--trusted-host', 'localhost:{port}'])
     expect(generated.cwd).toBe(project)
   })
 

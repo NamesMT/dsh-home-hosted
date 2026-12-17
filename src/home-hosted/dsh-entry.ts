@@ -1,14 +1,9 @@
 /**
  * The server entry that represents the running harness.
  *
- * An existing entry is never rewritten: this plugin only owns `autostart`,
- * `onPortConflict` and `stop.killPortHolders`. A generated entry (only used when
- * there is none) mirrors how this process was actually launched where that is
- * knowable, and otherwise falls back to the `dsh web` app arguments.
- *
- * The generated entry binds loopback only: `dsh` refuses `--host 0.0.0.0`, so a
- * running harness configured to bind the network cannot boot through an entry
- * that repeats its host.
+ * Generated entries default to local. Follow the panel's concrete display address
+ * because dsh refuses wildcard listeners. Only migrate the original argument
+ * template on rows the plugin created.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -441,7 +436,38 @@ function argsWithoutScript(config: { args?: string[] }, storedBare: boolean, pin
   return script === -1 ? args : args.filter((_, index) => index !== script)
 }
 
+const legacyWebArgs = ['--port', '{port}', '--host', '127.0.0.1', '--no-open', '--trusted-host', 'localhost:{port}']
+const webArgs = [
+  '--port', '{port}',
+  '--host', '{displayHost}',
+  '--no-open',
+  '--trusted-host', '{displayHost}:{port}',
+  '--trusted-host', 'localhost:{port}',
+]
+
+function hasLegacyWebArgs(args: string[]): boolean {
+  const prefix = args.slice(0, -legacyWebArgs.length)
+  if (prefix[0] && path.isAbsolute(prefix[0]))
+    prefix.shift()
+  const generated = (prefix.length === 1 && prefix[0] === 'web')
+    || (prefix.length === 2 && prefix[0] === '--profile')
+  return generated && legacyWebArgs.every((arg, i) => args[args.length - legacyWebArgs.length + i] === arg)
+}
+
 export function launcherRepair(
+  config: { command?: string, args?: string[] },
+  launch: DshLaunch | null,
+  options: LauncherRepairOptions & { projectDir?: string | null } = {},
+): { command: string, args: string[], cwd?: string } | null {
+  const repair = repairExecutable(config, launch, options)
+  const command = repair?.command ?? config.command
+  const args = repair?.args ?? config.args
+  if (!options.ownedCommand || !command || !args || !hasLegacyWebArgs(args))
+    return repair
+  return { ...repair, command, args: [...args.slice(0, -legacyWebArgs.length), ...webArgs] }
+}
+
+function repairExecutable(
   config: { command?: string, args?: string[] },
   launch: DshLaunch | null,
   options: LauncherRepairOptions & { projectDir?: string | null } = {},
@@ -488,16 +514,7 @@ export function buildDshEntry(facts: DshFacts): ServerEntry {
   const launch = facts.launch
   const profile = facts.profile === null || facts.profile === undefined ? 'web' : facts.profile
 
-  const appArgs: string[] = []
-  if (facts.port !== null) {
-    appArgs.push(
-      '--port', '{port}',
-      '--host', '127.0.0.1',
-      '--no-open',
-      '--trusted-host', `localhost:{port}`,
-    )
-  }
-
+  const appArgs = facts.port === null ? [] : webArgs
   const launcherArgs = profile === 'web' ? ['web'] : ['--profile', profile]
   // A project that declares dsh gets its own copy by name: home-hosted resolves
   // a bare command through the row's cwd and its own project dir before PATH, so
