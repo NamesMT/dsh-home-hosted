@@ -1,5 +1,6 @@
 import type { EntryIntent } from '../shared/contracts.js'
 import { rpc } from './api.js'
+import { DshNetwork } from './dsh-network.js'
 import { dash, formatDrift } from './format.js'
 import { IconTerminal } from './icons.js'
 import type { SectionProps } from './props.js'
@@ -21,6 +22,8 @@ export function EntriesSettingsBody({ t, status, run, busy }: SectionProps) {
   const windows = status.boot.platform === 'win32'
   const desktop = status.surface === 'desktop'
   const id = managedId(status)
+
+  const managed = entries.find(entry => entry.intent.id === id && entry.managed)?.live
 
   const setManage = (enabled: boolean): void => {
     if (enabled) {
@@ -86,6 +89,10 @@ export function EntriesSettingsBody({ t, status, run, busy }: SectionProps) {
               })}
             </div>
           )}
+      {manageDsh && !desktop && managed?.config && (
+        <DshNetwork key={JSON.stringify([status.workspace, id, managed.config.bind, managed.config.args])}
+          config={managed.config} t={t} status={status} busy={busy} run={run} />
+      )}
     </>
   )
 }

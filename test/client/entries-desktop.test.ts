@@ -116,3 +116,15 @@ describe('the Windows kill-policy warning', () => {
     expect(html).not.toContain(asMarkup(en.entriesManageWinWarning.replace('{id}', 'dsh')))
   })
 })
+
+it('shows the live network settings only for a managed web entry', () => {
+  const s = status('web')
+  const config = { id: 'dsh', bind: '10.0.0.8', args: ['web', '--trusted-host', 'dsh.example.org'] }
+  const row = { ...entryStatus, managed: true, live: { id: config.id, workspace: s.workspace, config, status: 'running', pid: 1, url: null } }
+  const html = markup({ ...s, entries: [row] })
+  expect(html).toContain(en.networkTitle)
+  expect(html).toContain('10.0.0.8')
+  expect(html).toContain('dsh.example.org')
+  expect(markup({ ...status('desktop'), entries: [row] })).not.toContain(en.networkTitle)
+  expect(markup({ ...status('web', false), entries: [row] })).not.toContain(en.networkTitle)
+})

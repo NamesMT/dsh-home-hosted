@@ -45,6 +45,16 @@ Open **Settings → Home Hosted** and add your servers — or just ask the agent
 - **Manage dsh** adds this web session to the panel. If the port is occupied by this dsh,
   choose **Restart dsh** and reconnect after the panel starts it.
 
+### Remote access
+
+Under **Manage dsh → Remote access**, choose **Local only**, **LAN (automatic)** or a local
+IPv4 address such as your VPN address. Enter trusted hosts one per line, then save and restart dsh.
+
+For a same-machine [HTTPS reverse proxy](https://github.com/NamesMT/home-hosted/blob/main/docs/REVERSE_PROXY.md),
+keep dsh local and trust the domain clients use, such as `dsh.example.com`. Include a nonstandard
+port if needed. Configure the proxy separately in home-hosted and connect from **Remote connection**
+in dsh. Keep authentication enabled. Trusted hosts alone do not restrict who can connect.
+
 ### After an upgrade
 
 Check the running panel version under **Panel → Details**. If the LAN dialog still mentions a
