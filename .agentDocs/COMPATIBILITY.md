@@ -6,12 +6,12 @@ reason.** The rules are in `AGENTS.md`; this is the reasoning and the exact pin.
 ## The version pin
 
 `dependencies['home-hosted']` in `package.json` and `EXPECTED_RANGE` in `resolve.ts` **must agree** —
-`test/resolve.test.ts` fails if they diverge, and asserts `MIN_SUPPORTED_VERSION` lies inside the
-range. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
+`test/resolve.test.ts` fails if they diverge, and checks that the minimum supported version does not exceed
+the bundled version. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
 alone makes it recommend a range the plugin is not built against.
 
-The plugin requires `home-hosted@^0.22.3` for LAN access with a custom secret. The plugin
-resolves the active profile's skills directory and passes it to `skills install --dir` or
+The plugin ships `home-hosted@^0.23.0`. Global installs remain supported from `0.22.3`.
+The plugin resolves the active profile's skills directory and passes it to `skills install --dir` or
 `skills uninstall --dir`. The panel tracks custom directories and refreshes the portable skill.
 Keep harness-specific tools and session lifecycle guidance in this plugin.
 

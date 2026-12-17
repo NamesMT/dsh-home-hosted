@@ -23,12 +23,12 @@ import type { NodeInterpreterSource } from './node-interpreter.js'
 /**
  * The range the plugin ships and is tested against. `dependencies['home-hosted']` must match.
  */
-export const EXPECTED_RANGE = '^0.22.3'
+export const EXPECTED_RANGE = '^0.23.0'
 
 /**
  * Oldest release whose API, config schema and CLI this plugin relies on.
  *
- * The pinned panel supports dsh skill targets and accepts any custom secret for LAN access.
+ * Global installs from 0.22.3 support custom LAN secrets and generic skills directories.
  */
 export const MIN_SUPPORTED_VERSION = '0.22.3'
 
