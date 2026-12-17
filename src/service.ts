@@ -21,7 +21,7 @@ import { accountOf } from './boot/index.js'
 import { isInstalledState } from './boot/common.js'
 import type { AccountInput, PasswdEntry } from './boot/index.js'
 import { findEntry, nullGroupRefusal, patchEntry, readConfig, readGlobalSettings, removeEntry as removeConfigEntry, schemaRefusal, setControl, SERVER_MERGE_KEYS, upsertEntry, writeConfig } from './home-hosted/config-file.js'
-import { DEFAULT_WORKSPACE, defaultWorkspace, installedUiRecordFile, isLegacyRoot, readWorkspaces, serversFile } from './home-hosted/layout.js'
+import { DEFAULT_WORKSPACE, defaultWorkspace, hhDir, installedUiRecordFile, isLegacyRoot, readWorkspaces, serversFile } from './home-hosted/layout.js'
 import type { RawConfig } from './home-hosted/config-file.js'
 import { buildDshEntry, detectProfile, launcherRepair, needsLauncherRepair, resolveDshLaunch } from './home-hosted/dsh-entry.js'
 import type { DshLaunch } from './home-hosted/dsh-entry.js'
@@ -1148,7 +1148,7 @@ export class HomeHostedService extends Service {
   /**
    * Keep dsh's own skill in step with the `dshSkill` setting: installed and pointing at this panel
    * while it is on, gone while it is off. Runs at startup and when the setting changes; a copy that
-   * is already right costs one file read. Once installed, the panel itself keeps it current.
+   * is registered and current needs no subprocess. Once installed, the panel itself keeps it current.
    */
   ensureDshSkill(): Promise<void> {
     const task = this.skillSync.then(() => this.syncDshSkill())
@@ -1163,9 +1163,14 @@ export class HomeHostedService extends Service {
     const target = this.readSkills().find(entry => entry.id === 'dsh')
     if (!target) return
     const pointsHere = target.installedHome != null && path.resolve(target.installedHome) === path.resolve(this.options.home)
-    // On: a copy naming this panel is already right (one naming none predates the stamp, and is
-    // rewritten). Off: only a copy this panel could have written is removed.
-    if (want ? pointsHere : target?.installed !== true || !(pointsHere || target.installedHome === null))
+    if (want && pointsHere) {
+      // Older installs used a named target. Register that existing directory once so
+      // the panel refreshes it on upgrade, even when launched outside this profile.
+      const tracked = readJson<{ dirs?: unknown }>(path.join(hhDir(this.options.home), 'agent-skills.json'))
+      if (Array.isArray(tracked?.dirs) && tracked.dirs.includes(path.resolve(target.root)))
+        return
+    }
+    if (!want && (!target.installed || (!pointsHere && target.installedHome !== null)))
       return
     try {
       const result = await this.runSkillsCli([want ? 'install' : 'uninstall', '--dir', target.root])

@@ -1327,16 +1327,21 @@ console.error('the panel state root is unreadable'); process.exit(1)
   it('installs dsh\'s own copy at startup, and removes it when the setting goes off', async () => {
     const { service, settings, cliCalls } = await harness()
     await service.ensureDshSkill()
-    const install = cliCalls.map(call => call.args).find(args => args.includes('skills'))
-    expect(install).toEqual(expect.arrayContaining(['install', '--dir', path.join(cliCalls.find(call => call.args.includes('skills'))!.env.DSH_HOME!, 'skills'), '--home']))
-    const env = cliCalls.find(call => call.args.includes('skills'))!.env
+    const { args: install, env } = cliCalls.find(call => call.args.includes('skills'))!
+    const root = path.join(env.DSH_HOME!, 'skills')
+    expect(install).toEqual(expect.arrayContaining(['install', '--dir', root, '--home']))
     const homeDir = (service as unknown as { options: { homeDir: string } }).options.homeDir
     expect(env.DSH_HOME).toBe(path.join(homeDir, '.dsh'))
 
-    // A copy that already points at this panel is left alone: one file read, no command.
+    // A legacy copy can name this panel without its root being tracked.
     const file = path.join(homeDir, '.dsh', 'skills', 'home-hosted', 'SKILL.md')
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, `---\nname: home-hosted\nmetadata:\n  version: "0.22.0"\n  home: ${JSON.stringify(service.panelHome())}\n---\n`)
+    cliCalls.length = 0
+    await service.ensureDshSkill()
+    expect(cliCalls[0]?.args).toEqual(install)
+
+    writeJsonFile(path.join(hhDir(service.panelHome()), 'agent-skills.json'), { dirs: [root] })
     cliCalls.length = 0
     await service.ensureDshSkill()
     expect(cliCalls).toEqual([])
