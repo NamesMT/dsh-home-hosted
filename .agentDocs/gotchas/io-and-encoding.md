@@ -10,8 +10,7 @@ here (deliberate, per `platform-gate.yml`), so a CRLF break would reach a user b
   slicing *generated* source is safe whatever the checkout.
 - **`.trim()` neutralizes a trailing CR**, which is why the `split('\n')` sites in `systemd.ts`,
   `xdg.ts` and `common.ts` are fine; `parsePasswd` returns `fields[5]` untrimmed but its consumer trims.
-- **A non-LF changelog breaks `scripts/release-notes.mjs`** — a CR-only file splits into one line, so
-  the anchored `^##` heading never matches (latent: CI is `ubuntu-latest`).
+- Preserve LF, CRLF and CR support in `scripts/release-notes.mjs`. An LF-only split hides section headings in CR-only files.
 - **A decode per block is wrong for a character that straddles two.** A console block or a pipe chunk
   splits mid-character, and `Buffer.toString('utf8')` substitutes U+FFFD rather than throwing. Count
   separators on the **bytes** (`0x0A` cannot occur inside a multi-byte sequence) and decode once, or

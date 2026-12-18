@@ -232,3 +232,15 @@ describe('the release gate keeps the channel and the commits in agreement', () =
     expect(fixture.gate('0.8.0').code).toBe(0)
   })
 })
+
+it('refuses an empty changelog section before publishing', () => {
+  scratch = tempDir()
+  const file = path.join(scratch.path, 'scripts', 'release-notes.mjs')
+  fs.mkdirSync(path.dirname(file))
+  fs.copyFileSync(path.join(repoRoot, 'scripts', 'release-notes.mjs'), file)
+  fs.writeFileSync(path.join(scratch.path, 'CHANGELOG.md'), '## v1.0.0\r\n \r\n## v0.9.0\r\nOld')
+  const result = spawnSync('node', [file, '1.0.0'], { encoding: 'utf8' })
+  expect(result.status).toBe(1)
+  expect(result.stdout).toBe('')
+  expect(result.stderr).toContain('empty CHANGELOG')
+})
