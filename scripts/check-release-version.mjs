@@ -41,7 +41,8 @@ if (!VERSION.test(requested)) {
  */
 function compare(left, right) {
   const split = (value) => {
-    const [core, pre = ''] = value.split('-', 2)
+    const [core, ...suffix] = value.split('-')
+    const pre = suffix.join('-')
     return { parts: core.split('.').map(Number), pre: pre.length > 0 ? pre.split('.') : [] }
   }
   const a = split(left)
@@ -64,8 +65,8 @@ function compare(left, right) {
       return 1
     if (one === two)
       continue
-    const oneNum = /^\d+$/.test(one) ? Number(one) : null
-    const twoNum = /^\d+$/.test(two) ? Number(two) : null
+    const oneNum = /^\d+$/.test(one) ? BigInt(one) : null
+    const twoNum = /^\d+$/.test(two) ? BigInt(two) : null
     if (oneNum !== null && twoNum !== null)
       return oneNum < twoNum ? -1 : 1
     if (oneNum !== null)

@@ -118,12 +118,12 @@
     "@deepseek-ai/schemastery": "^3.18.1",
     "@types/node": "^22.10.2",
     "@types/react": "~19.3.4",
-    "esbuild": "^0.24.2",
+    "esbuild": "^0.28.2",
     "happy-dom": "^20.14.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "home-hosted": "^0.23.3"

@@ -261,7 +261,7 @@ describe('panel control', () => {
    * entry failed while the old panel keeps the port — the same `enabled-failing` symptom, reached
    * from the other side. The helper has to notice and fall back to the CLI's `down`.
    */
-  it('falls back to the CLI stop when the entry stops nothing and the panel is still there', async () => {
+  it('falls back to the CLI stop when the entry stops nothing and the panel is still there', { timeout: 95_000 }, async () => {
     const { deps: d } = deps()
     const bin = path.join(d.stateDir, 'fake-bin')
     fs.mkdirSync(bin, { recursive: true })

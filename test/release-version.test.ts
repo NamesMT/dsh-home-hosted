@@ -156,6 +156,13 @@ describe('the release gate refuses a version that is not greater', () => {
     expect(fixture.gate('0.8.0').code).toBe(0)
   })
 
+  it('preserves hyphens and compares large numeric identifiers exactly', () => {
+    const fixture = repo('0.7.4-next-build.2')
+    expect(fixture.gate('0.7.4-next-build.3').code).toBe(0)
+    fixture.atCurrent('0.7.4-rc.9007199254740993')
+    expect(fixture.gate('0.7.4-rc.9007199254740992').code).toBe(1)
+  })
+
   it('orders prereleases numerically, not as text', () => {
     // `rc.10` sorts BELOW `rc.2` as a string, which refused a legitimate release. Compared
     // piece by piece, a numeric identifier is numeric — so rc.10 is greater.
