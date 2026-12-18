@@ -10,7 +10,7 @@ reason.** The rules are in `AGENTS.md`; this is the reasoning and the exact pin.
 the bundled version. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
 alone makes it recommend a range the plugin is not built against.
 
-The plugin ships `home-hosted@^0.23.2`. Global installs remain supported from `0.22.3`.
+The plugin ships `home-hosted@^0.23.3`. Global installs remain supported from `0.22.3`.
 The plugin resolves the active profile's skills directory and passes it to `skills install --dir` or
 `skills uninstall --dir`. The panel tracks custom directories and refreshes the portable skill.
 Keep harness-specific tools and session lifecycle guidance in this plugin.
