@@ -1,6 +1,20 @@
 # Changelog
 
 
+## v0.12.7
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.6...v0.12.7)
+
+### 🩹 Fixes
+
+- Preserve hyphenated prereleases and compare numeric identifiers exactly ([3cdbdc6](https://github.com/NamesMT/dsh-home-hosted/commit/3cdbdc6))
+- **release:** Validate notes before pushing the commit and tag atomically ([5e039ce](https://github.com/NamesMT/dsh-home-hosted/commit/5e039ce))
+- Refresh panel clients on restart and reduce polling I/O with home-hosted 0.24.9 ([6dda513](https://github.com/NamesMT/dsh-home-hosted/commit/6dda513))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.12.6
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.5...v0.12.6)
