@@ -22,7 +22,7 @@ import { isInstalledState } from './boot/common.js'
 import type { AccountInput, PasswdEntry } from './boot/index.js'
 import { findEntry, nullGroupRefusal, patchEntry, readConfig, readGlobalSettings, removeEntry as removeConfigEntry, schemaRefusal, setControl, SERVER_MERGE_KEYS, upsertEntry, writeConfig } from './home-hosted/config-file.js'
 import { DEFAULT_WORKSPACE, defaultWorkspace, hhDir, installedUiRecordFile, isLegacyRoot, readWorkspaces, serversFile } from './home-hosted/layout.js'
-import type { RawConfig } from './home-hosted/config-file.js'
+import type { ConfigReadResult, RawConfig } from './home-hosted/config-file.js'
 import { buildDshEntry, detectProfile, launcherRepair, needsLauncherRepair, resolveDshLaunch } from './home-hosted/dsh-entry.js'
 import type { DshLaunch } from './home-hosted/dsh-entry.js'
 import { canonicalPath, discoverInstances } from './home-hosted/instances.js'
@@ -39,7 +39,7 @@ import { launchArgv, NO_INTERPRETER_DETAIL, nodeInterpreter } from './home-hoste
 import { readSkillTarget, skillTargets } from './home-hosted/agent-skill-state.js'
 import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
 import { PanelClient, PanelError, probeToken, verifyToken } from './home-hosted/panel.js'
-import { readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
+import { type PanelRuntime, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
 import { firstRunPassword } from './home-hosted/first-run-password.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
@@ -189,7 +189,13 @@ export interface HomeHostedServiceOptions {
   bootPlatform?: NodeJS.Platform
 }
 
+function samePanel(a: PanelRuntime, b: PanelRuntime): boolean {
+  return a.url === b.url && a.pid === b.pid && a.startedAt === b.startedAt
+}
+
 interface CachedClient {
+  runtime: PanelRuntime
+  token: string
   client: PanelClient
   until: number
 }
@@ -202,7 +208,7 @@ interface LiveEntry {
 export class HomeHostedService extends Service {
   private clientCache: CachedClient | null = null
   /** The last token this service proved against a panel, so a poll does not re-probe it. */
-  private tokenProof: { url: string, token: string, until: number } | null = null
+  private tokenProof: { runtime: PanelRuntime, token: string, until: number } | null = null
   private tokenDetail = ''
   /** When a missing managed entry was last put back, so a poll cannot become a write loop. */
   private entryRecoveryAt = 0
@@ -345,13 +351,13 @@ export class HomeHostedService extends Service {
     )
   }
 
-  /** Whether a token this plugin already holds for a panel still works. */
-  private async foreignTokenWorks(home: string): Promise<boolean> {
+  /** An automatic read may use a stored token but must never mint or replace one. */
+  private storedForeignClient(home: string): PanelClient | null {
     const runtime = readRuntime(home)
-    if (runtime === null || runtime.url.length === 0)
-      return false
-    const stored = readStoredToken(this.options.stateDir, tokenSlot(home))
-    return stored !== null && await verifyToken(runtime.url, stored)
+    if (!runtime?.url)
+      return null
+    const token = readStoredToken(this.options.stateDir, tokenSlot(home))
+    return token === null ? null : new PanelClient({ baseUrl: runtime.url, token, timeoutMs: 5000 })
   }
 
   /**
@@ -396,19 +402,8 @@ export class HomeHostedService extends Service {
    * live numbers; otherwise the registry plus each workspace's config file is
    * enough to name them and count their entries.
    */
-  private async workspaceSummaries(home: string, foreign: boolean): Promise<WorkspaceSummary[]> {
-    const registry = readWorkspaces(home)
-    const fromFile: WorkspaceSummary[] = registry.workspaces.map(entry => ({
-      id: entry.id,
-      label: entry.label,
-      servers: (readConfig(home, entry.id).raw?.servers ?? []).length,
-      running: 0,
-      source: 'file',
-    }))
+  private async workspaceSummaries(home: string, client: PanelClient | null, managedCount?: number): Promise<WorkspaceSummary[]> {
     try {
-      const client = foreign
-        ? (await this.foreignTokenWorks(home) ? await this.foreignClient(home) : null)
-        : await this.tryClient()
       if (client !== null) {
         const live = await client.listWorkspaces()
         return live.map(entry => ({ id: entry.id, label: entry.label, servers: entry.serverCount, running: entry.runningCount, source: 'api' as const }))
@@ -417,7 +412,16 @@ export class HomeHostedService extends Service {
     catch {
       // The files remain the best available truth.
     }
-    return fromFile
+    const registry = readWorkspaces(home)
+    return registry.workspaces.map(entry => ({
+      id: entry.id,
+      label: entry.label,
+      servers: managedCount !== undefined && entry.id === this.managedWorkspace()
+        ? managedCount
+        : (readConfig(home, entry.id).raw?.servers ?? []).length,
+      running: 0,
+      source: 'file',
+    }))
   }
 
   /** Another panel's entries as its config holds them: live status needs its API token. */
@@ -430,11 +434,11 @@ export class HomeHostedService extends Service {
    * The page shows them with `status: 'unknown'`, which is the truth: nothing is
    * supervising them from this process's point of view.
    */
-  private fileServers(home: string, workspace: string): { servers: ServerEntryView[], error: string | null } {
+  private fileServers(home: string, workspace: string): { servers: ServerEntryView[], file: ConfigReadResult } {
     const read = readConfig(home, workspace)
     return {
       servers: (read.raw?.servers ?? []).map(entry => foreignView(entry, workspace)),
-      error: read.error,
+      file: read,
     }
   }
 
@@ -609,21 +613,18 @@ export class HomeHostedService extends Service {
   }
 
   /** Whether this exact token was already proved against this exact panel. */
-  private tokenProven(url: string, token: string): boolean {
+  private tokenProven(runtime: PanelRuntime, token: string): boolean {
     return this.tokenProof !== null && this.tokenProof.until > Date.now()
-      && this.tokenProof.url === url && this.tokenProof.token === token
+      && samePanel(this.tokenProof.runtime, runtime) && this.tokenProof.token === token
   }
 
-  private proveToken(url: string, token: string): void {
-    this.tokenProof = { url, token, until: Date.now() + 30_000 }
+  private proveToken(runtime: PanelRuntime, token: string): void {
+    this.tokenProof = { runtime, token, until: Date.now() + 30_000 }
   }
 
   async panelStatus(): Promise<PanelStatus> {
     const runtime = this.runtime()
     const stored = readStoredToken(this.options.stateDir)
-    // `present` means a credential under this plugin's own id that it does not hold; anyone else's
-    // account is not in the way, since the plugin mints under its own id.
-    const enrolledOnDisk = credentialInTheWay(this.options.home)
     // The panel is judged by whether it *answers*, never by whether its pid exists: the OS
     // recycles pids, so a live one is not an identity (home-hosted 0.7.20 fixes the same class).
     // A dead pid is only ever a fallback for something too wedged to answer, and the page
@@ -638,9 +639,9 @@ export class HomeHostedService extends Service {
     let tokenVerified = false
     if (answered) {
       if (stored === null) {
-        token = enrolledOnDisk ? 'present' : 'absent'
+        token = credentialInTheWay(this.options.home) ? 'present' : 'absent'
       }
-      else if (this.tokenProven(runtime.url, stored)) {
+      else if (this.tokenProven(runtime, stored)) {
         token = 'enrolled'
         tokenVerified = true
       }
@@ -649,7 +650,7 @@ export class HomeHostedService extends Service {
         if (probe === 'ok') {
           token = 'enrolled'
           tokenVerified = true
-          this.proveToken(runtime.url, stored)
+          this.proveToken(runtime, stored)
         }
         else if (probe === 'refused') {
           token = 'stale'
@@ -758,14 +759,17 @@ export class HomeHostedService extends Service {
         'TOKEN_RECLAIM_UNVERIFIED',
       )
     }
-    this.proveToken(runtime.url, result.token)
+    this.proveToken(runtime, result.token)
     return await this.status()
   }
 
   private async tryClient(): Promise<PanelClient | null> {
-    if (this.clientCache !== null && this.clientCache.until > Date.now())
-      return this.clientCache.client
     const runtime = this.runtime()
+    const cached = this.clientCache
+    if (runtime && cached && cached.until > Date.now() && samePanel(cached.runtime, runtime)
+      && cached.token === readStoredToken(this.options.stateDir))
+      return cached.client
+    this.clientCache = null
     if (runtime === null || !(await probePanel(runtime.url)))
       return null
 
@@ -781,8 +785,8 @@ export class HomeHostedService extends Service {
       return null
 
     const client = new PanelClient({ baseUrl: runtime.url, token: ensured.token, workspace: this.managedWorkspace() })
-    this.clientCache = { client, until: Date.now() + 30_000 }
-    this.proveToken(runtime.url, ensured.token)
+    this.clientCache = { client, runtime, token: ensured.token, until: Date.now() + 30_000 }
+    this.proveToken(runtime, ensured.token)
     return client
   }
 
@@ -2290,7 +2294,7 @@ export class HomeHostedService extends Service {
     const panel = await this.panelStatus()
     const { resolution, launcher, launcherVersion } = await this.cli()
     const cliDetail = resolution.status.detail
-    const panelVersion = this.runtime()?.version ?? null
+    const panelVersion = panel.version
     const cli = {
       ...resolution.status,
       launcherPath: launcher,
@@ -2304,6 +2308,7 @@ export class HomeHostedService extends Service {
     // Finish repairs first so the list and managed entry describe the same generation.
     await this.ensureManagedEntry()
     await this.repairManagedCommand()
+    let managedCount: number | undefined
     let servers: ServerEntryView[] = []
     let lastError: string | null = null
     if (client !== null) {
@@ -2317,16 +2322,11 @@ export class HomeHostedService extends Service {
     if (client === null || lastError !== null) {
       if (panel.reachable)
         lastError ??= clientError ?? panel.detail
-      // No client: the workspace's own file is still the best available truth,
-      // and it is what the `source: 'file'` counts are read from.
-      const read = this.fileServers(this.options.home, this.managedWorkspace())
-      servers = read.servers
-      if (read.error !== null)
-        lastError ??= read.error
-      // A config the panel would refuse to boot is reported here, from a read, so the page says
-      // so before a call is attempted. `readConfig` deliberately does not judge the stamp: it also
-      // serves foreign panels, whose entries would otherwise disappear behind one message.
-      const file = readConfig(this.options.home, this.managedWorkspace())
+      const { servers: views, file } = this.fileServers(this.options.home, this.managedWorkspace())
+      servers = views
+      managedCount = views.length
+      lastError ??= file.error
+      // Report schema drift here without hiding entries on other panels.
       lastError ??= schemaRefusal(file.raw?.meta, `servers.config.json in ${this.managedWorkspace()}`, !file.exists)
     }
 
@@ -2335,7 +2335,7 @@ export class HomeHostedService extends Service {
       lanAddress: detectLanAddress(),
       surface: this.options.surface ?? 'web',
       workspace: this.managedWorkspace(),
-      workspaces: await this.workspaceSummaries(this.options.home, false).catch(() => []),
+      workspaces: await this.workspaceSummaries(this.options.home, client, managedCount).catch(() => []),
       legacyRoot: isLegacyRoot(this.options.home),
       panel,
       panelRoot: this.options.home,
@@ -2418,7 +2418,11 @@ export class HomeHostedService extends Service {
 
       case 'workspaces.list': {
         const target = await this.targetHome(input.home)
-        return await this.workspaceSummaries(target.home, target.foreign)
+        if (target.foreign) {
+          this.mechanismFor(endpoint, input.via)
+          return await this.workspaceSummaries(target.home, input.via === 'file' ? null : this.storedForeignClient(target.home))
+        }
+        return await this.workspaceSummaries(target.home, await this.tryClient().catch(() => null))
       }
 
       case 'servers.list': {
@@ -2433,8 +2437,20 @@ export class HomeHostedService extends Service {
         const via = this.mechanismFor('servers.list', input.via)
         // A read never mints a credential: it uses one this plugin already holds
         // for that panel, and otherwise reads the config file it can always read.
-        if (via === 'api' || (input.via === undefined && await this.foreignTokenWorks(target.home)))
+        if (via === 'api')
           return await (await this.foreignClient(target.home)).listServers(workspace)
+        const client = input.via === undefined ? this.storedForeignClient(target.home) : null
+        if (client !== null) {
+          // The requested GET proves the token. Preserve diagnostics for an invalid workspace.
+          try {
+            return await client.listServers(workspace)
+          }
+          catch (error) {
+            if (error instanceof PanelError && error.status !== null && error.status < 500
+              && error.status !== 401 && error.status !== 403 && error.code !== 'AUTH_REQUIRED')
+              throw error
+          }
+        }
         return this.listForeign(target.home, workspace)
       }
 

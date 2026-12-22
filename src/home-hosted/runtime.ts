@@ -12,6 +12,7 @@ import { runFile } from './layout.js'
 export interface PanelRuntime {
   version: string
   pid: number
+  startedAt?: number
   url: string
   probeUrl?: string
   protocol?: string
@@ -34,6 +35,7 @@ export function readRuntime(home: string): PanelRuntime | null {
   return {
     version: typeof raw.version === 'string' ? raw.version : 'unknown',
     pid,
+    startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : undefined,
     url: url.replace(/\/+$/, ''),
     probeUrl: typeof raw.probeUrl === 'string' ? raw.probeUrl : undefined,
     protocol: typeof raw.protocol === 'string' ? raw.protocol : undefined,

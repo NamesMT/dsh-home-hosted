@@ -4,6 +4,10 @@ Which `home-hosted` runs, which state root this install owns, and how it is driv
 
 Related: [boot autostart](BOOT.md) · [server entries](ENTRIES.md) · [workspaces](WORKSPACES.md)
 
+The settings page polls every five seconds while visible. Returning to a hidden tab refreshes
+the status. **Refresh** also rescans for local panels. The plugin rechecks its CLI once a minute
+while polling and leaves unchanged launcher records on disk.
+
 ## Which home-hosted runs
 
 The plugin depends on `home-hosted` at a pinned range and prefers it by default, so the panel is the
@@ -78,7 +82,7 @@ Two panel behaviours are visible on this page, so they are worth naming:
 The pinned copy resolves to a pnpm path carrying a version and a peer hash, which moves on the next
 install and disappears when the profile is rebuilt. A boot entry that baked it in would fail exactly
 when it matters. So the entry runs a generated launcher in the plugin state dir
-(`bin/home-hosted.mjs`, rewritten every start). At boot the launcher finds the pinned copy again —
+(`bin/home-hosted.mjs`, updated when its contents change). At boot the launcher finds the pinned copy again —
 recorded path, then `$DSH_HOME/profiles/*` node_modules (flat or pnpm), then PATH — and forwards its
 argv, so the entry survives plugin upgrades and profile reinstalls. The plugin preflights the launcher
 the way the unit invokes it and shows the version it answers.
@@ -316,27 +320,13 @@ selection, so the page's checkbox is how it is chosen.
 
 ## What `/_hh` does not offer, deliberately
 
-`/_hh` is the one unauthenticated surface a local caller can use, and it is deliberately small. Read
-out of `src/api/control.ts` (mounted before the `/api/*` guard in `src/app.ts`) at the pinned release,
-it registers **seven** routes: `POST /shutdown`; `POST /servers/:id/{start,stop,restart,free-port}`;
-and `GET /backups`, `POST /backups`, `POST /backups/restore`. Every one needs the token from
-`run.json` plus a loopback peer, which is the whole point — a local `down` needs no session, password
-or API token. (The three backup routes arrived in 0.9.5; this page said "exactly four" long after
-that stopped being true, which is why the count is now quoted per release rather than as an idea.)
+The home-hosted CLI uses `/_hh` for local control, including server and job operations, usage
+and backups. The panel checks the loopback peer and the token in `run.json`. These internal
+routes are excluded from the public OpenAPI document.
 
-`free-port` and `restart` are the two this plugin uses, both through the CLI rather than by calling
-`/_hh` itself.
-
-There is **no local-token path to the reverse proxy, TLS, notifications or the config** — those live
-behind `/api/*` and a real credential. So a plugin capability over any of them would have to mint a
-token and speak `/api`, and it must not add an unauthenticated `/api` route of its own to avoid that
-— that is the rule the plugin is built on (the CLI drives a running panel through `/_hh`, never
-`/api`). `_acme` is the only other route outside the guard (loopback-only, credentials the panel
-generates, a single `/:action` for DNS-01); this plugin never touches it.
-
-The practical consequence for a foreign panel is the three mechanisms `docs/WORKSPACES.md` lists: its
-config file, its own CLI, or a token the user is asked about. A panel the user has not confirmed is
-never reached by a fourth route invented here.
+The plugin invokes the CLI for local control. Its HTTP client uses a separate account for
+`/api` requests, including proxy, TLS and notification settings. It never reads the CLI token.
+For other panels, see [Workspaces and several panels](WORKSPACES.md).
 
 ## Two RPC endpoints have no caller, and that is fine
 
@@ -365,26 +355,17 @@ recovered. On the first write with none enrolled, the plugin creates its own **n
 reads the value out of the one JSON document on stdout, and keeps it 0600 in its own state directory.
 It is never rendered, logged, or embedded in a unit file.
 
-**Why an account and not a token** (the two things 0.20.0 offers) — decided by measurement, not by
-intent. A token is the API half only and never signs in to the UI, which is what this plugin wants,
-but a token **cannot authenticate at all**: bearer auth resolves `<id>:<secret>` through
-`accountFromBearer` -> `verifyAccountSecret` -> `account(id)`, which reads `accounts[]` only, and
-`token create` writes an `apiTokens[]` entry without one. Measured on a live 0.20.2 panel:
-`account create probe` -> `Bearer probe:<secret>` **200**; `token create dsh-home-hosted` ->
-`Bearer dsh-home-hosted:<secret>` **401**, still 401 after a full panel restart, with `account ls`
-listing no such account. Earlier releases of this plugin minted tokens on that assumption, which is
-why credential enrolment looped on `TOKEN_RECLAIM_UNVERIFIED`: every reclaim minted another
-credential the panel could never accept. The sign-in password an account also carries is not a
-practical concern here — the secret is generated, never printed by this plugin, and 0600 in its own
-state directory — so the account is the only workable choice. The scope set is named explicitly
-because `account create` requires it, and this plugin drives the whole panel, so it asks for all five.
+The plugin uses a named account because bearer authentication resolves the account ID.
+The same scope list works with older supported panels and includes log access in 0.24.
+If the plugin loses the local credential, confirm the account belongs to the plugin before
+using **Panel → Regenerate token**.
 
 Two facts about that CLI are load-bearing, read out of its source and then proved against the real
 binary rather than guessed from `--help`. A bearer value is **`<id>:<secret>`**, split on the first
 colon, and a bare token is refused (measured: `Bearer dsh-home-hosted:<token>` answers 200, the same
 value without the id answers 401). And `account create` **refuses an id that already exists** — which
 is the state after this plugin's state directory is cleared while the panel still holds the hash — so
-a duplicate is healed by revoking its own id and creating once more, never by reporting a hard failure.
+recovery first tries to reset the plugin’s account. If that fails, it can revoke and recreate the account.
 Every command also peels `--home <dir>` off and turns it into `HHOSTED_HOME`, which is what makes the
 secrets file, `run.json` and every workspace's config live under the directory this plugin passes, so
 plugin and CLI always agree on where state is. A workspace-scoped command (`start`, `stop`) also takes

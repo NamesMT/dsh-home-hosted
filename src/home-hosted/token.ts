@@ -1,31 +1,6 @@
 /**
- * The plugin's own credential for the home-hosted panel.
- *
- * home-hosted keeps only a hash of a credential, so one this plugin did not create can never be
- * recovered from disk. The plugin therefore mints its own **named API token** with the panel's
- * `token create` and keeps the plaintext 0600 under its state directory; the panel stores the
- * hash. That value never leaves the machine except in an `Authorization` header, and is never
- * logged, rendered, or sent to the browser.
- *
- * ## Why `token create` and not `account create` (home-hosted 0.20.0)
- *
- * 0.20.0 replaced both credentials this module used before. `set-token` and `HHOSTED_TOKEN` are
- * gone — the way every earlier release enrolled a credential — and a bearer value is now
- * `<id>:<secret>`, split on the first colon (`services/auth.ts`, `accountFromBearer`), so a bare
- * token is refused rather than guessed at.
- *
- * Of the two 0.20 replacements, `token` is the right one for an agent and `account` is not:
- *
- * - A **token** is "the API half only: it never signs in to the UI, and it can be minted with no
- *   panel running" (the panel's own CLI doc). Minting one therefore works before the first start
- *   — which is exactly when this plugin enrols.
- * - An **account** is a *person's* way in, holds a password that can sign in to the UI, and
- *   `account create` prints its secret to a terminal. Having an agent mint one would be handing
- *   it a login, not an API key.
- *
- * The scope set is named explicitly rather than left to a default. `token create` requires
- * `--scope`, and this plugin drives the whole panel — start/stop, config, proxy, admin — so it
- * asks for all five, which is also what the default account would carry.
+ * The plugin authenticates as its own named panel account. Only its local state
+ * directory stores the bearer credential (0600). Never send it to the browser.
  */
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -36,16 +11,10 @@ import { secretsFile } from './layout.js'
 
 export type CliExecutor = (args: string[], env: Record<string, string | undefined>) => Promise<RunResult>
 
-/**
- * The name, and so the slug id, of the token this plugin owns.
- *
- * Stable across releases so a re-enrol can find and replace its own credential and nothing else.
- * `token revoke` takes the **id**, which is a slug of the name, so the two are the same string
- * here.
- */
+/** Stable for account recovery across upgrades. */
 export const MANAGED_TOKEN_NAME = 'dsh-home-hosted'
 
-/** Every scope the panel defines. This plugin operates the panel, so it asks for all of them. */
+/** Compatible with older panels. In 0.24 these grants already include logs. */
 export const MANAGED_TOKEN_SCOPES = ['read', 'lifecycle', 'config', 'proxy', 'admin'] as const
 
 export interface EnsureTokenOptions {
@@ -419,21 +388,11 @@ async function enrollToken(options: EnsureTokenOptions): Promise<EnsureTokenResu
     return {
       token: null,
       enrolled: false,
-      detail: `home-hosted already holds a credential this plugin does not have; `
-        + `run \`home-hosted token create --name ${MANAGED_TOKEN_NAME} --scope ${MANAGED_TOKEN_SCOPES.join(',')}\` and store that token, or clear it and re-enable`,
+      detail: `home-hosted already holds a credential this plugin does not have. Confirm that the ${MANAGED_TOKEN_NAME} account belongs to this plugin before choosing Regenerate token in Panel.`,
     }
   }
 
-  /**
-   * Nothing of ours is held, so the only credential left may be our own leftover.
-   *
-   * `credentialEnrolled` returned false, which means the panel's accounts are either empty or all
-   * this plugin's own id — the state a cleared state directory leaves behind. In the second case
-   * an ordinary `token create` would collide with an id we can claim, so it is minted through the
-   * reclaim path, which is allowed to replace it. That is safe here and not in general: a *foreign*
-   * credential would have made `credentialEnrolled` true and returned above, so an id reaching
-   * this point is either free or ours.
-   */
+  // A cleared state directory can leave our own account behind.
   const ownIdOnly = accountsWithId(options.home, MANAGED_TOKEN_NAME)
   const minted = await mintToken(options.exec, options.home, { knownOwn: ownIdOnly })
   if (minted.token === null)
@@ -444,11 +403,7 @@ async function enrollToken(options: EnsureTokenOptions): Promise<EnsureTokenResu
 }
 
 async function enrollFreshToken(options: ReclaimTokenOptions): Promise<ReclaimTokenResult> {
-  // One write, not a clear-then-set pair: `token create` revoking its own duplicate id is the
-  // single step that replaces the hash, and clearing first would leave a window in which the
-  // panel has no credential at all.
-  // A reclaim is the one path that has a claim on the id: it is replacing a credential this plugin
-  // created, and the caller holds (or held) its plaintext.
+  // An explicit reclaim authorises replacing the plugin's own account credential.
   const minted = await mintToken(options.exec, options.home, { knownOwn: true })
   if (minted.token === null) {
     // Nothing was replaced, so the stored token is still the panel's and is left alone: dropping

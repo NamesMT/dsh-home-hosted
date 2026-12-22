@@ -152,11 +152,11 @@ export interface StatusState {
   data: HomeHostedStatus | null
   error: RpcError | null
   loading: boolean
-  refresh: () => Promise<void>
+  refresh: (force?: boolean) => Promise<void>
 }
 
 /**
- * Live `status`: one read on mount, then one every `pollMs` — and every read
+ * Live `status`: one read on mount, then one every `pollMs` while visible — and every read
  * after a mutation, because the host answer is the only truth.
  */
 export function useStatus(pollMs: number = STATUS_POLL_MS): StatusState {
@@ -166,10 +166,10 @@ export function useStatus(pollMs: number = STATUS_POLL_MS): StatusState {
   const sequence = useRef(0)
   const pending = useRef(false)
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     const request = ++sequence.current
     pending.current = true
-    const envelope = await rpc('status', {})
+    const envelope = await rpc('status', force ? { refresh: true } : {})
     if (request !== sequence.current) return
     pending.current = false
     if (envelope.ok) {
@@ -184,11 +184,14 @@ export function useStatus(pollMs: number = STATUS_POLL_MS): StatusState {
 
   useEffect(() => {
     void refresh()
-    const timer = setInterval(() => {
-      if (!pending.current) void refresh()
-    }, pollMs)
+    const poll = () => {
+      if (!pending.current && document.visibilityState !== 'hidden') void refresh()
+    }
+    const timer = setInterval(poll, pollMs)
+    document.addEventListener('visibilitychange', poll)
     return () => {
       sequence.current++
+      document.removeEventListener('visibilitychange', poll)
       clearInterval(timer)
     }
   }, [refresh, pollMs])

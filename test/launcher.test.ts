@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { spawn } from 'node:child_process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildDshLauncherSource,
   buildLauncherSource,
@@ -87,6 +87,26 @@ describe('boot launcher', () => {
 
     // Idempotent: a second write of the same state changes nothing.
     expect(writeLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry, resolvedVersion: '0.6.1', minVersion: '0.4.1' }).changed).toBe(false)
+  })
+
+  it('skips disk flushes for unchanged launchers and repairs damaged records', () => {
+    const h = harness()
+    const dsh = dshHarness()
+    const options = { stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry, minVersion: '0.4.1' }
+    const dshOptions = { stateDir: dsh.state, dshHome: dsh.dshHome, resolvedEntry: dsh.entry }
+    writeLauncher(options)
+    writeDshLauncher(dshOptions)
+    using flush = vi.spyOn(fs, 'fsyncSync')
+    writeLauncher(options)
+    writeDshLauncher(dshOptions)
+    expect(flush).not.toHaveBeenCalled()
+
+    writeLauncher({ ...options, resolvedVersion: '0.6.2' })
+    expect(readLauncherRecord(h.state)?.version).toBe('0.6.2')
+    fs.writeFileSync(dshLauncherRecordPath(dsh.state), '{')
+    writeDshLauncher(dshOptions)
+    expect(readDshLauncherRecord(dsh.state)?.entry).toBe(dsh.entry)
+    expect(flush).toHaveBeenCalledTimes(2)
   })
 
   it('runs the pinned copy and forwards its arguments', async () => {

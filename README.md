@@ -40,7 +40,7 @@ Open **Settings → Home Hosted** and add your servers — or just ask the agent
 
 > add a Gitea on 3000, and a Jellyfin on 8096
 
-- **Panel → Details** holds the port and state directory.
+- **Panel → Details** holds the port and state directory. **Refresh** rescans for panels immediately.
 - **Autostart** lets you choose a method before enabling it.
 - **Manage dsh** adds this web session to the panel. If the port is occupied by this dsh,
   choose **Restart dsh** and reconnect after the panel starts it.

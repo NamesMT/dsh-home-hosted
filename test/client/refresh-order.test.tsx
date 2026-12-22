@@ -1,14 +1,19 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useStatus, useWorkspaceServers } from '../../src/client/api.js'
+import { HomeHostedPage } from '../../src/client/page.js'
+import { DEFAULT_SETTINGS } from '../../src/shared/contracts.js'
 
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true) })
 const host = document.createElement('div')
 let root: ReturnType<typeof createRoot> | undefined
 afterEach(() => {
   act(() => root?.unmount())
   vi.unstubAllGlobals()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 function pendingReads() {
@@ -46,4 +51,49 @@ it('ignores a status poll that resolves after a manual refresh', async () => {
   await act(async () => { reads[1]!({ workspace: 'fresh' }) })
   await act(async () => { reads[0]!({ workspace: 'stale' }) })
   expect(host.textContent).toBe('fresh')
+})
+
+it('holds background polls while hidden and refreshes once when visible', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const reads = pendingReads()
+  function Status() {
+    useStatus(5000)
+    return null
+  }
+  act(() => root!.render(<Status />))
+  expect(reads).toHaveLength(1)
+  await act(async () => { reads[0]!({}) })
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  act(() => { vi.advanceTimersByTime(60_000) })
+  expect(reads).toHaveLength(1)
+  visibility.mockReturnValue('visible')
+  act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  expect(reads).toHaveLength(2)
+  act(() => { vi.advanceTimersByTime(5000) })
+  expect(reads).toHaveLength(2)
+  await act(async () => { reads[1]!({}) })
+  act(() => { vi.advanceTimersByTime(5000) })
+  expect(reads).toHaveLength(3)
+})
+
+it('uses the forced refresh response without requesting a second snapshot', async () => {
+  const calls: unknown[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const { endpoint, payload } = JSON.parse(String(init.body))
+    if (endpoint === 'status') calls.push(payload)
+    const value = {
+      workspace: 'default', workspaces: [], entries: [], servers: [], settings: DEFAULT_SETTINGS, lastError: null,
+      panel: { home: '/test', reachable: true, detail: '', url: null, pid: null, writeVia: 'file', version: payload.refresh ? 'fresh' : 'old', token: 'absent' },
+      boot: { detail: '', platform: 'linux', state: 'not-installed', candidates: [], commands: [], mechanism: null },
+    }
+    return new Response(JSON.stringify({ result: { ok: true, value } }))
+  })
+  root = createRoot(host)
+  await act(async () => { root!.render(<HomeHostedPage />) })
+  expect(host.textContent).toContain('old')
+  await act(async () => { host.querySelector<HTMLButtonElement>('.hh-head button')!.click() })
+  expect(calls).toEqual([{}, { refresh: true }])
+  expect(host.textContent).toContain('fresh')
 })

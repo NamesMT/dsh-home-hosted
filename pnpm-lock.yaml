@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       home-hosted:
-        specifier: ^0.23.3
-        version: 0.23.3(zod@4.6.6)
+        specifier: ^0.24.9
+        version: 0.24.9(zod@4.6.6)
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.0
@@ -690,8 +690,8 @@ packages:
     resolution: {integrity: sha512-x/RzkpWO40bTjIoT30iQtt64FLLmH/iRcUCN2X//bLx7H3ifkdfPXyqsro/OYtqzIAhiLMMA7mmiOR9C3NOKjQ==}
     engines: {node: '>=20.0.0'}
 
-  home-hosted@0.23.3:
-    resolution: {integrity: sha512-fYVLla1JxAx3Zo+Z86MmZXZ0Df0Njj5/w/JjvTMXvd+g/gAxQd68O0eKuJt1r/PI0S8wNcXzXFHWt7OaaQOrXw==}
+  home-hosted@0.24.9:
+    resolution: {integrity: sha512-zaDqDngzxCTZN2sLdpAsjihpxVRcPDAgjQBEK5D0yn74nO6asub9en2uRhCNYZzsV2m83FH5Bzo1ImpxU0HxVA==}
     engines: {node: '>=24.0.0'}
     hasBin: true
 
@@ -1463,7 +1463,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  home-hosted@0.23.3(zod@4.6.6):
+  home-hosted@0.24.9(zod@4.6.6):
     dependencies:
       '@namesmt/utils': 0.5.21
       '@zip.js/zip.js': 2.24.0

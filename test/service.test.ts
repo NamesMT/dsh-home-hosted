@@ -207,93 +207,42 @@ async function withPanel(harnessOptions: { acceptAnyToken?: boolean } = {}): Pro
   return panel
 }
 
-/**
- * The launcher preflight, which spawns the real CLI — that loads the whole panel graph
- * (~500 ms) to print a version — so it is stubbed for the suite and asserted here.
- *
- * The cost was paid on every `status()`, because a fresh service per test always misses the
- * 60 s cache; the page polls `status()` every 5 s and hits the same cache, so production
- * pays it once a minute. Measured: `test/service.test.ts` 26.4 s -> 4.1 s.
- */
-/**
- * The `cli()` cache, whose window is a **promise about a count** — and was asserted nowhere.
- *
- * `writtenAt` in the launcher record is rewritten on every recomputation, so counting distinct
- * values counts how often `cli()` actually resolved. A test that only checked the *result* is
- * valid would pass with the cache removed entirely.
- */
 describe('the cli cache', () => {
-  /** Distinct `writtenAt` values are recomputations; a cache hit writes nothing new. */
-  const stamps = (state: string): number[] => {
-    const record = readLauncherRecord(state)
-    return record === null ? [] : [record.writtenAt]
-  }
-
-  it('resolves once for repeated reads, and stops reusing it once the window passes', async () => {
-    const { service, state } = await harness()
-    // The first read resolves and writes the record.
+  it('rechecks the CLI on expiry without rewriting an unchanged record', async () => {
+    const preflight = vi.fn(async () => null)
+    const { service, state } = await harness({ preflight })
     await service.status()
     const first = readLauncherRecord(state)
-    expect(first, 'the first read must resolve and record').not.toBeNull()
-
-    // Within the window: no new write, so the recorded stamp is unchanged.
+    expect(first).not.toBeNull()
     await service.status()
-    await service.status()
-    expect(readLauncherRecord(state)).toEqual(first)
+    expect(preflight).toHaveBeenCalledTimes(1)
 
-    // Past the window: a new write, so the stamp moves. The clock is moved, not slept on —
-    // a real 60 s wait would make this file 12x slower for the same assertion.
     vi.setSystemTime(Date.now() + 60_001)
     await service.status()
-    const later = readLauncherRecord(state)
-    expect(later).not.toBeNull()
-    expect(later!.writtenAt, 'the window must expire, or a reinstall is never seen').toBeGreaterThan(first!.writtenAt)
+    expect(preflight).toHaveBeenCalledTimes(2)
+    expect(readLauncherRecord(state)).toEqual(first)
   })
 
-  it('drops the cache when a global install lands, so the new copy is seen at once', async () => {
-    const installs: string[] = []
-    const { service, state } = await harness({
-      installGlobal: async (range) => {
-        installs.push(range)
-        return { ok: true, detail: 'installed', output: '' }
-      },
-    })
+  it('drops the cache when a global install lands', async () => {
+    const preflight = vi.fn(async () => null)
+    const installGlobal = vi.fn(async (_range: string) => ({ ok: true, detail: 'installed', output: '' }))
+    const { service } = await harness({ preflight, installGlobal })
     await service.status()
-    const first = readLauncherRecord(state)
-    expect(first, 'the first read must resolve and record').not.toBeNull()
-
+    expect(preflight).toHaveBeenCalledTimes(1)
     await service.installGlobalCli()
-    expect(installs, 'the seam must be the one that ran').toEqual([EXPECTED_RANGE])
-
-    // Within the 60 s window, so only the explicit drop can make this move. Without it the
-    // person installs the `global` copy and the page keeps reporting the old answer.
+    expect(installGlobal).toHaveBeenCalledWith(EXPECTED_RANGE)
     await service.status()
-    const after = readLauncherRecord(state)
-    expect(after, 'the read after installing must also record').not.toBeNull()
-    expect(
-      after!.writtenAt,
-      `installing globally must drop the cache; got the same record twice: ${JSON.stringify(after)}`,
-    ).toBeGreaterThan(first!.writtenAt)
+    expect(preflight).toHaveBeenCalledTimes(2)
   })
 
-  it('re-resolves when the preference changes, because the cache is keyed on it', async () => {
-    const { service, state, settings } = await harness()
+  it('re-resolves when the preference changes', async () => {
+    const preflight = vi.fn(async () => null)
+    const { service, settings } = await harness({ preflight })
     await service.status()
-    const first = readLauncherRecord(state)
-    expect(first, 'the first read must resolve and record').not.toBeNull()
-
-    // A `>=` assertion would pass even when the cache wrongly serves the old answer, so this
-    // asserts the stamp **moved**. Checked while writing it, by printing both records: a
-    // `prefer` change alone does not change which entry resolves in this fixture, which is why
-    // the timestamp is the evidence and the entry path is not.
+    expect(preflight).toHaveBeenCalledTimes(1)
     settings.update({ cli: { prefer: 'global' } })
     await service.status()
-    const after = readLauncherRecord(state)
-    expect(after, 'the second read must also record').not.toBeNull()
-    expect(
-      after!.writtenAt,
-      `a preference change must invalidate the cache; got the same record twice: ${JSON.stringify(after)}`,
-    ).toBeGreaterThan(first!.writtenAt)
+    expect(preflight).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -564,6 +513,18 @@ describe('home-hosted service', () => {
     // No mechanism named: a read uses what it holds rather than minting one.
     const listed = await service.call('servers.list', { home: other }) as ServerEntryView[]
     expect(listed.map(entry => [entry.id, entry.status])).toEqual([['web', 'running']])
+    expect(panel.requests.map(request => request.path)).toEqual(['/api/servers'])
+    panel.requests.length = 0
+    expect(await service.call('workspaces.list', { home: other })).toMatchObject([{ source: 'api', running: 1 }])
+    expect(panel.requests.map(request => request.path)).toEqual(['/api/workspaces'])
+    panel.requests.length = 0
+    expect(await service.call('workspaces.list', { home: other, via: 'file' })).toMatchObject([{ source: 'file' }])
+    expect(panel.requests).toHaveLength(0)
+    await expect(service.call('workspaces.list', { home: other, via: 'cli' })).rejects.toMatchObject({ code: 'MECHANISM_UNSUPPORTED' })
+    await expect(service.call('workspaces.list', { home: path.join(home, 'unknown') })).rejects.toMatchObject({ code: 'INSTANCE_UNKNOWN' })
+    panel.token = 'rotated'
+    expect(await service.call('servers.list', { home: other })).toMatchObject([{ status: 'unknown' }])
+    expect(await service.call('workspaces.list', { home: other })).toMatchObject([{ source: 'file' }])
     expect(cliCalls).toHaveLength(0)
   })
 
@@ -2480,14 +2441,54 @@ describe('the panel\'s workspace inventory', () => {
     ])
   })
 
+  it('reads the managed config once per offline status after discovery', async () => {
+    const { service, home } = await harness({ surface: 'desktop' })
+    await service.status()
+    writeJsonFile(configFile(home), { meta: { schema: panelConfigSchema() }, servers: [{ id: 'new' }] })
+    using reads = vi.spyOn(fs, 'readFileSync')
+    const status = await service.status()
+    expect(status.servers.map(server => server.id)).toEqual(['new'])
+    expect(status.workspaces).toMatchObject([{ id: 'default', source: 'file', servers: 1 }])
+    expect(status.lastError).toBeNull()
+    expect(reads.mock.calls.filter(([file]) => file === configFile(home))).toHaveLength(1)
+  })
+
   it('takes live counts from a running panel', async () => {
     const panel = await withPanel()
     const { home, service } = await harness({ panel, onEnroll: token => { panel.token = token } })
     makeHhHome(home, { workspaces: ['default'] })
     panel.servers.push({ id: 'web', status: 'running', config: { id: 'web', command: 'sleep' } })
 
+    using reads = vi.spyOn(fs, 'readFileSync')
     const listed = await service.call('workspaces.list', {}) as WorkspaceSummary[]
     expect(listed.find(entry => entry.id === 'default')).toMatchObject({ servers: 1, running: 1, source: 'api' })
+    expect(reads.mock.calls.filter(([file]) => file === configFile(home))).toHaveLength(0)
+  })
+
+  it('rechecks proof on a new start at the same URL and follows a rotated local credential', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service, home, state } = await harness({ panel, onEnroll: token => { panel.token = token } })
+    expect((await service.status()).panel.token).toBe('enrolled')
+    panel.token = 'replacement'
+    writeJsonFile(runFile(home), { pid: process.pid, url: panel.url, startedAt: 1234 })
+    expect((await service.panelStatus()).token).toBe('stale')
+    storeToken(state, panel.token)
+    expect(await service.call('servers.list', {})).toEqual([])
+    panel.token = 'another'
+    storeToken(state, panel.token)
+    expect(await service.call('servers.list', {})).toEqual([])
+  })
+
+  it('switches cached clients immediately when a new panel takes over the root', async () => {
+    const first = await withPanel()
+    const next = await withPanel()
+    const { service, home } = await harness({ panel: first })
+    await service.call('servers.list', {})
+    first.requests.length = 0
+    writeJsonFile(runFile(home), { version: '0.6.6', pid: process.pid, url: next.url, port: 1234 })
+    next.servers.push({ id: 'new', config: { id: 'new', command: 'sleep' } })
+    expect(await service.call('servers.list', {})).toMatchObject([{ id: 'new' }])
+    expect(first.requests).toHaveLength(0)
   })
 })
 

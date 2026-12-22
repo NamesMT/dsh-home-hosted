@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Envelope, RpcError, UiStyle } from '../shared/contracts.js'
-import { rpc, rpcSettingsUpdate, useStatus, useWorkspaceServers } from './api.js'
+import { rpcSettingsUpdate, useStatus, useWorkspaceServers } from './api.js'
 import type { TranslateFn } from './context.js'
 import { IconHouse, IconRefresh } from './icons.js'
 import { resolveTranslator } from './locales.js'
@@ -91,6 +91,18 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
     })()
   }, [refresh])
 
+  const refreshNow = async () => {
+    setBusy('status.refresh')
+    setActionError(null)
+    try {
+      await refresh(true)
+      setServersVersion(version => version + 1)
+    }
+    finally {
+      setBusy(null)
+    }
+  }
+
   const updateSettings = useCallback<SettingsUpdater>((mutate) => {
     if (data === null) return
     const patch = diffSettings(data.settings, mutate(data.settings))
@@ -157,7 +169,7 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
           variant="ghost"
           icon={<IconRefresh size={13} />}
           busy={busy === 'status.refresh'}
-          onClick={() => { void run('status.refresh', () => rpc('status', { refresh: true })) }}
+          onClick={() => { void refreshNow() }}
         >
           {t('refresh')}
         </Button>

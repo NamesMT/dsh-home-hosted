@@ -143,6 +143,7 @@ export type ForeignMechanism = 'file' | 'cli' | 'api'
  * and is never aimed elsewhere.
  */
 export const FOREIGN_MECHANISMS: Partial<Record<RpcEndpoint, readonly ForeignMechanism[]>> = {
+  'workspaces.list': ['file'],
   'servers.list': ['file', 'api'],
   'servers.create': ['file', 'api'],
   'servers.update': ['file', 'api'],
@@ -166,7 +167,7 @@ export interface EndpointPayloads {
   'servers.restart': ForeignTarget & { id: string, handoff?: boolean }
   'servers.freePort': ForeignTarget & { id: string }
   /** Every workspace a panel serves, with its counts. */
-  'workspaces.list': { home?: string }
+  'workspaces.list': { home?: string, via?: 'file' }
   'entries.apply': { intents: EntryIntent[] }
   /** Stop managing an entry: restore what it was, or remove it when we created it. */
   'entries.remove': { id: string }

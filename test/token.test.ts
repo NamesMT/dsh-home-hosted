@@ -210,6 +210,8 @@ describe('panel API token', () => {
     })
     expect(result.token).toBeNull()
     expect(result.detail).toContain('already holds a credential')
+    expect(result.detail).toContain('Regenerate token')
+    expect(result.detail).not.toContain('token create')
     expect(called).toBe(false)
   })
 

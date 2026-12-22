@@ -84,6 +84,10 @@ person still does the least invasive thing. A read is the one silent upgrade: wi
 already holds for that panel it uses the API, because that carries live status and mints nothing. Every
 such result ends by naming the panel and the mechanism it used.
 
+For a discovered panel, `workspaces.list` accepts its `home` and uses an existing credential
+for live counts. With `via: "file"`, or if the API is unavailable, it reads the files. Neither
+this lookup nor an automatic `servers.list` creates or rotates credentials.
+
 A config edit reaches a running panel through its file watcher, so a newly added `autostart` entry is
 written disabled and then flipped — the same two-phase add the managed path uses. The credential for
 another panel lives beside the managed one, under its own slot (`panel-tokens/<slot>.token`, 0600),

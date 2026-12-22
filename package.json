@@ -126,6 +126,6 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
-    "home-hosted": "^0.23.3"
+    "home-hosted": "^0.24.9"
   }
 }

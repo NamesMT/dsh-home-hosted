@@ -10,7 +10,7 @@ reason.** The rules are in `AGENTS.md`; this is the reasoning and the exact pin.
 the bundled version. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
 alone makes it recommend a range the plugin is not built against.
 
-The plugin ships `home-hosted@^0.23.3`. Global installs remain supported from `0.22.3`.
+The plugin ships `home-hosted@^0.24.9`. Global installs remain supported from `0.22.3`.
 The plugin resolves the active profile's skills directory and passes it to `skills install --dir` or
 `skills uninstall --dir`. The panel tracks custom directories and refreshes the portable skill.
 Keep harness-specific tools and session lifecycle guidance in this plugin.
@@ -254,14 +254,8 @@ editing `scripts/build-client.mjs` deliberately.
 
 ## The panel's control route
 
-`/_hh` is the pinned dependency's own control route — **eight** routes at the pin: `POST /shutdown`,
-four lifecycle (`start`/`stop`/`restart`/`free-port`) and three backups (`GET`/`POST /backups`,
-`POST /backups/restore`), token-plus-loopback, with no local path to proxy, TLS or config
-(`node_modules/home-hosted/dist/cli.js`). It said "seven" beside a list that summed to eight; the count
-is read from the registrations, so it is pinned to a release rather than to this sentence. It has moved
-before: 0.9.5 added the backup routes and 0.10.0 `free-port`. This repo registers none of it, so a
-capability cannot be invented over it; the rule this plugin owns is that nothing may open an
-unauthenticated `/api` route to get around it.
+The CLI owns `/_hh`. Never read its local control token into the plugin or expose a route
+around panel authentication. See [The panel](../docs/PANEL.md) for the two channels.
 
 ## What an older panel can no longer be
 
@@ -281,7 +275,7 @@ are below, and the ones that did not are recorded so nobody re-derives them.
 **Reaches this plugin (all migrated):**
 
 - **Credentials.** `set-token`/`HHOSTED_TOKEN` removed; a bearer value is `<id>:<secret>`. The
-  plugin now mints a named API token with `token create --json` and sends the `<id>:<token>` pair.
+  plugin uses `account create --json` and sends the `<id>:<secret>` pair.
 - **`set-password`/`HHOSTED_PASSWORD` removed.** `account reset <id>` with `HHOSTED_SECRET` replaces
   it, and the account must be named: an unnamed reset targets `recoveryTarget`, the highest-ranked
   enabled all-workspaces `admin` — which is this plugin's own token.

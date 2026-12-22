@@ -14,6 +14,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { isDeepStrictEqual } from 'node:util'
 import { run } from '../util/exec.js'
 import { readJson, writeFileAtomic, writeJsonAtomic } from '../util/fsx.js'
 import { parseVersion } from './launch.js'
@@ -268,6 +269,7 @@ export function buildLauncherSource(options: LauncherOptions): string {
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { isDeepStrictEqual } from 'node:util'
 import { spawn } from 'node:child_process'
 
 const DSH_HOME = ${JSON.stringify(options.dshHome)}
@@ -462,6 +464,16 @@ exitWith(await launchChild(program, prefix, args))
 `
 }
 
+// Rechecking a launch target must not turn into a periodic fsync.
+function saveRecord(file: string, previous: LauncherRecord | DshLauncherRecord | null, next: Omit<LauncherRecord, 'writtenAt'> | Omit<DshLauncherRecord, 'writtenAt'>): void {
+  if (previous && Number.isFinite(previous.writtenAt) && isDeepStrictEqual(previous, { ...next, writtenAt: previous.writtenAt })) {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (stat?.isFile() && (process.platform === 'win32' || (stat.mode & 0o777) === 0o600))
+      return
+  }
+  writeJsonAtomic(file, { ...next, writtenAt: Date.now() }, 0o600)
+}
+
 export function writeLauncher(options: LauncherOptions): LauncherWrite {
   const file = launcherPath(options.stateDir)
   const source = buildLauncherSource(options)
@@ -471,12 +483,11 @@ export function writeLauncher(options: LauncherOptions): LauncherWrite {
     writeFileAtomic(file, source, 0o755)
     fs.chmodSync(file, 0o755)
   }
-  writeJsonAtomic(launcherRecordPath(options.stateDir), {
+  saveRecord(launcherRecordPath(options.stateDir), readLauncherRecord(options.stateDir), {
     entry: options.resolvedEntry,
     version: options.resolvedVersion ?? null,
     pluginRoot: options.pluginRoot ?? null,
-    writtenAt: Date.now(),
-  } satisfies LauncherRecord, 0o600)
+  })
   return { path: file, changed }
 }
 
@@ -651,6 +662,7 @@ export function buildDshLauncherSource(options: DshLauncherOptions): string {
     ? `import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { isDeepStrictEqual } from 'node:util'
 import { spawn } from 'node:child_process'`
     : `const fs = require('node:fs')
 const path = require('node:path')
@@ -859,15 +871,14 @@ export function writeDshLauncher(options: DshLauncherOptions): DshLauncherWrite 
   const raw = [dshSearchRoot(options.resolvedEntry), dshSearchRoot(pinned), ...(options.searchRoots ?? []), ...(previousRecord?.roots ?? [])]
   const known = raw.filter((root): root is string => typeof root === 'string' && root.length > 0 && dshRootUsable(root))
   const roots = [...new Set(known)]
-  writeJsonAtomic(dshLauncherRecordPath(options.stateDir), {
+  saveRecord(dshLauncherRecordPath(options.stateDir), previousRecord, {
     entry: options.resolvedEntry,
     pinned,
     pinnedAt: pinned === null
       ? null
       : pinned === recordedPin ? previousRecord?.pinnedAt ?? Date.now() : Date.now(),
     roots,
-    writtenAt: Date.now(),
-  } satisfies DshLauncherRecord, 0o600)
+  })
   return { path: file, changed }
 }
 
