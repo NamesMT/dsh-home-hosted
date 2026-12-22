@@ -40,7 +40,8 @@ of them. Depth goes behind a pointer, never pasted twice.
 ## Commands
 
 ```sh
-pnpm typecheck && pnpm test && pnpm build   # what CI runs (Linux and Windows)
+pnpm typecheck && pnpm test && pnpm build   # Linux CI on main pushes and pull requests
+gh workflow run platform-gate.yml          # Windows and macOS, or select one with -f os=windows or -f os=macos
 pnpm media                                  # regenerate assets/settings.gif (+ its scene manifest)
 pnpm build:host | pnpm build:client         # one half at a time
 pnpm exec vitest run test/client -t <name>  # focused run

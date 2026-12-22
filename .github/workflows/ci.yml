@@ -5,10 +5,8 @@ on:
     branches: [main]
   pull_request:
 
+# Keep routine CI on Linux. Manual runs and releases use platform-gate.yml.
 jobs:
-  windows:
-    uses: ./.github/workflows/windows.yml
-
   check:
     runs-on: ubuntu-latest
     steps:

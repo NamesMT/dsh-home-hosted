@@ -4,6 +4,13 @@ name: Platform gate
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      os:
+        description: Which platforms to run
+        type: choice
+        required: true
+        default: all
+        options: [all, windows, macos]
 
 permissions:
   contents: read
@@ -13,10 +20,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Release calls have no os input, so both jobs run.
   windows:
+    if: inputs.os != 'macos'
     uses: ./.github/workflows/windows.yml
 
   macos:
+    if: inputs.os != 'windows'
     name: macOS
     runs-on: macos-latest
     steps:

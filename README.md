@@ -271,7 +271,9 @@ pnpm install
 pnpm typecheck && pnpm test && pnpm build
 ```
 
-Node 24+, pnpm. The same commands CI runs.
+Use Node 24+ and pnpm. Pushes to `main` and pull requests run Linux CI.
+Releases and dry runs also check Windows and macOS. To run those checks manually,
+use `gh workflow run platform-gate.yml`. Add `-f os=windows` or `-f os=macos` to run just one.
 
 </details>
 
