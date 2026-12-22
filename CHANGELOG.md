@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.12.8
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.7...v0.12.8)
+
+### 🩹 Fixes
+
+- Run Windows CI and release checks and handle native Windows launch failures ([e78a923](https://github.com/NamesMT/dsh-home-hosted/commit/e78a923))
+
+### 🤖 CI
+
+- Reserve Windows and macOS for manual runs and releases ([8f1328d](https://github.com/NamesMT/dsh-home-hosted/commit/8f1328d))
+
+### ❤️ Contributors
+
+- Trung Dang ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.12.7
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.6...v0.12.7)
