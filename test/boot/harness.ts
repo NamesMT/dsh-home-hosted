@@ -112,3 +112,8 @@ export function ctxFor(overrides: Partial<BootProviderContext> & { home: string,
     ...overrides,
   }
 }
+
+/** Windows temp paths contain backslashes that a POSIX shell needs quoted. */
+export function quotedStage(file: string): string {
+  return file.includes('\\') || file.includes(' ') ? `'${file}'` : file
+}

@@ -40,7 +40,7 @@ of them. Depth goes behind a pointer, never pasted twice.
 ## Commands
 
 ```sh
-pnpm typecheck && pnpm test && pnpm build   # what CI runs (Linux)
+pnpm typecheck && pnpm test && pnpm build   # what CI runs (Linux and Windows)
 pnpm media                                  # regenerate assets/settings.gif (+ its scene manifest)
 pnpm build:host | pnpm build:client         # one half at a time
 pnpm exec vitest run test/client -t <name>  # focused run
@@ -239,7 +239,7 @@ Versions are dispatched, never hand-edited:
 gh workflow run release.yml -f version=0.4.0        # -f dry-run=true to rehearse
 ```
 
-It gates on the macOS suite (`platform-gate.yml`) at that commit, typechecks/tests/builds, lets
+It gates on the macOS and Windows suites (`platform-gate.yml`) at that commit, typechecks/tests/builds, lets
 changelogen bump/commit/tag `v<version>`, creates the release and publishes through npm trusted
 publishing. Below 1.0 the minor means "read the notes and act"; anything else is a patch.
 `prepublishOnly` runs typecheck + tests; `pnpm pack` ships `package.json`'s `files` list, which

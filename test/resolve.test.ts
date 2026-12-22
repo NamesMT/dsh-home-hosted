@@ -1,3 +1,4 @@
+import { recordingNode } from './helpers/program.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -570,22 +571,6 @@ describe('the package artwork', () => {
  * without it, `process.execPath` here *is* real node and the test would pass for the wrong reason.
  */
 describe('a script override under Desktop', () => {
-  /**
-   * A stand-in for the machine's node: really runs the script it is given, and leaves a marker.
-   *
-   * The marker is what makes this pin the *right* thing. On a non-Electron host
-   * `process.execPath` is itself a working node, so a probe that wrongly used
-   * `launch.program` would still print the version and the test would pass for the wrong
-   * reason — the same trap the reviewer found in `test/launcher.test.ts`. Only the marker
-   * distinguishes "the resolved interpreter ran" from "this process happened to work".
-   */
-  function realNode(root: string): { path: string, marker: string } {
-    const node = path.join(root, 'node')
-    const marker = path.join(root, 'node-ran')
-    fs.writeFileSync(node, `#!/bin/sh\n: > "${marker}"\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 })
-    return { path: node, marker }
-  }
-
   function scriptOverride(root: string, version = FIXTURE_VERSION): string {
     const cli = path.join(root, 'home-hosted.mjs')
     fs.writeFileSync(cli, `console.log('${version}')\n`, 'utf8')
@@ -594,9 +579,10 @@ describe('a script override under Desktop', () => {
 
   it('identifies a legitimate script override by running it with a real node', async () => {
     scratch = tempDir()
-    const node = realNode(scratch.path)
+    const cli = scriptOverride(scratch.path)
+    const node = recordingNode(scratch.path, cli)
     const resolution = await resolveCli({
-      override: scriptOverride(scratch.path),
+      override: cli,
       platform: 'win32',
       packageManifest: () => null,
       findAllOnPath: async () => [],
@@ -609,7 +595,7 @@ describe('a script override under Desktop', () => {
     expect(resolution.status.version).toBe(FIXTURE_VERSION)
     // And it was the *resolved* interpreter that ran it — not this process by luck, which is
     // what the version alone cannot tell on a host where `process.execPath` is already node.
-    expect(fs.existsSync(node.marker), 'the resolved node was the one executed').toBe(true)
+    expect(fs.readFileSync(node.marker, 'utf8')).toBe(node.path)
   })
 
   it('refuses that same override when no node resolves, rather than pretending it is fine', async () => {

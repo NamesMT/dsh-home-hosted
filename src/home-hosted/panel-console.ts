@@ -161,7 +161,10 @@ function readTail(file: string, limit: number): ReadResult {
     return { lines: [], newlines: 0, unterminated: false, error: message(error) }
   }
   try {
-    const size = fs.fstatSync(fd).size
+    const stat = fs.fstatSync(fd)
+    if (!stat.isFile())
+      throw new Error('The panel console path is not a regular file')
+    const size = stat.size
     if (size === 0)
       return { lines: [], newlines: 0, unterminated: false, error: null }
 

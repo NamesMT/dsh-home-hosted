@@ -1,7 +1,7 @@
 # I/O, encoding and bounds
 
-Read before slicing, decoding, or bounding a read of file or pipe text. There is **no Windows leg**
-here (deliberate, per `platform-gate.yml`), so a CRLF break would reach a user before CI.
+Read before slicing, decoding, or bounding a read of file or pipe text. Windows CI exercises CRLF
+checkouts. Keep explicit mixed-line-ending tests for files produced outside Git.
 
 - **A slice boundary must be refused when absent.** `indexOf('\n', at)` returns **-1** when the line
   ends the file and `slice(at, -1)` drops the last character; normalize `\r\n` and **throw**

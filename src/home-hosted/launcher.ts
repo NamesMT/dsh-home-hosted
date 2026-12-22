@@ -114,21 +114,27 @@ function launchChild(program, prefix, words) {
     const argv = spawnArgv(program, prefix, words)
     if (argv === null) {
       console.error('[dsh-home-hosted] refusing to run ' + program + ': it is a command shim that cannot be passed to cmd.exe safely')
-      resolve({ code: 1, signal: null })
+      resolve({ code: 1, signal: null, failedToSpawn: true })
       return
     }
     // Never a shell: the argv is complete, and a shell re-parses it, which splits a path that
     // contains a space (measured). windowsHide: this launcher starts the panel in the
     // background, so a console window here is one a person did not ask for.
-    const child = spawn(argv[0], argv.slice(1), { stdio: 'inherit', windowsHide: true })
-    current = child
-    child.on('exit', (code, signal) => resolve({ code, signal }))
-    child.on('error', (error) => {
+    // An invalid executable on Windows can throw EFTYPE before a child exists.
+    function failed(error) {
       console.error('[dsh-home-hosted] could not start ' + program + ': ' + error.message)
       // A child that never started is a failure, and exitWith reads a null code with no signal as
       // success — which would report a launcher that started nothing as having exited cleanly.
-      resolve({ code: 1, signal: null })
-    })
+      resolve({ code: 1, signal: null, failedToSpawn: true })
+    }
+    try {
+      const child = spawn(argv[0], argv.slice(1), { stdio: 'inherit', windowsHide: true })
+      current = child
+      child.on('exit', (code, signal) => resolve({ code, signal }))
+      child.on('error', failed)
+    } catch (error) {
+      failed(error)
+    }
   })
 }
 
@@ -198,15 +204,21 @@ function runQuiet(program, prefix, words) {
       resolve({ code: 1, output: 'refusing to run ' + program + ': command shim cannot be passed to cmd.exe safely' })
       return
     }
-    // Same reason as above: a probe is not something a person should watch.
-    const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const failed = error => resolve({ code: 1, output: String(error && error.message) })
+    let child
+    try {
+      child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    } catch (error) {
+      failed(error)
+      return
+    }
     let output = ''
     const collect = (chunk) => { output = (output + chunk).slice(-65536) }
     child.stdout?.on('data', collect)
     child.stderr?.on('data', collect)
-    child.on('exit', code => resolve({ code, output }))
-    // A child that never started cannot have applied anything, and a null code reads as success.
-    child.on('error', error => resolve({ code: 1, output: String(error && error.message) }))
+    // Wait for both pipes to drain before looking for a migration plan.
+    child.on('close', code => resolve({ code: code ?? 1, output }))
+    child.on('error', failed)
   })
 }`
 
@@ -343,25 +355,6 @@ const TIER_RECORD = 0
 const TIER_LOCAL = 1
 const TIER_PATH = 2
 
-function candidates() {
-  const out = []
-  const record = readRecord()
-  if (record && typeof record.entry === 'string') collect(out, record.entry, TIER_RECORD)
-  if (PLUGIN_ROOT !== null) collectRoot(PLUGIN_ROOT, out, TIER_LOCAL)
-  try {
-    for (const name of fs.readdirSync(path.join(DSH_HOME, 'profiles')))
-      collectRoot(path.join(DSH_HOME, 'profiles', name), out, TIER_LOCAL)
-  } catch {}
-  collectRoot(path.join(DSH_HOME), out, TIER_LOCAL)
-  // Last resort: a global install on the entry's own PATH.
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
-    if (dir.length === 0) continue
-    collect(out, path.join(dir, 'home-hosted'), TIER_PATH)
-    collect(out, path.join(dir, 'home-hosted.cmd'), TIER_PATH)
-  }
-  return out
-}
-
 /** The best copy within a tier: the highest version, first-found when equal. */
 function bestOfTier(items) {
   const known = items.filter(item => item.version !== null)
@@ -403,8 +396,9 @@ function * tiers() {
   const onPath = []
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (dir.length === 0) continue
-    collect(onPath, path.join(dir, 'home-hosted'), TIER_PATH)
-    collect(onPath, path.join(dir, 'home-hosted.cmd'), TIER_PATH)
+    // Windows npm installs the POSIX shell script beside its runnable .cmd shim.
+    const names = process.platform === 'win32' ? ['home-hosted.exe', 'home-hosted.cmd'] : ['home-hosted']
+    for (const name of names) collect(onPath, path.join(dir, name), TIER_PATH)
   }
   yield onPath
 }
@@ -450,7 +444,7 @@ const program = isScript ? process.execPath : entry
 const prefix = isScript ? [entry] : []
 
 const first = await launchChild(program, prefix, args)
-if (first.code === 0 || stopping) exitWith(first)
+if (first.code === 0 || first.failedToSpawn || stopping) exitWith(first)
 
 // The panel refused to start, and at boot nothing else can repair it: this launcher is
 // what the entry runs, and a config on an older schema fails here forever. Ask the

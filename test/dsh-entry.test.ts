@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { buildDshEntry, detectProfile, launcherRepair, localDshCommand, needsLauncherRepair, resolveDshLaunch } from '../src/home-hosted/dsh-entry.js'
 import type { DshFacts, DshLaunch } from '../src/home-hosted/dsh-entry.js'
 import { dshLauncherPath, dshLauncherRecordPath, readDshLauncherRecord } from '../src/home-hosted/launcher.js'
-import { run } from '../src/util/exec.js'
+import { runLauncher } from './helpers/program.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
 
@@ -172,7 +172,7 @@ describe('resolving the running dsh', () => {
     expect(entry.args![0]).toBe(launcher)
 
     // The entry home carries no dsh at all; only the recorded clone can serve it.
-    const result = await run(launcher, ['web', '--port', '3080'])
+    const result = await runLauncher(launcher, ['web', '--port', '3080'])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('clone dsh web --port 3080')
   })
@@ -190,7 +190,7 @@ describe('resolving the running dsh', () => {
     // moved copy can only be re-found from the project that installed it.
     expect(readDshLauncherRecord(state)).toMatchObject({ entry, roots: [project] })
 
-    const result = await run(launcher, ['web', '--port', '3080'])
+    const result = await runLauncher(launcher, ['web', '--port', '3080'])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('project dsh web --port 3080')
   })

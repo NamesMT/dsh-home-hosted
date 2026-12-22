@@ -20,7 +20,8 @@ import {
   writeLauncher,
 } from '../src/home-hosted/launcher.js'
 import { run } from '../src/util/exec.js'
-import { tempDir, writeJsonFile } from './helpers/temp.js'
+import { recordingNode, runLauncher } from './helpers/program.js'
+import { expectFileMode, tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
 
 let scratch: TempDir | null = null
@@ -78,7 +79,7 @@ describe('boot launcher', () => {
     const written = writeLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry, resolvedVersion: '0.6.1', minVersion: '0.4.1' })
 
     expect(written.path).toBe(launcherPath(h.state))
-    expect(fs.statSync(written.path).mode & 0o777).toBe(0o755)
+    expectFileMode(written.path, 0o755)
     const source = fs.readFileSync(written.path, 'utf8')
     expect(source.startsWith('#!/usr/bin/env node')).toBe(true)
     expect(source).toContain('managed by dsh-home-hosted')
@@ -112,7 +113,7 @@ describe('boot launcher', () => {
   it('runs the pinned copy and forwards its arguments', async () => {
     const h = harness()
     writeLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry, minVersion: '0.4.1' })
-    const result = await run(launcherPath(h.state), ['up', '--foreground', '--home', '/tmp/example'], { env: isolatedPath() })
+    const result = await runLauncher(launcherPath(h.state), ['up', '--foreground', '--home', '/tmp/example'], { env: isolatedPath() })
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('fake-home-hosted 0.6.1 up --foreground --home /tmp/example')
   })
@@ -143,25 +144,13 @@ describe('boot launcher', () => {
     const h = harness()
     writeLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry, minVersion: '0.4.1' })
 
-    /**
-     * The recorder proves the path was **executed**, not merely consulted.
-     *
-     * Recording a call to the seam is not evidence: replacing `run(interpreter.path, …)` with
-     * `run(process.execPath, …)` left the old version of this test at 32/32, because the seam
-     * is still asked. So the recorder writes a marker file — and prints a version that a real
-     * launcher would not, so a run that skipped the recorder cannot report it either.
-     */
-    const marker = path.join(h.state, 'recorder-ran.txt')
-    const recorder = path.join(h.state, 'recorder-node')
-    fs.writeFileSync(recorder, `#!/bin/sh\nprintf ran > ${JSON.stringify(marker)}\necho "v0.6.1"\n`, { mode: 0o755 })
-    expect(fs.existsSync(marker)).toBe(false)
-
+    const recorder = recordingNode(h.state, launcherPath(h.state))
     const answer = await preflightLauncher(h.state, 10_000, isolatedPath(), {
       platform: 'win32',
-      nodeInterpreter: async () => ({ path: recorder, source: 'bundled' }),
+      nodeInterpreter: async () => ({ path: recorder.path, source: 'bundled' }),
     })
     expect(answer).toBe('0.6.1')
-    expect(fs.readFileSync(marker, 'utf8')).toBe('ran')
+    expect(fs.readFileSync(recorder.marker, 'utf8')).toBe(recorder.path)
 
     // With no node there is nothing to run the launcher with, and null is the honest
     // answer the page turns into "the launcher did not answer".
@@ -204,6 +193,8 @@ describe('boot launcher', () => {
     fs.mkdirSync(binDir, { recursive: true })
     const globalShim = path.join(binDir, 'home-hosted')
     fs.writeFileSync(globalShim, `#!/bin/sh\n# cmd-shim-target=${globalEntry}\nexec node ${JSON.stringify(globalEntry)} "$@"\n`, 'utf8')
+    // npm installs both. The extensionless script cannot be executed on Windows.
+    fs.writeFileSync(globalShim + '.cmd', `@echo off\r\n@node "${globalEntry}" %*\r\n`)
     // A real shim is executable; without this the launcher's PATH fallback finds
     // it and then cannot run it.
     fs.chmodSync(globalShim, 0o755)
@@ -220,7 +211,7 @@ describe('boot launcher', () => {
     writeLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: null, minVersion: '0.4.1' })
     fs.rmSync(path.join(h.dshHome, 'profiles'), { recursive: true, force: true })
     // PATH keeps node (the shebang needs it) but holds no home-hosted install.
-    const result = await run(launcherPath(h.state), ['--version'], { env: isolatedPath() })
+    const result = await runLauncher(launcherPath(h.state), ['--version'], { env: isolatedPath() })
     expect(result.code).toBe(1)
     expect(result.stderr).toContain('no home-hosted CLI found')
   })
@@ -269,7 +260,7 @@ describe('boot launcher', () => {
     expect(launcherPath(h.state)).toBe(path.join(h.state, 'bin', 'home-hosted.mjs'))
     expect(launcherRecordPath(h.state)).toBe(path.join(h.state, 'bin', 'resolved.json'))
     expect(buildLauncherSource({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry, minVersion: '0.4.1' }))
-      .toContain(h.dshHome)
+      .toContain(JSON.stringify(h.dshHome))
   })
 
   /**
@@ -355,7 +346,7 @@ describe('the no-shell guarantee in the process seam', () => {
     const dir = tempDir()
     try {
       const proof = path.join(dir.path, 'PWNED')
-      const result = await run('/bin/echo', [`a; touch ${proof} ; b`])
+      const result = await run(process.execPath, ['-e', 'console.log(process.argv.slice(1).join(" "))', '--', `a; touch ${proof} ; b`])
       // The text arrived verbatim, as one argument...
       expect(result.stdout).toContain(`a; touch ${proof} ; b`)
       // ...and nothing ran it.
@@ -367,7 +358,7 @@ describe('the no-shell guarantee in the process seam', () => {
   })
 
   it('does not expand a command substitution or a glob the shell would', async () => {
-    const result = await run('/bin/echo', ['$(id)', '`id`', '*'])
+    const result = await run(process.execPath, ['-e', 'console.log(process.argv.slice(1).join(" "))', '--', '$(id)', '`id`', '*'])
     expect(result.stdout.trim()).toBe('$(id) `id` *')
     expect(result.stdout).not.toMatch(/uid=/)
   })
@@ -434,7 +425,7 @@ describe('dsh launcher', () => {
     const written = writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry, entryExtension: '.js' })
 
     expect(written.path).toBe(dshLauncherPath(h.state, '.js'))
-    expect(fs.statSync(written.path).mode & 0o777).toBe(0o755)
+    expectFileMode(written.path, 0o755)
     const source = fs.readFileSync(written.path, 'utf8')
     expect(source.startsWith('#!/usr/bin/env node')).toBe(true)
     expect(source).toContain('managed by dsh-home-hosted')
@@ -453,13 +444,13 @@ describe('dsh launcher', () => {
     expect(cjs).toContain("require('node:child_process')")
     expect(cjs).not.toContain('import fs from')
     expect(dshLauncherRecordPath(h.state)).toBe(path.join(h.state, 'bin', 'dsh-resolved.json'))
-    expect(buildDshLauncherSource({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry })).toContain(h.dshHome)
+    expect(buildDshLauncherSource({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry })).toContain(JSON.stringify(h.dshHome))
   })
 
   it('runs the recorded dsh entry and forwards its arguments', async () => {
     const h = dshHarness()
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry })
-    const result = await run(dshLauncherPath(h.state), ['web', '--port', '3080'])
+    const result = await runLauncher(dshLauncherPath(h.state), ['web', '--port', '3080'])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('fake-dsh 0.1.7 @')
     expect(result.stdout).toContain('web --port 3080')
@@ -475,7 +466,7 @@ describe('dsh launcher', () => {
     const written = writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: cjs, entryExtension: '.cjs' })
     expect(written.path).toBe(dshLauncherPath(h.state, '.cjs'))
 
-    const result = await run(written.path, ['web'])
+    const result = await runLauncher(written.path, ['web'])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('fake-cjs-dsh @' + cjs + ' web')
   })
@@ -483,14 +474,14 @@ describe('dsh launcher', () => {
   it('re-finds a local build whose recorded path moved', async () => {
     const h = dshHarness()
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry })
-    expect((await run(dshLauncherPath(h.state), ['web'])).stdout).toContain('fake-dsh 0.1.7')
+    expect((await runLauncher(dshLauncherPath(h.state), ['web'])).stdout).toContain('fake-dsh 0.1.7')
 
     // A rebuild/move of the clone leaves the recorded path dangling.
     const store = path.join(h.profile, 'node_modules', '.pnpm')
     fs.renameSync(path.join(store, '@deepseek-ai+dsh@0.1.7_pnpmhash'), path.join(store, '@deepseek-ai+dsh@0.1.7_otherhash'))
     expect(fs.existsSync(h.entry)).toBe(false)
 
-    const after = await run(dshLauncherPath(h.state), ['web'])
+    const after = await runLauncher(dshLauncherPath(h.state), ['web'])
     expect(after.code).toBe(0)
     expect(after.stdout).toContain('fake-dsh 0.1.7')
   })
@@ -502,7 +493,7 @@ describe('dsh launcher', () => {
     // the plugin runs, so the launcher itself must prefer the newer build.
     fakeDsh(h.profile, '0.1.8')
 
-    const result = await run(dshLauncherPath(h.state), ['web'])
+    const result = await runLauncher(dshLauncherPath(h.state), ['web'])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('fake-dsh 0.1.8 @')
     expect(result.stdout).not.toContain('fake-dsh 0.1.6')
@@ -513,7 +504,7 @@ describe('dsh launcher', () => {
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry })
     const other = fakeDsh(h.profile, '0.1.7', 'otherhash')
 
-    const result = await run(dshLauncherPath(h.state), ['web'])
+    const result = await runLauncher(dshLauncherPath(h.state), ['web'])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('fake-dsh 0.1.7 @' + h.entry)
     expect(result.stdout).not.toContain(other)
@@ -523,7 +514,7 @@ describe('dsh launcher', () => {
     const h = pinnedHarness()
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.clone, pinnedEntry: h.clone })
 
-    const result = await run(dshLauncherPath(h.state), ['web'], { env: { PATH: h.pathValue } })
+    const result = await runLauncher(dshLauncherPath(h.state), ['web'], { env: { PATH: h.pathValue } })
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('local-build dsh web')
     expect(result.stdout).not.toContain('fake-dsh 9.9.9')
@@ -538,7 +529,7 @@ describe('dsh launcher', () => {
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.global, pinnedEntry: h.global })
 
     expect(readDshLauncherRecord(h.state)).toMatchObject({ pinned: h.clone })
-    const result = await run(dshLauncherPath(h.state), ['web'], { env: { PATH: h.pathValue } })
+    const result = await runLauncher(dshLauncherPath(h.state), ['web'], { env: { PATH: h.pathValue } })
     expect(result.stdout).toContain('local-build dsh web')
     expect(result.stdout).not.toContain('fake-dsh 9.9.9')
   })
@@ -557,7 +548,7 @@ describe('dsh launcher', () => {
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.clone, pinnedEntry: h.clone })
     fs.rmSync(h.clone)
 
-    const result = await run(dshLauncherPath(h.state), ['web'], { env: { PATH: h.pathValue } })
+    const result = await runLauncher(dshLauncherPath(h.state), ['web'], { env: { PATH: h.pathValue } })
     expect(result.code).toBe(0)
     expect(result.stdout).toContain('fake-dsh 9.9.9')
 
@@ -579,7 +570,7 @@ describe('dsh launcher', () => {
     // version alone and must still lose to a copy that is dsh by construction.
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: null, searchRoots: [impostorRoot, h.profile] })
 
-    const result = await run(dshLauncherPath(h.state), ['web'], { env: { PATH: h.pathValue } })
+    const result = await runLauncher(dshLauncherPath(h.state), ['web'], { env: { PATH: h.pathValue } })
     expect(result.code).toBe(0)
     expect(result.stdout).not.toContain('impostor')
     expect(result.stdout).toContain('fake-dsh 9.9.9')
@@ -600,7 +591,7 @@ describe('dsh launcher', () => {
 
     // PATH keeps node, so the launcher starts, but holds no dsh binary.
     const pathValue = [bin, path.dirname(process.execPath)].join(path.delimiter)
-    const result = await run(dshLauncherPath(h.state), ['web'], { env: { PATH: pathValue } })
+    const result = await runLauncher(dshLauncherPath(h.state), ['web'], { env: { PATH: pathValue } })
     expect(result.code).toBe(1)
     expect(result.stderr).toContain('no dsh entry found')
   })
@@ -618,7 +609,7 @@ describe('dsh launcher', () => {
 
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: entry })
     fs.rmSync(path.join(h.dshHome, 'profiles'), { recursive: true, force: true })
-    expect((await run(dshLauncherPath(h.state), ['web'])).stdout).toContain('project dsh web')
+    expect((await runLauncher(dshLauncherPath(h.state), ['web'])).stdout).toContain('project dsh web')
 
     // A reinstall moves the versioned store path; the project root stays put.
     fs.mkdirSync(path.join(pkg('bbb'), 'lib'), { recursive: true })
@@ -626,7 +617,7 @@ describe('dsh launcher', () => {
     fs.writeFileSync(path.join(pkg('bbb'), 'lib', 'bin.js'), 'console.log("project dsh " + process.argv.slice(2).join(" "))\n', 'utf8')
     fs.rmSync(path.join(store, '@deepseek-ai+dsh@0.1.7_aaa'), { recursive: true, force: true })
 
-    const after = await run(dshLauncherPath(h.state), ['web'])
+    const after = await runLauncher(dshLauncherPath(h.state), ['web'])
     expect(after.code).toBe(0)
     expect(after.stdout).toContain('project dsh web')
   })
@@ -636,7 +627,7 @@ describe('dsh launcher', () => {
     writeDshLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry })
     fs.rmSync(path.join(h.dshHome, 'profiles'), { recursive: true, force: true })
 
-    const result = await run(dshLauncherPath(h.state), ['web'], { env: { PATH: path.dirname(process.execPath) } })
+    const result = await runLauncher(dshLauncherPath(h.state), ['web'], { env: { PATH: path.dirname(process.execPath) } })
     expect(result.code).toBe(1)
     expect(result.stderr.trim().split('\n')).toHaveLength(1)
     expect(result.stderr).toContain('no dsh entry found')
@@ -711,7 +702,8 @@ describe('generated launcher signal handling', () => {
     return result
   }
 
-  it('hands a stop signal to the panel and leaves nothing orphaned', async () => {
+  // Windows terminates a process directly instead of delivering POSIX SIGTERM.
+  it.skipIf(process.platform === 'win32')('hands a stop signal to the panel and leaves nothing orphaned', async () => {
     const h = harness()
     pinnedPanel(h.profile)
     writeLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: h.entry, resolvedVersion: '0.6.1', minVersion: '0.4.1' })

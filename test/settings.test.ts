@@ -5,7 +5,7 @@ import { SettingsStore } from '../src/settings.js'
 import { isRecord } from '../src/shared/contracts.js'
 import type { AgentToolName } from '../src/shared/contracts.js'
 import { APPROVAL_CLASSES, DEFAULT_SETTINGS, SETTINGS_VERSION } from '../src/shared/contracts.js'
-import { tempDir, writeJsonFile } from './helpers/temp.js'
+import { expectFileMode, tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
 
 let scratch: TempDir | null = null
@@ -139,7 +139,7 @@ describe('settings store', () => {
     s.update({ entries: [{ id: 'dsh', autostart: false, onPortConflict: 'block', stopKillPortHolders: false, persistent: false }] })
 
     const file = path.join(path.dirname(s.file), 'settings.json')
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    expectFileMode(file, 0o600)
     const reloaded = new SettingsStore(file, 'dsh')
     expect(reloaded.get().autostart.enabled).toBe(true)
     expect(reloaded.get().agentTools.autoApprove).toEqual(['maintenance', 'lifecycle'])

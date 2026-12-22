@@ -42,7 +42,7 @@ describe('systemd activation', () => {
     // one moment this plan runs. `is-active` would refuse every handover.
     expect(plan?.requires.commands.flat().join(' ')).not.toContain('is-active')
     // The entry's own file is the other proof that it is really installed.
-    expect(plan?.requires.files).toEqual([path.join(home, '.config', 'systemd', 'user', 'home-hosted.service')])
+    expect(plan?.requires.files).toEqual([path.posix.join(home, '.config', 'systemd', 'user', 'home-hosted.service')])
     expect(plan?.display.join('\n')).toContain('systemctl --user restart home-hosted.service')
   })
 
@@ -89,7 +89,7 @@ describe('systemd activation', () => {
     const provider = createSystemdUserProvider(ctxFor({ home, run: runner.run }))
     // Retirement only touches an artifact this plugin wrote, so the unit file has
     // to be there carrying the marker.
-    const file = path.join(home, '.config', 'systemd', 'user', 'home-hosted.service')
+    const file = path.posix.join(home, '.config', 'systemd', 'user', 'home-hosted.service')
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, `# ${spec().marker}\n[Unit]\nDescription=x\n`, 'utf8')
     const retirement = await provider.retireCommands?.(spec())
@@ -102,7 +102,7 @@ describe('systemd activation', () => {
   it('refuses to retire a unit of the same name that this plugin did not write', async () => {
     const runner = fakeRun(() => ({ code: 0 }))
     const provider = createSystemdUserProvider(ctxFor({ home, run: runner.run }))
-    const file = path.join(home, '.config', 'systemd', 'user', 'home-hosted.service')
+    const file = path.posix.join(home, '.config', 'systemd', 'user', 'home-hosted.service')
     fs.mkdirSync(path.dirname(file), { recursive: true })
     // `status()` reports a unit as installed from its name alone, so without the
     // marker check a switch would `disable` and delete somebody else's unit.

@@ -78,7 +78,7 @@ describe('which reports every hit, in the order the OS lists them', () => {
     }
   })
 
-  it('walks PATH itself on POSIX: no `which` binary needed, and only executable files count', async () => {
+  it.skipIf(process.platform === 'win32')('walks PATH itself on POSIX: no `which` binary needed, and only executable files count', async () => {
     scratch = tempDir()
     const dir = (name: string): string => {
       const made = path.join(scratch!.path, name)

@@ -1,7 +1,7 @@
 name: Release
 
 # Manual, version-first release. Dispatch with the version to ship:
-#   * gates on the macOS suite (`platform-gate.yml`) at this exact commit, so a
+#   * gates on the macOS and Windows suites (`platform-gate.yml`) at this exact commit, so a
 #     platform-specific break cannot be published (a dry run exercises the gate too)
 #   * verifies the version, typechecks, tests and builds the host half, the client bundle
 #     and the declarations
@@ -40,7 +40,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The platform gate: macOS must pass before anything is tagged or published.
+  # The platform gate: macOS and Windows must pass before anything is tagged or published.
   # It runs from the same commit being released, on a dry run as well — the gate is exactly
   # what a rehearsal needs to exercise.
   platform-gate:

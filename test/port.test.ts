@@ -6,6 +6,7 @@
  * that keeps this plugin from killing its own host.
  */
 import { createServer } from 'node:net'
+import { once } from 'node:events'
 import { afterEach, describe, expect, it } from 'vitest'
 import { claimPort, parseLsofFields, portBusy, portHolders } from '../src/home-hosted/port.js'
 import type { Server } from 'node:net'
@@ -23,27 +24,41 @@ afterEach(async () => {
   })
 })
 
-async function listen(port: number): Promise<void> {
-  server = createServer().listen(port, '127.0.0.1')
-  await new Promise<void>(resolve => server!.once('listening', () => resolve()))
+async function listen(): Promise<number> {
+  server = createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('expected a TCP listener')
+  return address.port
 }
 
+async function freePort(): Promise<number> {
+  const port = await listen()
+  await new Promise<void>(resolve => server!.close(() => resolve()))
+  server = null
+  return port
+}
+
+// Windows starts PowerShell for each lookup. A cold query alone can take several seconds.
+const lookupBudget = process.platform === 'win32' ? 30_000 : 5000
+
 describe('port holders', () => {
-  it('reports the process listening on a port', async () => {
-    await listen(4790)
-    const lookup = await portHolders(4790)
+  it('reports the process listening on a port', { timeout: lookupBudget }, async () => {
+    const port = await listen()
+    const lookup = await portHolders(port)
     expect(lookup.failure).toBeNull()
     // This test process owns the listener, so it is the holder — proof the OS mapping is read,
     // not guessed from a port being non-zero.
     expect(lookup.holders.map(holder => holder.pid)).toContain(process.pid)
-    expect(await portBusy(4790)).toBe(true)
+    expect(await portBusy(port)).toBe(true)
   })
 
-  it('reads a free port as free, and says so without inventing a holder', async () => {
-    const lookup = await portHolders(4791)
+  it('reads a free port as free, and says so without inventing a holder', { timeout: lookupBudget }, async () => {
+    const port = await freePort()
+    const lookup = await portHolders(port)
     expect(lookup.failure).toBeNull()
     expect(lookup.holders).toEqual([])
-    expect(await portBusy(4791)).toBe(false)
+    expect(await portBusy(port)).toBe(false)
   })
 
   it('rejects something that is not a port', async () => {
@@ -53,8 +68,8 @@ describe('port holders', () => {
 })
 
 describe('claiming a port', () => {
-  it('does nothing, successfully, when the port is already free', async () => {
-    const result = await claimPort({ port: 4792, protect: [process.pid] })
+  it('does nothing, successfully, when the port is already free', { timeout: lookupBudget }, async () => {
+    const result = await claimPort({ port: await freePort(), protect: [process.pid] })
     expect(result.ok).toBe(true)
     expect(result.stopped).toEqual([])
   })
@@ -63,14 +78,14 @@ describe('claiming a port', () => {
    * The refusal that keeps this feature from ending the session it runs in: killing the dsh that
    * hosts the page would close the window the person is clicking in.
    */
-  it('refuses to stop a protected process, and says which one', async () => {
-    await listen(4793)
-    const result = await claimPort({ port: 4793, protect: [process.pid] })
+  it('refuses to stop a protected process, and says which one', { timeout: lookupBudget }, async () => {
+    const port = await listen()
+    const result = await claimPort({ port, protect: [process.pid] })
     expect(result.ok).toBe(false)
     expect(result.detail).toContain(String(process.pid))
     expect(result.stopped).toEqual([])
     // Still listening: a refusal must not have half-killed anything.
-    expect(await portBusy(4793)).toBe(true)
+    expect(await portBusy(port)).toBe(true)
   })
 })
 

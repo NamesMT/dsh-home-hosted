@@ -1182,7 +1182,7 @@ describe('a task whose wrapper the machine can no longer launch', () => {
     const retirement = await provider.retireCommands?.(spec)
     expect(retirement).toBeDefined()
     // The file must appear in at least one removal step; otherwise it is stranded.
-    expect(JSON.stringify(retirement!.commands)).toContain(scriptPath)
+    expect(retirement!.commands.flat().some(word => word.includes(scriptPath))).toBe(true)
   })
 })
 

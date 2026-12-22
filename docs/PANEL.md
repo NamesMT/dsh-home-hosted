@@ -84,7 +84,9 @@ install and disappears when the profile is rebuilt. A boot entry that baked it i
 when it matters. So the entry runs a generated launcher in the plugin state dir
 (`bin/home-hosted.mjs`, updated when its contents change). At boot the launcher finds the pinned copy again —
 recorded path, then `$DSH_HOME/profiles/*` node_modules (flat or pnpm), then PATH — and forwards its
-argv, so the entry survives plugin upgrades and profile reinstalls. The plugin preflights the launcher
+argv, so the entry survives plugin upgrades and profile reinstalls. On Windows the PATH lookup uses
+`home-hosted.exe` or `home-hosted.cmd`, avoiding the Unix shell script npm installs alongside it.
+The plugin preflights the launcher
 the way the unit invokes it and shows the version it answers.
 
 ## One panel root per state root

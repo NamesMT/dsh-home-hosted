@@ -33,7 +33,7 @@ afterEach(() => {
 /** The Electron binary as Desktop reports it; the whole defect is that this is not node. */
 const ELECTRON_EXEC = 'C:\\Users\\me\\AppData\\Local\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe'
 const RESOURCES = 'C:\\Users\\me\\AppData\\Local\\Programs\\DeepSeek Harness\\resources'
-const BUNDLED_NODE = path.join(RESOURCES, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe')
+const BUNDLED_NODE = path.win32.join(RESOURCES, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe')
 
 /**
  * A deps object whose every answer is pinned.
@@ -74,14 +74,6 @@ function pinned(options: {
     asked,
     found,
   }
-}
-
-/** A real executable that answers `--version` with a node-shaped version. */
-function realNode(version: string): string {
-  scratch = tempDir()
-  const file = path.join(scratch.path, 'node')
-  fs.writeFileSync(file, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "v${version}"; else exit 1; fi\n`, { mode: 0o755 })
-  return file
 }
 
 describe('the ordinary case: this process is already node', () => {
@@ -223,7 +215,7 @@ describe('a candidate must be proved by --version, not merely present', () => {
   })
 
   it('accepts a real program that answers --version, and only because it did', async () => {
-    const node = realNode('24.21.0')
+    const node = process.execPath
     const answer = await resolveNodeInterpreter({
       platform: 'win32',
       execPath: ELECTRON_EXEC,
@@ -255,7 +247,7 @@ describe('the answer a caller gets', () => {
     const shim: CliLaunch = { program: '/usr/local/bin/home-hosted', args: [], cliEntry: null, shimPath: '/usr/local/bin/home-hosted', source: 'shim' }
     expect(launchRunsScript(shim)).toBe(false)
 
-    const node = realNode('24.21.0')
+    const node = process.execPath
     const source = async () => ({ path: node, source: 'path' as const })
     expect(await launchArgv(script, ['down'], source)).toEqual([node, '/x/home-hosted.mjs', 'down'])
     expect(await launchArgv(shim, ['down'], source)).toEqual(['/usr/local/bin/home-hosted', 'down'])
@@ -276,7 +268,7 @@ describe('the answer a caller gets', () => {
    * 24.21.0, `spawnSync(entry, …)` answers `EFTYPE` with a null status and nothing runs.
    */
   it('builds an argv whose first word is a program, on both launch shapes', async () => {
-    const node = realNode('24.21.0')
+    const node = process.execPath
     const source = async () => ({ path: node, source: 'path' as const })
 
     // A script launch: the entry becomes an argument *after* the program.

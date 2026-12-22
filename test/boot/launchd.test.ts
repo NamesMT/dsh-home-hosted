@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createLaunchdAgentProvider, createLaunchdDaemonProvider, launchdPlist } from '../../src/boot/launchd.js'
-import { cleanup, ctxFor, fakeRun, spec, tempHome } from './harness.js'
+import { cleanup, ctxFor, fakeRun, quotedStage, spec, tempHome } from './harness.js'
 
 const LABEL = 'dev.home-hosted.home-hosted'
 
@@ -14,8 +14,8 @@ describe('launchd agent', () => {
 
   beforeEach(() => {
     home = tempHome()
-    logDir = path.join(home, 'logs')
-    plistPath = path.join(home, 'Library', 'LaunchAgents', `${LABEL}.plist`)
+    logDir = path.posix.join(home, 'logs')
+    plistPath = path.posix.join(home, 'Library', 'LaunchAgents', `${LABEL}.plist`)
     agentSpec = spec({ logDir })
   })
   afterEach(() => cleanup(home))
@@ -198,12 +198,12 @@ describe('launchd agent', () => {
     fs.writeFileSync(plistPath, launchdPlist(agentSpec))
     const present = await provider.status(agentSpec)
     expect(present.state).toBe('enabled-running')
-    expect(present.detail).toContain(path.join(logDir, `${LABEL}.out.log`))
-    expect(present.detail).toContain(path.join(logDir, `${LABEL}.err.log`))
+    expect(present.detail).toContain(path.posix.join(logDir, `${LABEL}.out.log`))
+    expect(present.detail).toContain(path.posix.join(logDir, `${LABEL}.err.log`))
     // And they are the ones the plist itself carries, from one computation.
     const plist = fs.readFileSync(plistPath, 'utf8')
-    expect(plist).toContain(`<string>${path.join(logDir, `${LABEL}.out.log`)}</string>`)
-    expect(plist).toContain(`<string>${path.join(logDir, `${LABEL}.err.log`)}</string>`)
+    expect(plist).toContain(`<string>${path.posix.join(logDir, `${LABEL}.out.log`)}</string>`)
+    expect(plist).toContain(`<string>${path.posix.join(logDir, `${LABEL}.err.log`)}</string>`)
   })
 
   /**
@@ -229,8 +229,8 @@ describe('launchd agent', () => {
     const status = await provider.status(agentSpec)
     expect(status.state).toBe('enabled-running')
     expect(status.detail).toMatch(/no reachable domain/)
-    expect(status.detail).toContain(path.join(logDir, `${LABEL}.out.log`))
-    expect(status.detail).toContain(path.join(logDir, `${LABEL}.err.log`))
+    expect(status.detail).toContain(path.posix.join(logDir, `${LABEL}.out.log`))
+    expect(status.detail).toContain(path.posix.join(logDir, `${LABEL}.err.log`))
   })
 
   it('tolerates bootout exit 3 and removes the plist', async () => {
@@ -286,7 +286,7 @@ describe('launchd daemon', () => {
 
   beforeEach(() => {
     home = tempHome()
-    logDir = path.join(home, 'logs')
+    logDir = path.posix.join(home, 'logs')
     daemonSpec = spec({ logDir })
   })
   afterEach(() => cleanup(home))
@@ -316,7 +316,7 @@ describe('launchd daemon', () => {
     expect(result.ok).toBe(false)
     expect(result.needsPrivilege).toBe(true)
     expect(result.commands).toEqual([
-      `sudo install -m 0644 ${path.join(home, `${LABEL}.plist`)} ${daemonPath}`,
+      `sudo install -m 0644 ${quotedStage(path.posix.join(home, `${LABEL}.plist`))} ${daemonPath}`,
       `sudo launchctl bootstrap system ${daemonPath}`,
       `sudo launchctl enable system/${LABEL}`,
     ])
@@ -415,7 +415,7 @@ describe('launchd daemon', () => {
     const result = await provider.install(daemonSpec)
     expect(result.ok).toBe(false)
     expect(result.needsPrivilege).toBe(true)
-    const staged = path.join(home, `${LABEL}.plist`)
+    const staged = path.posix.join(home, `${LABEL}.plist`)
     expect(result.commands[0]).toContain(staged)
     expect(fs.existsSync(staged)).toBe(true)
     // The staged daemon names the invoking user, so it does not run the panel as root.

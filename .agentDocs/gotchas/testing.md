@@ -31,7 +31,9 @@ if the code broke. Read this when you write or trust a test.
 - A test that passes only alongside another is not tested; check it also passes in isolation. Give an
   absent-case test its own fixture, or it passes for a previous test's leftover state.
 - Tests here never bind a fixed port, start a real service manager, or write outside a temp dir;
-  compare canonical paths (macOS `/var` → `/private/var`). Windows is not gated yet.
+  use `fs.realpathSync.native` for scratch paths to match discovery on macOS and Windows
+  (including a short `RUNNER~1` path). Use `runLauncher` for generated scripts so Windows
+  invokes Node and POSIX exercises the shebang.
 - **Two branches that share one state value cannot be told apart by asserting the state.** The Windows
   task `status()` returns `bootState(true, true, true)` both for "the wrapper it names is missing" and
   for "the registered action is not this launch", so a drift test that only asserted
@@ -39,7 +41,7 @@ if the code broke. Read this when you write or trust a test.
   first. Assert the `detail`, or arrange for the other cause to be absent. The same test also passed
   while its guard was missing because the fixture had no `.vbs` at all; **one defect can mask another,
   and the mask is what the assertion has to name.**
-- **When CI cannot gate a platform, drive the real thing by hand and record it.** The Windows
+- **CI runs the suite on Windows but does not install boot entries.** The Windows
   autostart path was verified through WSL interop with Administrator rights: real `schtasks.exe`
   registrations, a real copy of the pinned panel CLI, and `/healthz` answering. That is how the
   console-window defect and the swallowed exit code were found — neither is visible to a unit test,

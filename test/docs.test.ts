@@ -59,7 +59,7 @@ function anchorOf(heading: string): string {
 function anchorsIn(text: string): Set<string> {
   const out = new Set<string>()
   let fenced = false
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r\n|\r|\n/)) {
     if (line.trimStart().startsWith('```')) {
       fenced = !fenced
       continue

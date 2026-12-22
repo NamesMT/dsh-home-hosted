@@ -129,7 +129,7 @@ export async function resolveNodeInterpreter(deps: NodeInterpreterDeps = {}): Pr
 
   // 2. Desktop's own standalone node, beside the Electron binary rather than inside it.
   if (typeof resourcesPath === 'string' && resourcesPath.length > 0) {
-    const bundled = path.join(resourcesPath, ...BUNDLED_NODE_DIRS, platform === 'win32' ? 'node.exe' : 'node')
+    const bundled = (platform === 'win32' ? path.win32 : path.posix).join(resourcesPath, ...BUNDLED_NODE_DIRS, platform === 'win32' ? 'node.exe' : 'node')
     if (exists(bundled) && await probe(bundled))
       return { path: bundled, source: 'bundled' }
   }

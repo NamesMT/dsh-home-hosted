@@ -2,9 +2,9 @@
  * Small filesystem helpers. Every write is atomic (temp file + rename) so a
  * reader never sees half a file, and secret-bearing files are created 0600.
  */
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import process from 'node:process'
 
 export function readText(file: string): string | null {
   try {
@@ -78,18 +78,25 @@ export function ensureDir(dir: string, mode = 0o700): void {
 /** Write a file through a sibling temp file, then rename it into place. */
 export function writeFileAtomic(file: string, data: string, mode?: number): void {
   ensureDir(path.dirname(file))
-  const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`)
-  const fd = fs.openSync(temp, 'w', mode ?? 0o644)
+  const temp = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`)
+  const fd = fs.openSync(temp, 'wx', mode ?? 0o644)
   try {
-    fs.writeFileSync(fd, data, 'utf8')
-    fs.fsyncSync(fd)
+    try {
+      fs.writeFileSync(fd, data, 'utf8')
+      fs.fsyncSync(fd)
+    }
+    finally {
+      fs.closeSync(fd)
+    }
+    if (mode !== undefined)
+      fs.chmodSync(temp, mode)
+    fs.renameSync(temp, file)
   }
-  finally {
-    fs.closeSync(fd)
+  catch (error) {
+    // Windows may refuse to replace an open file. Keep the original error.
+    try { fs.unlinkSync(temp) } catch {}
+    throw error
   }
-  if (mode !== undefined)
-    fs.chmodSync(temp, mode)
-  fs.renameSync(temp, file)
 }
 
 export function writeJsonAtomic(file: string, value: unknown, mode?: number): void {

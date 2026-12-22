@@ -14,7 +14,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountOf, bootUserName, currentUser, parsePasswd, uidOf } from '../../src/boot/common.js'
 import { launchdPlist } from '../../src/boot/launchd.js'
 import { systemdSystemUnit } from '../../src/boot/systemd.js'
@@ -116,43 +116,31 @@ describe('account resolution', () => {
   })
 
   it('reads the panel root\'s owner from a root shell with no elevating tool', () => {
-    // `USER=root` with no `SUDO_UID`: a root shell, or a root systemd unit starting
-    // this dsh. The uid is honestly 0, so the *files* are what say whose panel it
-    // is — a root passwd row must not short-circuit that answer. The fixture dir is
-    // owned by whoever created it, which is all this rule needs.
     const dir = tempHome()
     try {
-      const ownerUid = fs.statSync(dir).uid
-      // The fixture database holds the owner only when the owner is one of its
-      // rows; otherwise the rule cannot answer and root stays the verdict.
-      const known = PASSWD.find(row => row.uid === ownerUid)
+      // Pin the owner rather than relying on the CI user's uid (always zero on Windows).
+      const stat = fs.statSync(dir)
+      using owner = vi.spyOn(fs, 'statSync').mockReturnValueOnce(Object.assign(stat, { uid: USER_UID }))
       const resolved = accountOf({ passwd: PASSWD, env: { USER: 'root', HOME: '/root', LOGNAME: 'root' }, uid: 0, ownerPaths: [dir] })
-      if (known === undefined)
-        expect(resolved?.root).toBe(true)
-      else
-        expect(resolved).toMatchObject({ name: known.name, uid: known.uid, root: known.uid === 0 })
+      expect(owner).toHaveBeenCalledWith(dir)
+      expect(resolved).toMatchObject({ name: USER, uid: USER_UID, root: false })
     }
     finally {
       cleanup(dir)
     }
   })
 
-  /**
-   * A database that does **not** hold the directory's owner is the case the name
-   * describes, and the previous version could never reach it: `PASSWD` deliberately
-   * contains uid 1000 (the CI user) while a `tempHome()` directory is owned by whoever
-   * runs the suite, so its guard was false on every machine and the test asserted
-   * nothing. Here the owner is deliberately absent from the supplied rows, so the
-   * question is actually asked: no account may be invented from that uid.
-   */
   it('never reports a uid the user database does not know as a chosen account', () => {
     const dir = tempHome()
     try {
-      const ownerUid = fs.statSync(dir).uid
+      const stat = fs.statSync(dir)
+      const ownerUid = UNKNOWN_UID
+      using owner = vi.spyOn(fs, 'statSync').mockReturnValueOnce(Object.assign(stat, { uid: ownerUid }))
       const rootOnly = parsePasswd('root:x:0:0:root:/root:/bin/sh')
       const resolved = accountOf({ passwd: rootOnly, env: { LOGNAME: 'root', USER: 'root' }, uid: 0, ownerPaths: [dir] })
       // Forced: the fixture cannot accidentally describe the owner, so the assertion
       // below always has a real answer to judge.
+      expect(owner).toHaveBeenCalledWith(dir)
       expect(rootOnly.some(row => row.uid === ownerUid)).toBe(false)
       // Root or nothing is acceptable; an account derived from the owner's uid is not,
       // since that uid is exactly what the database could not confirm.

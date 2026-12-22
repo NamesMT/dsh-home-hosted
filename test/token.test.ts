@@ -3,7 +3,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { credentialEnrolled, ensureToken, MANAGED_TOKEN_NAME, MANAGED_TOKEN_SCOPES, readStoredToken, reclaimToken, storeToken, storedTokenPath, tokenSlot } from '../src/home-hosted/token.js'
 import { secretsFile } from '../src/home-hosted/layout.js'
-import { tempDir, writeJsonFile } from './helpers/temp.js'
+import { expectFileMode, tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
 import type { RunResult } from '../src/util/exec.js'
 
@@ -71,7 +71,7 @@ describe('panel API token', () => {
     // The plaintext comes back on stdout, so it must never also be passed in the environment.
     expect(calls[0]?.env.HHOSTED_TOKEN).toBeUndefined()
     expect(readStoredToken(state)).toBe('dsh-home-hosted:minted-token')
-    expect(fs.statSync(storedTokenPath(state)).mode & 0o777).toBe(0o600)
+    expectFileMode(storedTokenPath(state), 0o600)
   })
 
   /**
@@ -484,7 +484,7 @@ describe('reclaiming a refused panel token', () => {
     expect(result.token).toBe('dsh-home-hosted:fresh-token')
     expect(result.token).not.toBe('old-token')
     expect(readStoredToken(state)).toBe('dsh-home-hosted:fresh-token')
-    expect(fs.statSync(storedTokenPath(state)).mode & 0o777).toBe(0o600)
+    expectFileMode(storedTokenPath(state), 0o600)
   })
 
   it('keeps the old token when the CLI refuses, so nothing is half-written', async () => {

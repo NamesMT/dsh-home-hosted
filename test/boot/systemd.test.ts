@@ -2,12 +2,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSystemdSystemProvider, createSystemdUserProvider, systemdSystemUnit, systemdUserUnit } from '../../src/boot/systemd.js'
-import { cleanup, ctxFor, fakeRun, spec, tempHome } from './harness.js'
+import { cleanup, ctxFor, fakeRun, quotedStage, spec, tempHome } from './harness.js'
 
 const UNIT = 'home-hosted.service'
 
 function unitPath(home: string): string {
-  return path.join(home, '.config', 'systemd', 'user', UNIT)
+  return path.posix.join(home, '.config', 'systemd', 'user', UNIT)
 }
 
 describe('systemd --user', () => {
@@ -420,12 +420,12 @@ describe('systemd system', () => {
     expect(result.ok).toBe(false)
     expect(result.needsPrivilege).toBe(true)
     expect(result.commands).toEqual([
-      `sudo install -m 0644 ${path.join(home, `home-hosted-${unitName}.service`)} ${unitFile}`,
+      `sudo install -m 0644 ${quotedStage(path.posix.join(home, `home-hosted-${unitName}.service`))} ${unitFile}`,
       `sudo systemctl daemon-reload`,
       `sudo systemctl enable --now ${unitName}.service`,
     ])
     expect(runner.calls.some(call => call.command === 'sudo')).toBe(false)
-    expect(fs.existsSync(path.join(home, `home-hosted-${unitName}.service`))).toBe(true)
+    expect(fs.existsSync(path.posix.join(home, `home-hosted-${unitName}.service`))).toBe(true)
   })
 
   it('installs through `sudo -n` and never through a shell', async () => {
@@ -457,7 +457,7 @@ describe('systemd system', () => {
     const result = await provider.install(spec({ unitName }))
     expect(result.ok).toBe(true)
     expect(result.needsPrivilege).toBe(true)
-    expect(runner.lines()).toContain(`sudo -n install -m 0644 ${path.join(home, `home-hosted-${unitName}.service`)} ${unitFile}`)
+    expect(runner.lines()).toContain(`sudo -n install -m 0644 ${path.posix.join(home, `home-hosted-${unitName}.service`)} ${unitFile}`)
     expect(runner.lines()).toContain('sudo -n systemctl daemon-reload')
     expect(runner.lines()).toContain(`sudo -n systemctl enable --now ${unitName}.service`)
     // Never `User=root`: the account is whoever the login named, and a root answer

@@ -18,6 +18,7 @@ import { buildLauncherSource, launcherPath, writeLauncher } from '../src/home-ho
 import type { CliAnswer } from '../src/home-hosted/panel-migrate.js'
 import { panelDistPath, panelSchemaMaps } from './helpers/panel-schema.js'
 import { run } from '../src/util/exec.js'
+import { runLauncher } from './helpers/program.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
 
@@ -183,7 +184,7 @@ describe('the generated launcher lifts an old config at boot', () => {
     const home = path.join(root, 'home')
     // A real package layout, because the launcher reads a candidate's version from its manifest and
     // only a versioned candidate outranks the PATH tier.
-    const pkg = path.join(root, 'pkg')
+    const pkg = path.join(root, 'local package')
     const cli = path.join(pkg, 'cli.mjs')
     // The CLI's state: `schema` is lifted by migrate, `up` refuses to run until it is 2.
     const stateFile = path.join(root, 'cli-state.json')
@@ -219,8 +220,11 @@ describe('the generated launcher lifts an old config at boot', () => {
     ].join('\n'), 'utf8')
     // A plain executable (a shim, or a global bin with a shebang) is run directly, so the launcher
     // must not prefix its own path as an argument — the migrate call shares that invocation.
-    const resolvedEntry = options.executable === true ? path.join(pkg, 'home-hosted') : cli
-    if (options.executable === true) {
+    const resolvedEntry = options.executable === true ? path.join(pkg, process.platform === 'win32' ? 'home-hosted.cmd' : 'home-hosted') : cli
+    if (options.executable && process.platform === 'win32') {
+      fs.writeFileSync(resolvedEntry, `@echo off\r\n@node "${cli}" %*\r\n`)
+    }
+    else if (options.executable) {
       fs.writeFileSync(resolvedEntry, `#!/usr/bin/env node\n${fs.readFileSync(cli, 'utf8')}`, 'utf8')
       fs.chmodSync(resolvedEntry, 0o755)
     }
@@ -229,7 +233,7 @@ describe('the generated launcher lifts an old config at boot', () => {
   }
 
   const boot = async (c: BootCase): Promise<{ code: number | null, stdout: string, stderr: string }> =>
-    await run(c.launcher, ['up', '--foreground', '--home', c.home], { timeoutMs: 20_000, env: isolatedPath() })
+    await runLauncher(c.launcher, ['up', '--foreground', '--home', c.home], { timeoutMs: 20_000, env: isolatedPath() })
 
   it('migrates, then starts the panel on a second attempt', async () => {
     const c = bootCase()
@@ -275,7 +279,7 @@ describe('the generated launcher lifts an old config at boot', () => {
     const c = bootCase()
     // `down` fails here too, and `--foreground` is what tells the two apart: a stop must never lift
     // a config, so the failure stands and nothing is written.
-    const result = await run(c.launcher, ['down', '--home', c.home], { timeoutMs: 20_000, env: isolatedPath() })
+    const result = await runLauncher(c.launcher, ['down', '--home', c.home], { timeoutMs: 20_000, env: isolatedPath() })
     expect(result.code).not.toBe(0)
     expect(result.stderr).not.toContain('lifting it')
     expect(fs.readFileSync(path.join(c.root, 'cli-state.json'), 'utf8')).toContain('"schema": 1')
@@ -322,17 +326,18 @@ describe('the generated launcher reports a start it could not perform', () => {
   it('exits non-zero when the CLI cannot be spawned, and says why', async () => {
     const dir = tempDir()
     try {
-      // No script extension, so the launcher runs this file directly; mode 0600 makes that EACCES.
+      // No JS extension. Windows looks for an executable and POSIX checks the mode.
       const entry = path.join(dir.path, 'cli')
       fs.writeFileSync(entry, '#!/usr/bin/env node\n')
       fs.chmodSync(entry, 0o600)
       writeLauncher({ stateDir: path.join(dir.path, 'state'), dshHome: '/tmp/none', resolvedEntry: entry, minVersion: '0.9.0' })
       // An isolated PATH: the launcher's last resort is a `home-hosted` on PATH, and under a
       // lifecycle script the repo's own is there — it would legitimately win over this entry.
-      const result = await run(launcherPath(path.join(dir.path, 'state')), ['up', '--foreground', '--home', path.join(dir.path, 'home')], { timeoutMs: 20_000, env: isolatedPath() })
+      const result = await runLauncher(launcherPath(path.join(dir.path, 'state')), ['up', '--foreground', '--home', path.join(dir.path, 'home')], { timeoutMs: 20_000, env: isolatedPath() })
       expect(result.code).not.toBe(0)
       expect(result.stderr).toContain('could not start')
-      expect(result.stderr).toContain('EACCES')
+      expect(result.stderr).toContain(process.platform === 'win32' ? 'ENOENT' : 'EACCES')
+      expect(result.stderr).not.toContain('triggerUncaughtException')
     }
     finally {
       dir.cleanup()

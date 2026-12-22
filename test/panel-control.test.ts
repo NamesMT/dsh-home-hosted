@@ -21,7 +21,7 @@ import type { ActivationPlan, PanelControlDeps } from '../src/home-hosted/panel-
 import { helperArgv, launchArgv } from '../src/home-hosted/node-interpreter.js'
 import type { NodeInterpreterSource } from '../src/home-hosted/node-interpreter.js'
 import type { RunResult } from '../src/util/exec.js'
-import { tempDir } from './helpers/temp.js'
+import { expectFileMode, tempDir } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
 
 let scratch: TempDir | null = null
@@ -176,7 +176,7 @@ describe('panel control', () => {
     expect(source.startsWith('#!/usr/bin/env node')).toBe(true)
     expect(source).toContain('managed by dsh-home-hosted')
     expect(source).toContain('4242')
-    expect(source).toContain(`"${path.join(d.stateDir, 'bin', 'panel-takeover.log')}"`)
+    expect(source).toContain(JSON.stringify(path.join(d.stateDir, 'bin', 'panel-takeover.log')))
     expect(source).not.toMatch(/from '\.\.?\//)
     expect(source).toContain('up')
     // Stop the panel the supported way, through the CLI's own `down`.
@@ -306,7 +306,7 @@ describe('panel control', () => {
     const { deps: d } = deps()
     const file = writeTakeoverHelper(d, null)
     expect(file).toBe(takeoverHelperPath(d.stateDir))
-    expect(fs.statSync(file).mode & 0o777).toBe(0o755)
+    expectFileMode(file, 0o755)
   })
 
   it('replaces a panel from a detached helper that outlives this process', async () => {
@@ -440,7 +440,7 @@ describe('the activation helper', () => {
     fs.mkdirSync(state, { recursive: true })
     const file = writeActivationHelper(state, plan)
     expect(file).toBe(activationHelperPath(state))
-    expect(fs.statSync(file).mode & 0o777).toBe(0o755)
+    expectFileMode(file, 0o755)
   })
 
   it('spawns the helper detached and never waits for it', async () => {
