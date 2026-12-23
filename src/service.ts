@@ -29,18 +29,15 @@ import { claimPort, portHolders } from './home-hosted/port.js'
 import type { PortHolder } from './home-hosted/port.js'
 import { activationLogPath, spawnActivation, spawnDetached, spawnTakeover, startPanel as startPanelProcess, stopPanel as stopPanelProcess } from './home-hosted/panel-control.js'
 import { launchArgv, NO_INTERPRETER_DETAIL } from './home-hosted/node-interpreter.js'
-import { CLIENT_LABEL, PanelClient, PanelError, probeToken } from './home-hosted/panel.js'
-import type { TokenProbe } from './home-hosted/panel.js'
-import { answersForHome, credentialOrigin, type HealthReads, type PanelRuntime, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
-import { firstRunPassword } from './home-hosted/first-run-password.js'
+import { CLIENT_LABEL, PanelClient, PanelError } from './home-hosted/panel.js'
+import { type HealthReads, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
 import { positionals } from './tools.js'
 import { peelDirFlags } from './util/args.js'
 import type { AccountLimits } from './home-hosted/account-limits.js'
 import { readAccountLimits } from './home-hosted/account-limits.js'
-import type { SharedAccountResult } from './home-hosted/token.js'
-import { accountStamp, forgetStoredToken, heldTokens, mayCreateUnasked, mayWriteEntries, PROGRAM_ACCOUNT_IDS, rememberShared, setUpSharedAccount, sharedAccount, tokenSlot } from './home-hosted/token.js'
+import { PROGRAM_ACCOUNT_IDS, tokenSlot } from './home-hosted/token.js'
 import type { SettingsStore } from './settings.js'
 import { bootUnitName, dshHome } from './util/paths.js'
 import type { RunResult } from './util/exec.js'
@@ -49,6 +46,7 @@ import { failureOutput, run } from './util/exec.js'
 import { suggestName } from './util/suggest.js'
 import { readJson, writeJsonAtomic } from './util/fsx.js'
 import { PanelCli } from './service/cli.js'
+import { PanelConnection } from './service/connection.js'
 import { HomeHostedError } from './service/error.js'
 import { ENTRY_ID_PATTERN, configuredPort, managedWorkspace, selfEntryId, writtenBy } from './service/facts.js'
 import type { BootLadderLike, HomeHostedServiceOptions } from './service/options.js'
@@ -60,9 +58,6 @@ import { PanelUi } from './service/ui.js'
 export type { BootInstallResult } from './shared/contracts.js'
 export { HomeHostedError } from './service/error.js'
 export type { BootLadderLike, HomeHostedServiceOptions } from './service/options.js'
-
-/** A token probe is an auxiliary fact, not a user action: never let it stall a poll. */
-const TOKEN_PROBE_TIMEOUT_MS = 3000
 
 /** How much of the panel console a call reads when it names no count. */
 const CONSOLE_DEFAULT_LINES = 50
@@ -112,28 +107,12 @@ interface BootArtifactFailure {
 /** A spec a provider can write, or the reason there is none. */
 type BootArtifact = { spec: BootSpec } | { failure: BootArtifactFailure }
 
-function samePanel(a: PanelRuntime, b: PanelRuntime): boolean {
-  return a.url === b.url && a.pid === b.pid && a.startedAt === b.startedAt
-}
-
-interface CachedClient {
-  runtime: PanelRuntime
-  token: string
-  client: PanelClient
-  until: number
-}
-
 interface LiveEntry {
   view: ServerEntryView
   config: ServerEntry
 }
 
 export class HomeHostedService extends Service {
-  private clientCache: CachedClient | null = null
-  /** The last token this service proved against a panel, so a poll does not re-probe it. */
-  private readonly refusals = new Map<string, { runtime: PanelRuntime, stamp: string, times: number, until: number }>()
-  private tokenProof: { runtime: PanelRuntime, token: string, until: number } | null = null
-  private tokenDetail = ''
   /** When a missing managed entry was last put back, so a poll cannot become a write loop. */
   private entryRecoveryAt = 0
   /** When a managed row was last re-pointed at the pinned dsh, for the same reason. */
@@ -154,12 +133,14 @@ export class HomeHostedService extends Service {
   private readonly cli: PanelCli
   private readonly ui: PanelUi
   private readonly skills: AgentSkills
+  private readonly connection: PanelConnection
 
   constructor(ctx: Context, private readonly options: HomeHostedServiceOptions) {
     super(ctx, 'homeHosted')
     this.cli = new PanelCli(options, pluginRoot())
     this.ui = new PanelUi(options, this.cli)
     this.skills = new AgentSkills(options, this.cli)
+    this.connection = new PanelConnection(options, this.cli)
     this.snapshotsFile = path.join(options.stateDir, 'snapshots.json')
   }
 
@@ -266,90 +247,6 @@ export class HomeHostedService extends Service {
   }
 
   /**
-   * The first credential held for a panel that it accepts. It never makes one: a poll reaches this.
-   * `probe` is what the panel said when none was accepted, or `null` when none is held.
-   */
-  private async acceptedToken(home: string, runtime: PanelRuntime, slot?: string, timeoutMs = 5000, reads?: HealthReads): Promise<{ token: string | null, probe: TokenProbe | null }> {
-    rememberShared(home, this.options.stateDir)
-    const held = heldTokens(home, this.options.stateDir, slot)
-    if (held.length === 0)
-      return { token: null, probe: null }
-    if (!(await answersForHome(home, runtime, reads)))
-      return { token: null, probe: 'unreachable' }
-    let refused = false
-    let probe: TokenProbe | null = null
-    for (const token of held) {
-      const proven = this.tokenProven(runtime, token)
-      const answer = proven
-        ? 'ok'
-        : this.tokenRefused(home, runtime, token) ? 'refused' : await probeToken(credentialOrigin(runtime), token, timeoutMs)
-      if (answer === 'ok') {
-        // The shared account took over from the one an earlier release minted.
-        if (refused)
-          forgetStoredToken(this.options.stateDir, slot)
-        // Only the panel's own answer counts as proof, or a poll would extend an old one for ever.
-        if (!proven)
-          this.proveToken(runtime, token)
-        return { token, probe: answer }
-      }
-      if (answer === 'refused') {
-        refused = true
-        this.refuseToken(home, runtime, token)
-      }
-      // One that could not be asked leaves the answer open, whatever another was told.
-      probe = probe === 'unreachable' ? probe : answer
-    }
-    return { token: null, probe }
-  }
-
-  /** A client that reports a refusal back, so the proof and the cached client go with it. */
-  private clientFor(home: string, runtime: PanelRuntime, token: string, options: { workspace?: string, timeoutMs?: number } = {}): PanelClient {
-    return new PanelClient({
-      baseUrl: credentialOrigin(runtime),
-      token,
-      ...options,
-      onRefused: () => this.refuseToken(home, runtime, token),
-    })
-  }
-
-  /** An automatic read uses a credential already held for that panel, and never makes one. */
-  private async storedForeignClient(home: string): Promise<PanelClient | null> {
-    const runtime = readRuntime(home)
-    if (!runtime?.url)
-      return null
-    const slot = tokenSlot(home)
-    const held = heldTokens(home, this.options.stateDir, slot)
-    // One credential needs no separate proof: the read itself is one.
-    const only = held.length === 1 && !this.tokenRefused(home, runtime, held[0]!) && await answersForHome(home, runtime) ? held[0]! : null
-    const token = held.length > 1 ? (await this.acceptedToken(home, runtime, slot)).token : only
-    return token === null ? null : this.clientFor(home, runtime, token, { timeoutMs: 5000 })
-  }
-
-  /**
-   * A client for another panel, because the caller chose its API: that panel's shared account, created
-   * when there is none. One that exists with a secret nobody here holds is left alone, since replacing
-   * it would cut off whatever does.
-   */
-  private async foreignClient(home: string): Promise<PanelClient> {
-    const runtime = readRuntime(home)
-    if (runtime === null || runtime.url.length === 0 || !(await answersForHome(home, runtime)))
-      throw new HomeHostedError(`no panel is running at ${home}, so its API cannot be used`, 'PANEL_UNAVAILABLE')
-    const accepted = await this.acceptedToken(home, runtime, tokenSlot(home))
-    if (accepted.probe === 'unreachable')
-      throw new HomeHostedError(`the panel at ${home} did not say whether it accepts this credential`, 'PANEL_UNAVAILABLE')
-    let { token } = accepted
-    if (token === null) {
-      const shared = await this.setUpShared(home, false)
-      if (shared.token === null)
-        throw new HomeHostedError(shared.detail, 'TOKEN_UNAVAILABLE')
-      if (this.tokenRefused(home, runtime, shared.token))
-        throw new HomeHostedError(`the panel at ${home} refuses its shared account's credential; try again in a few minutes`, 'TOKEN_UNAVAILABLE')
-      token = shared.token
-    }
-    return this.clientFor(home, runtime, token, { workspace: managedWorkspace() })
-  }
-
-  /**
    * Start, stop or restart one entry through that panel's own CLI: this plugin
    * holds no API token for a panel it does not manage, and a config edit cannot
    * start anything.
@@ -375,12 +272,6 @@ export class HomeHostedService extends Service {
     return { port }
   }
 
-  /** Drop what was built from the panel or the token that was in play. */
-  private forgetConnection(): void {
-    this.clientCache = null
-    this.tokenProof = null
-  }
-
   // -------------------------------------------------------------------------
   // Panel
   // -------------------------------------------------------------------------
@@ -403,226 +294,12 @@ export class HomeHostedService extends Service {
     setControl(this.options.home, { port }, writtenBy(this.options.home))
   }
 
-  /** Whether this exact token was already proved against this exact panel. */
-  private tokenProven(runtime: PanelRuntime, token: string): boolean {
-    return this.tokenProof !== null && this.tokenProof.until > Date.now()
-      && samePanel(this.tokenProof.runtime, runtime) && this.tokenProof.token === token
-  }
-
-  /**
-   * Whether this panel refused this token and nothing about its account changed since. Every refusal
-   * counts towards the panel's lockout for this address, which a person on this machine shares, so it
-   * is asked again ever more rarely. Not never: the panel also refuses a good one while locked out.
-   */
-  private tokenRefused(home: string, runtime: PanelRuntime, token: string): boolean {
-    const known = this.refusals.get(token)
-    return known !== undefined && known.until > Date.now() && samePanel(known.runtime, runtime)
-      && known.stamp === accountStamp(home, token)
-  }
-
-  private refuseToken(home: string, runtime: PanelRuntime, token: string): void {
-    if (this.tokenProof?.token === token)
-      this.tokenProof = null
-    if (this.clientCache?.token === token)
-      this.clientCache = null
-    if (this.tokenRefused(home, runtime, token))
-      return
-    const stamp = accountStamp(home, token)
-    const known = this.refusals.get(token)
-    const times = known !== undefined && known.stamp === stamp && samePanel(known.runtime, runtime) ? known.times + 1 : 0
-    this.refusals.set(token, { runtime, stamp, times, until: Date.now() + Math.min(60_000 * 2 ** times, 3_600_000) })
-  }
-
-  private proveToken(runtime: PanelRuntime, token: string): void {
-    this.refusals.delete(token)
-    this.tokenProof = { runtime, token, until: Date.now() + 30_000 }
-  }
-
-  async panelStatus(reads?: HealthReads): Promise<PanelStatus> {
-    const runtime = readRuntime(this.options.home)
-    // Judged by whether it *answers*, never by whether its pid exists: the OS recycles pids.
-    const answered = runtime !== null && await probePanel(runtime.url, reads)
-
-    // The token state is measured, not assumed: when the panel answers, every credential held for it
-    // is proved against it. A refusal is `stale`; a panel that would not answer the API call leaves
-    // the state `unknown` rather than claiming a measurement that was never taken.
-    let token: PanelStatus['token'] = 'unknown'
-    let tokenVerified = false
-    let mayWrite = false
-    const shared = sharedAccount(this.options.home)
-    if (answered) {
-      const accepted = await this.acceptedToken(this.options.home, runtime, undefined, TOKEN_PROBE_TIMEOUT_MS, reads)
-      if (accepted.probe === null) {
-        token = shared === null ? 'absent' : 'present'
-      }
-      else if (accepted.probe !== 'unreachable') {
-        token = accepted.token === null ? 'stale' : 'enrolled'
-        tokenVerified = true
-      }
-      mayWrite = accepted.token !== null && mayWriteEntries(this.options.home, accepted.token, managedWorkspace())
-    }
-
-    // Neither a refused token nor one the person did not grant `config` is a write path.
-    const writeVia: PanelStatus['writeVia'] = mayWrite ? 'api' : 'file'
-
-    const password = firstRunPassword(this.options.home)
-
-    return {
-      home: this.options.home,
-      reachable: answered,
-      configPort: configuredPort(this.options.home),
-      url: runtime?.url ?? null,
-      version: runtime?.version ?? null,
-      pid: runtime?.pid ?? null,
-      writeVia,
-      token,
-      tokenVerified,
-      ...(token !== 'enrolled' && shared?.scopes ? { sharedScopes: shared.scopes } : {}),
-      ...(password.state === 'recorded' || password.state === 'unrecorded'
-        ? { firstRunPassword: password }
-        : {}),
-      detail: answered
-        ? (token === 'enrolled'
-            ? (mayWrite
-                ? (this.tokenDetail || 'the panel is answering and accepts this plugin\'s credential')
-                : 'the shared agent account may not change servers here, so entry changes go to the workspace config file; grant it `config` in the panel\'s Accounts to use the API')
-            : token === 'stale'
-              ? 'the panel refused this plugin\'s credential, so writes go straight to the workspace config file until the shared agent account is set up again'
-              : token === 'present'
-                ? shared?.enabled === false
-                  ? 'the shared agent account is disabled; enable it in the panel\'s Accounts to use it'
-                  : 'the panel is answering, but the shared agent account\'s secret is not kept on this machine'
-                : token === 'absent'
-                  ? 'the panel is answering but there is no shared agent account yet; writes go to the workspace config file until one is created'
-                  : 'the panel answered, but this plugin\'s credential could not be checked')
-        : (runtime === null
-            ? 'no .hh/run.json: the panel is not running, so entries are written straight to the workspace config file'
-            : token === 'present' || token === 'stale'
-              ? 'the panel process is up but does not answer with this plugin\'s API token, so this page cannot reach it'
-              : 'the panel process is alive but is not answering'),
-    }
-  }
-
-  /**
-   * Make the machine's shared agent account usable and prove it: create it, or replace a secret this
-   * machine no longer holds. Only the page's button calls this.
-   *
-   * The panel is not required to be *answering*: a refused credential is a common reason it cannot be
-   * reached. Only a panel that was never started is refused.
-   */
-  async reclaimPanelToken(): Promise<HomeHostedStatus> {
-    const runtime = readRuntime(this.options.home)
-    if (runtime === null) {
-      throw new HomeHostedError(
-        'the panel has not been started, so it has no accounts yet; start it first',
-        'PANEL_UNAVAILABLE',
-      )
-    }
-    const answering = await probePanel(runtime.url)
-
-    const result = await this.setUpShared(this.options.home, true)
-    this.forgetConnection()
-    this.tokenDetail = result.detail
-    if (result.token === null)
-      throw new HomeHostedError(result.detail, 'TOKEN_RECLAIM_FAILED')
-
-    if (!answering) {
-      // Ready, but there is nothing to hand it to yet. The page says so
-      // instead of claiming a verification it could not take.
-      this.tokenDetail = `${result.detail}; the panel is not answering, so it could not be proved yet`
-      return await this.status()
-    }
-
-    const probe = await answersForHome(this.options.home, runtime)
-      ? await probeToken(credentialOrigin(runtime), result.token, TOKEN_PROBE_TIMEOUT_MS)
-      : 'unreachable'
-    if (probe !== 'ok') {
-      throw new HomeHostedError(
-        probe === 'refused'
-          ? 'the shared account is ready, but the panel refused it; check the panel log before trying again'
-          : 'the shared account is ready, but the panel stopped answering before it could be verified',
-        'TOKEN_RECLAIM_UNVERIFIED',
-      )
-    }
-    // An earlier release's own credential would still be tried first.
-    forgetStoredToken(this.options.stateDir)
-    this.proveToken(runtime, result.token)
-    return await this.status()
-  }
-
-  /** Every way to the account passes here, so its removal is known for what it is, whoever made it. */
-  private async setUpShared(home: string, rotate: boolean): Promise<SharedAccountResult> {
-    const result = await setUpSharedAccount({ home, rotate, exec: (args, env) => this.cli.exec(args, env) })
-    rememberShared(home, this.options.stateDir)
-    return result
-  }
-
-  /**
-   * Make this panel's shared account the first time it runs here, so an install works without a visit to
-   * the page. Only when there never was one: a person who removed or disabled it meant to. Never throws;
-   * the page says what is missing, and its button says why.
-   */
-  async ensureSharedAccount(): Promise<void> {
-    const { home, stateDir } = this.options
-    try {
-      const runtime = readRuntime(this.options.home)
-      // The panel's first start makes the person's own account, and this must not come before it.
-      if (runtime === null || !(await answersForHome(home, runtime)) || !mayCreateUnasked(home, stateDir))
-        return
-      const result = await this.setUpShared(home, false)
-      if (result.token === null)
-        return
-      this.clientCache = null
-      this.tokenDetail = result.detail
-    }
-    catch {
-      // Left for the page's button.
-    }
-  }
-
   /** A start a person asked for, or dsh made, ends with an account to use the panel with. */
   private async thenSharedAccount(start: Promise<PanelControlResult>): Promise<PanelControlResult> {
     const result = await start
     if (result.ok)
-      await this.ensureSharedAccount()
+      await this.connection.ensureSharedAccount()
     return result
-  }
-
-  private async tryClient(reads?: HealthReads): Promise<PanelClient | null> {
-    const runtime = readRuntime(this.options.home)
-    const cached = this.clientCache
-    if (runtime && cached && cached.until > Date.now() && pidAlive(runtime.pid) && samePanel(cached.runtime, runtime)
-      && heldTokens(this.options.home, this.options.stateDir).includes(cached.token))
-      return cached.client
-    this.clientCache = null
-    if (runtime === null || !(await probePanel(runtime.url, reads)))
-      return null
-
-    const { token } = await this.acceptedToken(this.options.home, runtime, undefined, undefined, reads)
-    if (token === null)
-      return null
-    const client = this.clientFor(this.options.home, runtime, token, { workspace: managedWorkspace() })
-    this.clientCache = { client, runtime, token, until: Date.now() + 30_000 }
-    return client
-  }
-
-  /** A client that may change entries; `null` means the caller writes the config file instead. */
-  private async writeClient(): Promise<PanelClient | null> {
-    const client = await this.tryClient()
-    const token = this.clientCache?.token
-    return client !== null && token !== undefined && mayWriteEntries(this.options.home, token, managedWorkspace()) ? client : null
-  }
-
-  private async requireClient(): Promise<PanelClient> {
-    const client = await this.tryClient()
-    if (client === null) {
-      const status = await this.panelStatus()
-      const repair = status.token === 'absent' || status.token === 'present' || status.token === 'stale'
-        ? '. Ask the user to select "Set up shared account" on the plugin\'s Panel page'
-        : ''
-      throw new HomeHostedError(`${status.detail}${repair}`, 'PANEL_UNAVAILABLE')
-    }
-    return client
   }
 
   // -------------------------------------------------------------------------
@@ -655,7 +332,7 @@ export class HomeHostedService extends Service {
 
   private async liveEntries(reads?: HealthReads): Promise<Map<string, LiveEntry>> {
     const map = new Map<string, LiveEntry>()
-    const client = await this.tryClient(reads)
+    const client = await this.connection.tryClient(reads)
     if (client !== null) {
       try {
         for (const view of await client.listServers())
@@ -718,7 +395,7 @@ export class HomeHostedService extends Service {
 
     const patch = ownedPatch(intent, live?.config ?? null)
     const repair = intent.id === this.options.defaultEntryId ? await this.dshCommandRepair(live?.config ?? null) : null
-    const client = await this.writeClient()
+    const client = await this.connection.writeClient()
     if (client !== null) {
       if (live !== null) {
         await client.updateServer(intent.id, { ...patch, ...(repair ?? {}) })
@@ -858,7 +535,7 @@ export class HomeHostedService extends Service {
     if (id === selfEntryId())
       return await this.pauseManagedEntry(id)
 
-    const client = await this.writeClient()
+    const client = await this.connection.writeClient()
     if (client !== null) {
       try {
         await client.deleteServer(id)
@@ -933,7 +610,7 @@ export class HomeHostedService extends Service {
 
   /** One call on the managed panel's `/api`, with the credential this plugin holds. */
   async apiRequest(method: string, apiPath: string, body?: unknown): Promise<unknown> {
-    return await (await this.requireClient()).raw(method, apiPath, body)
+    return await (await this.connection.requireClient()).raw(method, apiPath, body)
   }
 
   private async restoreEntry(id: string): Promise<ManagedEntryStatus[]> {
@@ -951,7 +628,7 @@ export class HomeHostedService extends Service {
     if (snapshot === undefined)
       throw new HomeHostedError(`"${id}" was never adopted by this plugin, so there is nothing to restore; adopt it first`, 'NOT_ADOPTED')
     const patch = restorePatch(live.config, snapshot)
-    const client = await this.writeClient()
+    const client = await this.connection.writeClient()
     if (client !== null)
       await client.updateServer(id, patch)
     else {
@@ -979,7 +656,7 @@ export class HomeHostedService extends Service {
     if (!argv)
       throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
 
-    const view = await (await this.requireClient()).getServer(id, workspace)
+    const view = await (await this.connection.requireClient()).getServer(id, workspace)
     const port = view.config.port
     if (view.status !== 'conflict' || !port)
       throw new HomeHostedError('The conflict changed. Refresh the page.', 'BAD_REQUEST')
@@ -1209,7 +886,7 @@ export class HomeHostedService extends Service {
 
     // Read what the panel is doing *before* the install: this decides whether the
     // entry has to be started, and whether that start must stop anything first.
-    const panel = await this.panelStatus()
+    const panel = await this.connection.panelStatus()
     const before = await this.bootStatus(mechanism)
     const result = await this.ladder().install(spec, mechanism)
     if (result.ok)
@@ -1245,7 +922,7 @@ export class HomeHostedService extends Service {
     // this process may not survive to write anything after that.
     if (handover.plan !== null) {
       const spawned = await (this.options.spawnActivation ?? spawnActivation)(this.options.stateDir, handover.plan)
-      this.forgetConnection()
+      this.connection.forgetConnection()
       return {
         result: {
           ...result,
@@ -1508,7 +1185,7 @@ export class HomeHostedService extends Service {
   async claimPortNow(requested?: number): Promise<PanelControlResult & { port: number }> {
     const port = this.portArg(requested)
     const result = await claimPort({ port, protect: this.protectedPids() })
-    this.forgetConnection()
+    this.connection.forgetConnection()
     return { ok: result.ok, detail: result.detail, port }
   }
 
@@ -1539,14 +1216,14 @@ export class HomeHostedService extends Service {
       if (refused !== null)
         return refused
       const answered = await this.awaitPanelAnswer()
-      this.clientCache = null
+      this.connection.forgetClient()
       return answered !== null
         ? { ok: true, detail: `the panel was started by its ${control.mechanism} entry`, url: answered.url, version: answered.version }
         : { ok: false, detail: `${control.mechanism} was told to start the panel, but it did not answer within ${this.controlWaitMs() / 1000}s; check the entry's own output` }
     }
 
     const result = await startPanelProcess(deps)
-    this.clientCache = null
+    this.connection.forgetClient()
     return result
   }
 
@@ -1575,7 +1252,7 @@ export class HomeHostedService extends Service {
       if (refused !== null)
         return refused
       if (await this.awaitPanelSilent()) {
-        this.forgetConnection()
+        this.connection.forgetConnection()
         return { ok: true, detail: `the panel was stopped by its ${control.mechanism} entry; the servers it supervised stopped with it` }
       }
       // The entry was stopped but the panel still answers: it is not the panel that
@@ -1583,7 +1260,7 @@ export class HomeHostedService extends Service {
     }
 
     const result = await stopPanelProcess(deps)
-    this.forgetConnection()
+    this.connection.forgetConnection()
     return result
   }
 
@@ -1648,7 +1325,7 @@ export class HomeHostedService extends Service {
       ? { mechanism: stop.mechanism, stop: stop.commands, start: start.commands }
       : null
     const result = await spawnTakeover(deps, runtime.pid, { control })
-    this.forgetConnection()
+    this.connection.forgetConnection()
     return result
   }
 
@@ -1841,7 +1518,7 @@ export class HomeHostedService extends Service {
   async status(refresh = false): Promise<HomeHostedStatus> {
     // A person pressing Refresh wants the panel asked now, not what it said a while ago.
     if (refresh)
-      this.refusals.clear()
+      this.connection.askRefusedAgain()
     // Resolve the client first: the credential it proves decides which write path is
     // available, and the page should see the state after that, not before. A
     // failure here is not a failed read — the page polls this, and a mistyped
@@ -1850,12 +1527,12 @@ export class HomeHostedService extends Service {
     let client: PanelClient | null = null
     let clientError: string | null = null
     try {
-      client = await this.tryClient(reads)
+      client = await this.connection.tryClient(reads)
     }
     catch (error) {
       clientError = errorMessage(error)
     }
-    const panel = await this.panelStatus(reads)
+    const panel = await this.connection.panelStatus(reads)
     const { resolution, launcher, launcherVersion } = await this.cli.resolve()
     const cliDetail = resolution.status.detail
     const panelVersion = panel.version
@@ -1937,6 +1614,19 @@ export class HomeHostedService extends Service {
     return this.cli.installGlobalCli()
   }
 
+  panelStatus(): Promise<PanelStatus> {
+    return this.connection.panelStatus()
+  }
+
+  ensureSharedAccount(): Promise<void> {
+    return this.connection.ensureSharedAccount()
+  }
+
+  async reclaimPanelToken(): Promise<HomeHostedStatus> {
+    await this.connection.reclaimPanelToken()
+    return await this.status()
+  }
+
   // -------------------------------------------------------------------------
   // Endpoint dispatch
   // -------------------------------------------------------------------------
@@ -2000,9 +1690,9 @@ export class HomeHostedService extends Service {
         const target = await this.targetHome(input.home)
         if (target.foreign) {
           this.mechanismFor(endpoint, input.via)
-          return await workspaceSummaries(target.home, input.via === 'file' ? null : await this.storedForeignClient(target.home))
+          return await workspaceSummaries(target.home, input.via === 'file' ? null : await this.connection.storedForeignClient(target.home))
         }
-        return await workspaceSummaries(target.home, await this.tryClient().catch(() => null))
+        return await workspaceSummaries(target.home, await this.connection.tryClient().catch(() => null))
       }
 
       case 'servers.list': {
@@ -2011,15 +1701,15 @@ export class HomeHostedService extends Service {
         if (!target.foreign) {
           // A panel that is not answering is still a readable config: the page's
           // degraded view must not turn into an empty list.
-          const client = await this.tryClient()
+          const client = await this.connection.tryClient()
           return client === null ? fileServers(target.home, workspace).servers : await client.listServers(workspace)
         }
         const via = this.mechanismFor('servers.list', input.via)
         // A read never mints a credential: it uses one this plugin already holds
         // for that panel, and otherwise reads the config file it can always read.
         if (via === 'api')
-          return await (await this.foreignClient(target.home)).listServers(workspace)
-        const client = input.via === undefined ? await this.storedForeignClient(target.home) : null
+          return await (await this.connection.foreignClient(target.home)).listServers(workspace)
+        const client = input.via === undefined ? await this.connection.storedForeignClient(target.home) : null
         if (client !== null) {
           // The requested GET proves the token. Preserve diagnostics for an invalid workspace.
           try {
@@ -2035,7 +1725,7 @@ export class HomeHostedService extends Service {
       }
 
       case 'servers.get':
-        return await (await this.requireClient()).getServer(String(input.id), this.callWorkspace(input, this.options.home, false))
+        return await (await this.connection.requireClient()).getServer(String(input.id), this.callWorkspace(input, this.options.home, false))
 
       case 'servers.create': {
         const entry = input.entry as ServerEntry
@@ -2044,9 +1734,9 @@ export class HomeHostedService extends Service {
         const target = await this.targetHome(input.home)
         const workspace = this.callWorkspace(input, target.home, target.foreign)
         if (!target.foreign)
-          return await (await this.requireClient()).createServer(entry, workspace)
+          return await (await this.connection.requireClient()).createServer(entry, workspace)
         return this.mechanismFor('servers.create', input.via) === 'api'
-          ? await (await this.foreignClient(target.home)).createServer(entry, workspace)
+          ? await (await this.connection.foreignClient(target.home)).createServer(entry, workspace)
           : createForeign(target.home, entry, workspace)
       }
 
@@ -2060,9 +1750,9 @@ export class HomeHostedService extends Service {
           throw new HomeHostedError(refusal, 'INVALID_PATCH')
         const workspace = this.callWorkspace(input, target.home, target.foreign)
         if (!target.foreign)
-          return await (await this.requireClient()).updateServer(id, patch, workspace)
+          return await (await this.connection.requireClient()).updateServer(id, patch, workspace)
         return this.mechanismFor('servers.update', input.via) === 'api'
-          ? await (await this.foreignClient(target.home)).updateServer(id, patch, workspace)
+          ? await (await this.connection.foreignClient(target.home)).updateServer(id, patch, workspace)
           : updateForeign(target.home, id, patch, workspace)
       }
 
@@ -2072,7 +1762,7 @@ export class HomeHostedService extends Service {
         const workspace = this.callWorkspace(input, target.home, target.foreign)
         if (target.foreign) {
           return this.mechanismFor('servers.delete', input.via) === 'api'
-            ? await (await this.foreignClient(target.home)).deleteServer(id, workspace).then(() => ({ id, workspace, home: target.home, via: 'api' as const }))
+            ? await (await this.connection.foreignClient(target.home)).deleteServer(id, workspace).then(() => ({ id, workspace, home: target.home, via: 'api' as const }))
             : deleteForeign(target.home, id, workspace)
         }
         if (id === selfEntryId()) {
@@ -2082,7 +1772,7 @@ export class HomeHostedService extends Service {
             'SELF_ENTRY',
           )
         }
-        await (await this.requireClient()).deleteServer(id, workspace)
+        await (await this.connection.requireClient()).deleteServer(id, workspace)
         return { id, workspace }
       }
 
@@ -2095,19 +1785,19 @@ export class HomeHostedService extends Service {
         const workspace = this.callWorkspace(input, target.home, target.foreign)
         if (target.foreign) {
           if (this.mechanismFor(endpoint, input.via) === 'api') {
-            await (await this.foreignClient(target.home)).lifecycle(id, action, workspace)
+            await (await this.connection.foreignClient(target.home)).lifecycle(id, action, workspace)
             return { home: target.home, workspace, id, action, via: 'api' }
           }
           return await this.lifecycleForeign(target.home, action, id, workspace)
         }
         if (action === 'restart' && input.handoff === true)
           return await this.handoffDsh(id, workspace)
-        await (await this.requireClient()).lifecycle(id, action, workspace)
+        await (await this.connection.requireClient()).lifecycle(id, action, workspace)
         return await this.entriesStatus()
       }
 
       case 'servers.freePort':
-        return await (await this.requireClient()).freePort(String(input.id), this.callWorkspace(input, this.options.home, false))
+        return await (await this.connection.requireClient()).freePort(String(input.id), this.callWorkspace(input, this.options.home, false))
 
       case 'entries.apply': {
         const intents = Array.isArray(input.intents) ? input.intents as EntryIntent[] : []
