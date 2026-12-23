@@ -183,34 +183,34 @@ describe('visibleBootAttempt', () => {
 
   it('keeps a fresh refusal the live status still matches', () => {
     const refusal = fresh()
-    expect(visibleBootAttempt(refusal, null, 'not-installed', null)).toBe(refusal)
+    expect(visibleBootAttempt(refusal, null, 'not-installed', null, 'auto')).toBe(refusal)
   })
 
   // The reported case: the commands were run and Re-check now proves the entry,
   // so the "install failed" note must not sit there forever.
   it('retires a fresh refusal once the state it answered has moved', () => {
-    expect(visibleBootAttempt(fresh(), null, 'enabled-running', 'launchd-daemon')).toBeNull()
+    expect(visibleBootAttempt(fresh(), null, 'enabled-running', 'launchd-daemon', 'auto')).toBeNull()
   })
 
   it('retires a fresh refusal when only the mechanism moved', () => {
     const switching = fresh({ state: 'enabled-running', mechanism: 'launchd-agent' })
-    expect(visibleBootAttempt(switching, null, 'enabled-running', 'launchd-agent')).toBe(switching)
-    expect(visibleBootAttempt(switching, null, 'enabled-running', 'launchd-daemon')).toBeNull()
+    expect(visibleBootAttempt(switching, null, 'enabled-running', 'launchd-agent', 'auto')).toBe(switching)
+    expect(visibleBootAttempt(switching, null, 'enabled-running', 'launchd-daemon', 'auto')).toBeNull()
   })
 
   it('keeps a failed switch visible while the entry it kept is unmoved', () => {
     // An install refusal while a boot entry already exists is still news, unlike
     // the same persisted attempt.
     const refusal = fresh({ state: 'enabled-running', mechanism: 'launchd-agent' })
-    expect(visibleBootAttempt(refusal, null, 'enabled-running', 'launchd-agent')).toBe(refusal)
+    expect(visibleBootAttempt(refusal, null, 'enabled-running', 'launchd-agent', 'auto')).toBe(refusal)
   })
 
   it('falls back to the persisted attempt while it is still news', () => {
     const persisted = failedInstall()
-    expect(visibleBootAttempt(null, persisted, 'not-installed', null)).toBe(persisted)
+    expect(visibleBootAttempt(null, persisted, 'not-installed', null, 'auto')).toBe(persisted)
   })
 
   it('drops the persisted attempt the live state contradicts', () => {
-    expect(visibleBootAttempt(null, failedInstall(), 'enabled-running', null)).toBeNull()
+    expect(visibleBootAttempt(null, failedInstall(), 'enabled-running', null, 'auto')).toBeNull()
   })
 })

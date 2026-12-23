@@ -108,10 +108,12 @@ export function visibleBootAttempt(
   persisted: BootAttemptView | null,
   state: BootState,
   mechanism: BootMechanism | null,
+  selected: 'auto' | BootMechanism,
 ): BootAttemptView | null {
   if (fresh !== null && fresh.state === state && fresh.mechanism === mechanism) return fresh
-  // A persisted refusal describes the mechanism it was made for, so it stops being news
-  // when the preference moves to another one — the same comparison the fresh path makes.
-  if (persisted !== null && persisted.mechanism !== mechanism) return null
+  // A persisted refusal describes the mechanism it was made for. With nothing installed the
+  // live one is null, so the preference decides; a refused Automatic install records null.
+  const current = mechanism ?? (selected === 'auto' ? null : selected)
+  if (persisted !== null && persisted.mechanism !== current) return null
   return isStaleAttempt(persisted, state) ? null : persisted
 }

@@ -177,6 +177,42 @@ describe('the mechanism a person picked explains itself', () => {
   })
 })
 
+describe('a refused first install after a reload', () => {
+  /** What the host sends then: nothing installed, so only the preference names a mechanism. */
+  function refused(selected: HomeHostedStatus['settings']['autostart']['mechanism'], recorded: HomeHostedStatus['boot']['mechanism']): string {
+    const next = status('not-installed', null, recorded)
+    next.settings.autostart.mechanism = selected
+    next.settings.autostart.lastAttempt!.commands = ['sudo systemctl enable --now home-hosted.service']
+    const props = { t, status: next, run: async () => ({ ok: true, value: null }), updateSettings: () => {}, busy: null, uiStyle: 'detailed' }
+    if (root === null) {
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    act(() => root!.render(<BootSettingsBody {...props} />))
+    return host!.textContent ?? ''
+  }
+
+  it('keeps the reason and the commands for the selected mechanism', () => {
+    const text = refused('systemd-system', 'systemd-system')
+    expect(text).toContain('the mechanism refused')
+    expect(text).toContain('sudo systemctl enable --now home-hosted.service')
+  })
+
+  it('keeps them for Automatic, which records no mechanism', () => {
+    expect(refused('auto', null)).toContain('the mechanism refused')
+  })
+
+  it('drops them once the preference moves to another mechanism', () => {
+    expect(refused('systemd-system', 'systemd-system')).toContain('the mechanism refused')
+    for (const selected of ['xdg-autostart', 'auto'] as const) {
+      const text = refused(selected, 'systemd-system')
+      expect(text).not.toContain('the mechanism refused')
+      expect(text).not.toContain('sudo systemctl enable')
+    }
+  })
+})
+
 describe('a persisted boot attempt is not shown against a state it does not describe', () => {
   it('shows a failed attempt while it still matches the live mechanism', () => {
     const host = render('not-installed', 'systemd-system')

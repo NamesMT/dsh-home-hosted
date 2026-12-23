@@ -76,7 +76,7 @@ export function BootSettingsBody({ t, status, run, busy, uiStyle }: SectionProps
   // A persisted failure the live state contradicts is history, not news; a fresh
   // one stops being news as soon as that state moves.
   const persisted = bootAttemptView(autostart.lastAttempt)
-  const shown = visibleBootAttempt(freshFailure, persisted, boot.state, boot.mechanism)
+  const shown = visibleBootAttempt(freshFailure, persisted, boot.state, boot.mechanism, autostart.mechanism)
 
   return (
     <>
