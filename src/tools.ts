@@ -365,7 +365,6 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
     case 'skills':
       return { scope: change, reads }
     case 'setup-temp':
-      // Newer panels refuse this to an account limited to some workspaces; older ones do not, and saying no early is safe.
       return reads ? { scope: change, reads } : { scope: change, reads, spans: true }
     case 'service':
       return { scope: 'read', reads }

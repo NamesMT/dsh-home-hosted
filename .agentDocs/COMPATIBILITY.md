@@ -10,7 +10,7 @@ reason.** The rules are in `AGENTS.md`; this is the reasoning and the exact pin.
 the bundled version. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
 alone makes it recommend a range the plugin is not built against.
 
-The plugin ships `home-hosted@^0.24.9`. Global installs remain supported from `0.22.3`.
+The plugin ships `home-hosted@^0.25.0`. Global installs remain supported from `0.22.3`.
 The plugin resolves the active profile's skills directory and passes it to `skills install --dir` or
 `skills uninstall --dir`. The panel tracks custom directories and refreshes the portable skill.
 Keep harness-specific tools and session lifecycle guidance in this plugin.
@@ -26,9 +26,8 @@ cannot authenticate against anything older. The config schema is still 2 (`CONFI
 machine sleeps: after that the plugin uses its CLI until the panel restarts. Later ones name their root.
 
 **`account shared` is newer than the floor.** The plugin asks it for one JSON document and changes
-nothing unless `state` is there, so an older CLI is reported, not guessed at. Raise the pin to the first
-release that has it before releasing this plugin, or a new install cannot use the panel's API.
-`scripts/check-panel-commands.mjs` refuses the release until then, and refuses a range that starts below the
+nothing unless `state` is there, so an older CLI is reported, not guessed at.
+`scripts/check-panel-commands.mjs` refuses a release whose pin lacks it, and a range that starts below the
 installed release, because an updated plugin keeps any older panel the range still admits. Add a command there
 when the plugin comes to need one.
 

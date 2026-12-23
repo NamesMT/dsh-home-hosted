@@ -170,9 +170,7 @@ describe('parity with the panel\'s API', () => {
     const need = cliNeed(args, verdict.kind === 'read')!
     const rule = ruleOf(route)
     expect(need.scope).toBe(rule.scope)
-    // The pinned panel may still be laxer here than the next one, whose rule the plugin follows.
-    if (args[0] !== 'setup-temp' || rule.workspaceScoped === 'all')
-      expect(need.spans === true).toBe(rule.workspaceScoped === 'all')
+    expect(need.spans === true).toBe(rule.workspaceScoped === 'all')
     expect(need.workspace !== undefined).toBe(['true', 'path'].includes(rule.workspaceScoped))
     expect(need.server !== undefined).toBe(rule.server)
   })
