@@ -38,7 +38,7 @@ import { activationLogPath, installGlobal, spawnActivation, spawnDetached, spawn
 import { launchArgv, NO_INTERPRETER_DETAIL, nodeInterpreter } from './home-hosted/node-interpreter.js'
 import { readSkillTarget, skillTargets } from './home-hosted/agent-skill-state.js'
 import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
-import { PanelClient, PanelError, probeToken } from './home-hosted/panel.js'
+import { CLIENT_LABEL, PanelClient, PanelError, probeToken } from './home-hosted/panel.js'
 import type { TokenProbe } from './home-hosted/panel.js'
 import { answersForHome, credentialOrigin, type PanelRuntime, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
 import { firstRunPassword } from './home-hosted/first-run-password.js'
@@ -1303,10 +1303,14 @@ export class HomeHostedService extends Service {
   async runCli(args: readonly string[], stdin?: string): Promise<RunResult> {
     const home = this.options.home
     // Only a `--home` of the CLI's own counts, in either spelling; one after `--` is the server's.
-    const named = peelDirFlags(args).home !== undefined
+    const { home: other, rest } = peelDirFlags(args)
+    const named = other !== undefined
     // First, as a global flag: after a `--` it would become the declared server's own argument.
     const words = named ? [...args] : ['--home', home, ...args]
-    return await this.cliExec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }) }, 150_000, stdin)
+    // The panel's audit log then names dsh. Not on a call that starts the panel: its servers would inherit it.
+    const startsPanel = rest[0] === 'up' || (rest[0] === 'restart' && rest.slice(1).every(word => word.startsWith('-')))
+    const label = startsPanel ? {} : { HHOSTED_CLIENT: CLIENT_LABEL }
+    return await this.cliExec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }), ...label }, 150_000, stdin)
   }
 
   /** What agents may do on a panel (this one, or the one a call names), read afresh each time. */

@@ -28,6 +28,8 @@ interface ApiServerView extends Omit<ServerEntryView, 'workspace'> {
  */
 type ApiServerConfig = ServerEntry & { workspaceId?: string }
 
+/** What this plugin calls itself in the panel's audit log. A claim, not a proof: the account is what is proven. */
+export const CLIENT_LABEL = 'dsh'
 
 export class PanelError extends Error {
   constructor(
@@ -123,6 +125,8 @@ export class PanelClient {
         method,
         headers: {
           authorization: `Bearer ${this.token}`,
+          // Every agent shares one account; this says in the panel's audit log which program asked.
+          'x-home-hosted-client': CLIENT_LABEL,
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),

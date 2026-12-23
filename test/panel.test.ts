@@ -232,6 +232,20 @@ describe('token probes', () => {
     await expect(new PanelClient({ baseUrl: url, token: 'agents:secret' }).listServers()).rejects.toThrow(/needs config.*owner decides/)
   })
 
+  it('tells the panel which program asks', async () => {
+    let label: string | string[] | undefined
+    const server = http.createServer((request, response) => {
+      label = request.headers['x-home-hosted-client']
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end('{"servers":[]}')
+    })
+    extra.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    await new PanelClient({ baseUrl: url, token: 'agents:secret' }).listServers()
+    expect(label).toBe('dsh')
+  })
+
   // The panel's API never redirects, so one that does is not followed: the next stop is not a panel.
   it('does not leak the panel token across a cross-origin redirect', async () => {
     let hits = 0

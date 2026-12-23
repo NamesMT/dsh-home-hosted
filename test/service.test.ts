@@ -1343,6 +1343,20 @@ console.error('the panel state root is unreadable'); process.exit(1)
     expect(cliCalls.map(call => call.args).find(args => args.includes('skills'))).toEqual(expect.arrayContaining(['uninstall', '--dir', path.join(homeDir, '.dsh', 'skills')]))
   })
 
+  it('names dsh to the panel in a CLI run, but not to a panel it starts', async () => {
+    const labels: (string | undefined)[] = []
+    const { service } = await harness({
+      execCli: async (args, env) => {
+        labels.push(env.HHOSTED_CLIENT)
+        return { command: 'home-hosted', args, code: 0, signal: null, stdout: '', stderr: '', timedOut: false, error: null }
+      },
+    })
+    labels.length = 0
+    for (const args of [['stop', 'web'], ['restart', 'web'], ['down'], ['up'], ['restart'], ['--home', '/elsewhere', 'restart', '--json']])
+      await service.runCli(args)
+    expect(labels).toEqual(['dsh', 'dsh', 'dsh', undefined, undefined, undefined])
+  })
+
   it('runs an agent\'s CLI command against the managed root unless it names another', async () => {
     const { service, cliCalls } = await harness()
     await service.runCli(['add', 'api', '--', 'node', 'server.js'])

@@ -105,3 +105,9 @@ its `entries` list every service in every workspace with its state and what is w
 start; `ls` covers one workspace and `ls --all` every one.
 
 Both withhold panel secrets (`hh_…`) and the first-run password.
+
+## Who asked
+
+On releases with an audit log, the panel records every change with the account that made it. Both tools also
+call themselves `dsh`, since agents of other harnesses may share the account. A call that starts the panel
+(`up`, a bare `restart`) does not, because the panel's servers would inherit the name.
