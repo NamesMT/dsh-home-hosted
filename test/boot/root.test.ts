@@ -9,11 +9,14 @@ import { createLaunchdDaemonProvider } from '../../src/boot/launchd.js'
 import { createSystemdSystemProvider, createSystemdUserProvider } from '../../src/boot/systemd.js'
 import { ctxFor, fakeRun, spec } from './harness.js'
 
-const files = vi.hoisted(() => new Map<string, string>())
+const { files, FOREIGN } = vi.hoisted(() => ({ files: new Map<string, string>(), FOREIGN: 'somebody else' }))
 
 vi.mock('../../src/boot/common.js', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/boot/common.js')>(),
-  inspectOwned: (file: string) => ({ exists: files.has(file), owned: files.has(file), text: files.get(file) ?? null, reason: null }),
+  inspectOwned: (file: string) => {
+    const owned = files.has(file) && files.get(file) !== FOREIGN
+    return { exists: files.has(file), owned, text: files.get(file) ?? null, reason: owned ? null : 'not ours' }
+  },
   writeOwned: (file: string, _marker: string, content: string) => {
     const changed = files.get(file) !== content
     files.set(file, content)
@@ -60,6 +63,14 @@ describe('systemd as root', () => {
     expect(runner.find('sudo')).toEqual([])
   })
 
+  it('leaves a unit it did not write alone', async () => {
+    files.set(UNIT_FILE, FOREIGN)
+    const { runner, provider } = rootSystemd()
+    expect(await provider.uninstall(spec())).toMatchObject({ ok: false, commands: [] })
+    expect(files.get(UNIT_FILE)).toBe(FOREIGN)
+    expect(runner.lines().filter(line => /disable|\brm\b/.test(line))).toEqual([])
+  })
+
   it('shows a step that failed as the command root would run', async () => {
     const reload = await rootSystemd('daemon-reload').provider.install(spec())
     expect(reload).toMatchObject({ ok: false, commands: ['systemctl daemon-reload'] })
@@ -92,6 +103,16 @@ describe('systemd as root', () => {
 })
 
 describe('launchd as root', () => {
+  it('leaves a plist it did not write alone', async () => {
+    const plist = '/Library/LaunchDaemons/dev.home-hosted.home-hosted.plist'
+    files.set(plist, FOREIGN)
+    const runner = fakeRun()
+    const provider = createLaunchdDaemonProvider(ctxFor({ home: '/var/root', platform: 'darwin', run: runner.run, isRoot: true, sudo: async () => true }))
+    expect(await provider.uninstall(spec())).toMatchObject({ ok: false, commands: [] })
+    expect(files.get(plist)).toBe(FOREIGN)
+    expect(runner.lines().filter(line => /bootout|\brm\b/.test(line))).toEqual([])
+  })
+
   it('drives the daemon without sudo', async () => {
     const runner = fakeRun()
     const provider = createLaunchdDaemonProvider(ctxFor({ home: '/var/root', platform: 'darwin', run: runner.run, isRoot: true, sudo: async () => true }))
