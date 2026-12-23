@@ -363,8 +363,10 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
       // An archive may carry the accounts, which the API lets no program restore.
       return { scope: second === 'restore' ? 'admin' : change, reads, spans: true }
     case 'skills':
-    case 'setup-temp':
       return { scope: change, reads }
+    case 'setup-temp':
+      // Newer panels refuse this to an account limited to some workspaces; older ones do not, and saying no early is safe.
+      return reads ? { scope: change, reads } : { scope: change, reads, spans: true }
     case 'service':
       return { scope: 'read', reads }
     case 'account':
