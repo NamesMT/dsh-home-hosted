@@ -405,6 +405,20 @@ describe('the generated launcher spawns without a shell', () => {
     expect(source()).not.toMatch(/shell:\s*(?:true|false|useShell)/)
   })
 
+  it('takes only a .cmd or .bat extension for a shim, in both launchers', () => {
+    const dsh = buildDshLauncherSource({ stateDir: '/s', dshHome: '/d', resolvedEntry: null })
+    for (const src of [source(), dsh]) {
+      const body = /function cmdShimArgv[\s\S]*?\n}\n/.exec(src)![0]
+      const shim = new Function('process', `${body}; return cmdShimArgv`)({ platform: 'win32', env: {} }) as (program: string, words: string[]) => string[] | null
+      expect(shim('C:\\tools\\hh.cmd', ['ls'])).toEqual(['cmd.exe', '/d', '/c', 'C:\\tools\\hh.cmd', 'ls'])
+      expect(shim('C:\\tools\\hh.BAT', [])).not.toBeNull()
+      expect(shim('C:\\tools\\mycmd', [])).toBeNull()
+      // `spawnArgv` refuses an unquotable shim with the same test.
+      expect(src.match(/\/\\\.\(cmd\|bat\)\$\/i/g)).toHaveLength(2)
+      expect(src).toContain('C:\\Users\\Jane Doe\\home-hosted')
+    }
+  })
+
   it('routes a .cmd through cmd.exe /d /c with the shim as its own word', () => {
     const src = source()
     // Both spawn helpers must go through the one builder, or a second copy drifts.

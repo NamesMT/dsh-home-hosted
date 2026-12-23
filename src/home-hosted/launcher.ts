@@ -82,14 +82,14 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGQUIT', 'SIGHUP'])
  *
  * A shell with the argv joined is NOT this. Measured on Windows: that concatenates the argv into one
  * command line without quoting, so a path with a space is silently split — a panel root of
- * \`C:\Users\Jane Doe\home-hosted\` arrived as two words and the panel died with
- * \`Unexpected argument 'Doe\home-hosted'\`. Passing the shim as its **own argv word** to
+ * \`C:\\Users\\Jane Doe\\home-hosted\` arrived as two words and the panel died with
+ * \`Unexpected argument 'Doe\\home-hosted'\`. Passing the shim as its **own argv word** to
  * \`cmd.exe /d /c\` keeps spaces, parentheses and \`%\` intact, because \`spawn\` passes each
  * word separately and \`cmd\` does its own quoting. A path carrying a cmd metacharacter is
  * refused rather than quoted: guessing that quoting is how a value becomes a command.
  */
 function cmdShimArgv(program, words) {
-  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(program)) return null
+  if (process.platform !== 'win32' || !/\\.(cmd|bat)$/i.test(program)) return null
   if (/[&|<>^%]/.test(program)) return null
   return [process.env.ComSpec || 'cmd.exe', '/d', '/c', program, ...words]
 }
@@ -103,7 +103,7 @@ function spawnArgv(program, prefix, words) {
   if (shim !== null) return shim
   // A .cmd that was refused must never fall through to being spawned directly: that is the
   // bare shim, which \`spawn\` rejects with EINVAL.
-  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(program)) return null
+  if (process.platform === 'win32' && /\\.(cmd|bat)$/i.test(program)) return null
   return [program, ...prefix, ...words]
 }
 
