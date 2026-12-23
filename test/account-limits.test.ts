@@ -76,6 +76,10 @@ describe('limitRefusal', () => {
       expect(refusal(args, reader), args.join(' ')).toBeNull()
     expect(refusal(['start', 'web'], reader)).toMatch(/needs the lifecycle scope, and the account has only read\./)
     expect(refusal(['up'], reader)).toContain('lifecycle')
+    // The CLI prints its version here and does nothing, so nothing may act on the rest of the words.
+    for (const args of [['down', '-v'], ['restart', '-v'], ['up', '--version'], ['stop', 'web', '-h']])
+      expect(planCli(args, FACTS), args.join(' ')).toEqual({ verdict: { kind: 'read' } })
+    expect(planCli(['add', 'x', '--', 'node', '-v'], FACTS).verdict.kind).toBe('config')
     expect(refusal(['edit', 'web', '--set', 'port=1'], limits({ scopes: ['lifecycle'] }))).toContain('config')
     for (const args of [['token', 'create', '--name', 'x'], ['account', 'ls'], ['account', 'create', 'bot'], ['ui-update', '--yes'], ['backup', 'restore', 'x.zip', '--all', '--confirm']]) {
       expect(refusal(args, limits()), args.join(' ')).toContain('admin')

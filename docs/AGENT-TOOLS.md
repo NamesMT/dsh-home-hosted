@@ -106,6 +106,8 @@ start; `ls` covers one workspace and `ls --all` every one.
 
 Both withhold panel secrets (`hh_…`) and the first-run password.
 
+`import … --allow-js` is refused: it runs the file as code, even in a dry run, so only you may start it.
+
 ## Who asked
 
 On releases with an audit log, the panel records every change with the account that made it. Both tools also

@@ -44,6 +44,7 @@ import { answersForHome, credentialOrigin, type PanelRuntime, readRuntime, probe
 import { firstRunPassword } from './home-hosted/first-run-password.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
+import { positionals } from './tools.js'
 import { peelDirFlags } from './util/args.js'
 import type { AccountLimits } from './home-hosted/account-limits.js'
 import { readAccountLimits } from './home-hosted/account-limits.js'
@@ -1308,7 +1309,7 @@ export class HomeHostedService extends Service {
     // First, as a global flag: after a `--` it would become the declared server's own argument.
     const words = named ? [...args] : ['--home', home, ...args]
     // The panel's audit log then names dsh. Not on a call that starts the panel: its servers would inherit it.
-    const startsPanel = rest[0] === 'up' || (rest[0] === 'restart' && rest.slice(1).every(word => word.startsWith('-')))
+    const startsPanel = rest[0] === 'up' || (rest[0] === 'restart' && positionals(rest).length === 1)
     const label = startsPanel ? {} : { HHOSTED_CLIENT: CLIENT_LABEL }
     return await this.cliExec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }), ...label }, 150_000, stdin)
   }

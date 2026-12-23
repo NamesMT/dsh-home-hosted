@@ -150,7 +150,7 @@ describe('planCli', () => {
   })
 
   it('refuses what a tool call cannot finish, saying what to do instead', () => {
-    for (const args of [[], ['logs', 'web', '--follow'], ['up', '--foreground'], ['mcp'], ['service', 'install'], ['secret', 'set', 'web', 'TOKEN'], ['init'], ['rm', '-rf']])
+    for (const args of [[], ['logs', 'web', '--follow'], ['logs', 'web', '--follow=true'], ['stop', '..'], ['import', 'pm2', 'a.cjs', '--dry-run', '--allow-js'], ['import', 'pm2', 'a.cjs', '--allow-js=true'], ['up', '--foreground'], ['mcp'], ['service', 'install'], ['secret', 'set', 'web', 'TOKEN'], ['init'], ['rm', '-rf']])
       expect(planCli(args, FACTS).verdict.kind, args.join(' ')).toBe('refuse')
   })
 })

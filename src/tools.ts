@@ -80,7 +80,7 @@ const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--line
 const BOOLEAN_FLAGS = new Set(['--json', '--yes', '-y', '--all', '--timestamps'])
 
 /** The words that are neither flags nor their values, as the CLI pairs them: those after `--` count too. */
-function positionals(args: readonly string[]): string[] {
+export function positionals(args: readonly string[]): string[] {
   return pairWords(args).words
 }
 
@@ -112,7 +112,7 @@ const ID_COMMANDS = new Set(['start', 'stop', 'restart', 'free-port', 'deploy', 
 /** `<id>` or `<workspace>/<id>`, which later releases take where a command reads. */
 function entryRef(word: string): { id: string, workspace?: string } | null {
   const parts = word.trim().split('/').map(part => part.trim())
-  if (parts.length > 2 || parts.some(part => part === '' || part.includes('\\')))
+  if (parts.length > 2 || parts.some(part => part === '' || part === '.' || part === '..' || part.includes('\\')))
     return null
   return parts.length === 1 ? { id: parts[0]! } : { workspace: parts[0]!, id: parts[1]! }
 }
@@ -121,6 +121,11 @@ function entryRef(word: string): { id: string, workspace?: string } | null {
 const SUBCOMMAND_GROUPS = new Set(['job', 'workspace', 'secret', 'backup', 'skills', 'account', 'token', 'service'])
 
 const HARNESS_WARNING = (id: string): string => `"${id}" is the dsh harness running this session: stopping or restarting it ends the session`
+
+/** Whether the CLI prints help or its version here, whatever else the call says. One rule for the class and the limits. */
+function onlyInforms(command: string, flags: readonly string[]): boolean {
+  return command === 'help' || command === 'version' || flags.some(word => ['--help', '-h', '--version', '-v'].includes(word))
+}
 
 /** Classify a CLI call. Pure: the tests drive it directly. */
 export function planCli(args: readonly string[], facts: Facts): CliPlan {
@@ -138,12 +143,12 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   // The CLI reads a leading flag as `up`, whatever follows it, unless it is one of these.
   if (rest[0]!.startsWith('-') && !['--help', '-h', '--version', '-v'].includes(rest[0]!))
     return refuse('put the command first, e.g. ["ls", "--json"]')
-  if (command === undefined || has('--help') || has('-h') || command === 'help' || command === 'version' || has('--version'))
+  if (command === undefined || onlyInforms(command, flags))
     return { verdict: { kind: 'read' } }
   // The CLI drops a flag put before a group's subcommand, or takes the subcommand as that flag's value.
   if (SUBCOMMAND_GROUPS.has(command) && rest.slice(1).some(word => word === '-' || !word.startsWith('-')) && (second === undefined || second === '-' || second !== rest[1]))
     return refuse(`put the subcommand right after "${command}"`)
-  if (has('--follow') || has('-f'))
+  if (has('-f') || flags.some(word => /^--follow(?:=|$)/.test(word)))
     return refuse('--follow never ends; read the latest lines with --lines <n> and call again')
 
   // The CLI's parser expands `-no-json` letter by letter, ending the flags at its inner dash, and drops
@@ -248,6 +253,10 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
         return read
       return change('config', second === 'rm' ? 'it stops every server in the workspace and deletes its config, secrets and logs' : undefined)
     case 'import':
+      // It evaluates the file, in a dry run too.
+      if (flags.some(word => /^--?allow-?js/i.test(word)))
+        return refuse('--allow-js runs the file as code outside the sandbox: ask the user to run this import in their own terminal')
+      return dryRun ? read : change('config')
     case 'migrate':
       return dryRun ? read : change('config')
     case 'secret':
@@ -300,7 +309,7 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
   const [command, second] = words
   const separator = rest.indexOf('--')
   const flags = separator < 0 ? rest : rest.slice(0, separator)
-  if (command === undefined || command === 'help' || command === 'version' || flags.some(word => ['--help', '-h', '--version', '-v'].includes(word)))
+  if (command === undefined || onlyInforms(command, flags))
     return null
   const idWord = ID_COMMANDS.has(command) ? words[SUBCOMMAND_GROUPS.has(command) ? 2 : 1] : undefined
   const target = idWord === undefined ? null : entryRef(idWord)
@@ -539,6 +548,9 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
     return `refused: ${plan.verdict.reason}`
   const need = cliNeed(args as string[], plan.verdict.kind === 'read')
   const { limits, defaultWorkspace } = service.agentLimits(peelDirFlags(args as string[]).home)
+  // Defence in depth: whatever would act on the panel has a need to check.
+  if (need === null && plan.verdict.kind !== 'read')
+    return 'refused: this call could not be checked against the account\'s limits'
   const beyond = need === null ? null : limitRefusal(need, limits, defaultWorkspace)
   if (beyond !== null)
     return `refused: ${beyond}`

@@ -1352,7 +1352,7 @@ console.error('the panel state root is unreadable'); process.exit(1)
       },
     })
     labels.length = 0
-    for (const args of [['stop', 'web'], ['restart', 'web'], ['down'], ['up'], ['restart'], ['--home', '/elsewhere', 'restart', '--json']])
+    for (const args of [['stop', 'web'], ['restart', 'web'], ['down'], ['up'], ['restart'], ['--home', '/elsewhere', 'restart', '--port', '4000']])
       await service.runCli(args)
     expect(labels).toEqual(['dsh', 'dsh', 'dsh', undefined, undefined, undefined])
   })
