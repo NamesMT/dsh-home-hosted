@@ -199,6 +199,12 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   }
   const read: CliPlan = { verdict: { kind: 'read' } }
 
+  // The plugin runs these itself, so a word or an option here would be dropped, not obeyed.
+  const wholePanel = command === 'up' || command === 'down' || (command === 'restart' && second === undefined && !harness)
+  const extra = rest.slice(1).find(word => word !== '--json' && !(command === 'up' && word === '--foreground'))
+  if (wholePanel && foreign === null && extra !== undefined)
+    return refuse(`"${command}" takes nothing else here, and "${extra}" would be ignored: call ["${command}"], or ask the user to run it in their own terminal`)
+
   switch (command) {
     case 'status':
     case 'ls':

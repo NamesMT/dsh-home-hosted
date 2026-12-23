@@ -149,6 +149,16 @@ describe('planCli', () => {
     expect(planCli(['add', 'gitea', '--', 'gitea', 'web', '--home', '/var/lib/gitea'], FACTS).verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('home_hosted_api') })
   })
 
+  it('never starts or stops the managed panel for a call that says more than that', () => {
+    for (const args of [['down', 'help'], ['up', 'help'], ['down', '--bogus'], ['down', '--with-persistent'], ['up', '--port', '4000'], ['restart', '--port', '4000']]) {
+      const plan = planCli(args, FACTS)
+      expect(plan.verdict.kind, args.join(' ')).toBe('refuse')
+      expect(plan.panel, args.join(' ')).toBeUndefined()
+    }
+    expect(planCli(['down', '--home', FACTS.home], FACTS)).toMatchObject({ panel: 'stop' })
+    expect(planCli(['up', '--port', '4000', '--home', '/elsewhere'], FACTS).verdict).toMatchObject({ kind: 'lifecycle' })
+  })
+
   it('refuses what a tool call cannot finish, saying what to do instead', () => {
     for (const args of [[], ['logs', 'web', '--follow'], ['logs', 'web', '--follow=true'], ['stop', '..'], ['import', 'pm2', 'a.cjs', '--dry-run', '--allow-js'], ['import', 'pm2', 'a.cjs', '--allow-js=true'], ['up', '--foreground'], ['mcp'], ['service', 'install'], ['secret', 'set', 'web', 'TOKEN'], ['init'], ['rm', '-rf']])
       expect(planCli(args, FACTS).verdict.kind, args.join(' ')).toBe('refuse')
@@ -175,8 +185,9 @@ describe('planCli for ids, flags and the whole panel', () => {
   })
 
   it('never takes a flag value for the server of a whole-panel restart', () => {
-    for (const words of [[], ['-p', '5000'], ['--port', '5000'], ['--host', 'lan']])
-      expect(planCli(['restart', ...words], FACTS), words.join(' ')).toMatchObject({ panel: 'restart', verdict: { always: expect.stringContaining('whole panel') } })
+    for (const words of [['-p', '5000'], ['--port', '5000'], ['--host', 'lan']])
+      expect(planCli(['restart', ...words], FACTS).verdict.kind, words.join(' ')).toBe('refuse')
+    expect(planCli(['restart'], FACTS)).toMatchObject({ panel: 'restart', verdict: { always: expect.stringContaining('whole panel') } })
     for (const words of [['web'], ['--', 'web']])
       expect(planCli(['restart', ...words], FACTS), words.join(' ')).toEqual({ verdict: { kind: 'lifecycle' } })
   })
