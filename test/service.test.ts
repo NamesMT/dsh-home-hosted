@@ -1343,6 +1343,33 @@ console.error('the panel state root is unreadable'); process.exit(1)
     expect(cliCalls.map(call => call.args).find(args => args.includes('skills'))).toEqual(expect.arrayContaining(['uninstall', '--dir', path.join(homeDir, '.dsh', 'skills')]))
   })
 
+  it('reports a failed dsh skill install until one succeeds', async () => {
+    let code = 1
+    const { service } = await harness({
+      execCli: async (args): Promise<RunResult> => ({ command: 'home-hosted', args, code, signal: null, stdout: '', stderr: code === 0 ? '' : 'EACCES: cannot write SKILL.md', timedOut: false, error: null }),
+    })
+    expect((await service.skillsManage('status')).dshSkillError ?? null).toBeNull()
+
+    await service.ensureDshSkill()
+    expect((await service.skillsManage('status')).dshSkillError).toContain('EACCES: cannot write SKILL.md')
+    // The other agents' install is a separate action and must not hide it.
+    expect((await service.skillsManage('install')).dshSkillError).toContain('EACCES')
+
+    code = 0
+    await service.ensureDshSkill()
+    expect((await service.skillsManage('status')).dshSkillError ?? null).toBeNull()
+  })
+
+  it('forgets a failed dsh skill install once the setting is off', async () => {
+    const { service, settings } = await harness({
+      execCli: async (args): Promise<RunResult> => ({ command: 'home-hosted', args, code: 1, signal: null, stdout: '', stderr: 'EACCES', timedOut: false, error: null }),
+    })
+    await service.ensureDshSkill()
+    settings.update({ dshSkill: false })
+    await service.ensureDshSkill()
+    expect((await service.skillsManage('status')).dshSkillError ?? null).toBeNull()
+  })
+
   it('names dsh to the panel in a CLI run, but not to a panel it starts', async () => {
     const labels: (string | undefined)[] = []
     const { service } = await harness({

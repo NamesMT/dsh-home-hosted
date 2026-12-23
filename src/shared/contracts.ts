@@ -433,6 +433,8 @@ export interface SkillsResult {
   targets: SkillTargetView[]
   /** The panel CLI's own release, which is what a fresh install records. */
   version: string | null
+  /** Why dsh's own copy could not be written or removed; null when it is as the setting wants. */
+  dshSkillError?: string | null
   output?: string
 }
 

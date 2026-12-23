@@ -1197,6 +1197,7 @@ export class HomeHostedService extends Service {
         ok: true,
         targets,
         version,
+        dshSkillError: this.dshSkillError,
         detail: installed.length === 0
           ? 'no agent skill is installed, so coding agents do not know about this panel'
           : `installed for ${installed.map(entry => entry.id).join(', ')}`,
@@ -1207,6 +1208,7 @@ export class HomeHostedService extends Service {
       ok: result.ok,
       targets: this.readSkills(),
       version,
+      dshSkillError: this.dshSkillError,
       output: result.output,
       detail: result.ok
         ? (action === 'uninstall' ? 'the agent skill was removed for other agents' : 'the agent skill is installed for other agents, for a new session to find')
@@ -1214,8 +1216,8 @@ export class HomeHostedService extends Service {
     }
   }
 
-  /** The last dsh-skill attempt; `null` until one ran. */
-  dshSkillOutcome: { ok: boolean, detail: string } | null = null
+  /** Why dsh's own skill is not as the setting wants it; `null` while it is, or before the first try. */
+  private dshSkillError: string | null = null
 
   /**
    * Keep dsh's own skill in step with the `dshSkill` setting: installed and pointing at this panel
@@ -1231,6 +1233,7 @@ export class HomeHostedService extends Service {
   private skillSync: Promise<void> = Promise.resolve()
 
   private async syncDshSkill(): Promise<void> {
+    this.dshSkillError = null
     const want = this.options.settings.get().dshSkill
     const target = this.readSkills().find(entry => entry.id === 'dsh')
     if (!target) return
@@ -1246,13 +1249,11 @@ export class HomeHostedService extends Service {
       return
     try {
       const result = await this.runSkillsCli([want ? 'install' : 'uninstall', '--dir', target.root])
-      this.dshSkillOutcome = {
-        ok: result.ok,
-        detail: result.ok ? (want ? 'installed for dsh' : 'removed from dsh') : result.output || 'the panel CLI refused',
-      }
+      if (!result.ok)
+        this.dshSkillError = result.output || 'the panel CLI refused'
     }
     catch (error) {
-      this.dshSkillOutcome = { ok: false, detail: errorMessage(error) }
+      this.dshSkillError = errorMessage(error)
     }
   }
 

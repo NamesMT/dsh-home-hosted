@@ -70,6 +70,7 @@ export function SkillsSettingsBody({ t, status, run, busy, updateSettings }: Pic
         onChange={dshSkill => updateSettings(current => ({ ...current, dshSkill }))}
       />
       <Hint>{t('skillsDshHint')}</Hint>
+      {state?.dshSkillError ? <Hint>{t('skillsDshFailed', { detail: state.dshSkillError })}</Hint> : null}
       {failure === null ? null : <Hint>{failure}</Hint>}
       {targets.map(target => (
         <div className="hh-field-block" key={target.id}>
