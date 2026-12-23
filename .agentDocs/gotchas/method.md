@@ -7,8 +7,8 @@ evidence.
   shape; consolidate only where it removes a risk (`test/helpers/section-props.ts`).
 - **A rename across files must not match string literals** — after one, diff for changed literals and
   grep the injected name before trusting the edit.
-- **An unused import survives silently** (no linter, no `noUnusedLocals`); use-check each imported
-  symbol after emptying a helper.
+- **An unused export survives silently** (`noUnusedLocals` covers imports and locals only, and nothing
+  type-checks `test/**/*.tsx`); search for each symbol after emptying a helper.
 - **A link from a shipped file to a non-shipped one resolves here and 404s for every user** — derive
   the shipped set from `package.json#files` (`test/docs.test.ts`).
 - **A checker must be able to fail, and its rule must be right.** Inject a break and read the **exit

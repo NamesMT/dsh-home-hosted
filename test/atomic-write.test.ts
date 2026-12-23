@@ -52,6 +52,7 @@ describe('writeFileAtomic', () => {
       throw Object.assign(new Error('destination locked'), { code: 'EPERM' })
     })
     expect(() => writeFileAtomic(target, 'new\n')).toThrow('destination locked')
+    expect(rename).toHaveBeenCalledOnce()
     expect(fs.readFileSync(target, 'utf8')).toBe('ok\n')
     expect(fs.readdirSync(root)).toEqual(['settings.json'])
   })
