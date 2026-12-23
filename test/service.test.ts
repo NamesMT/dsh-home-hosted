@@ -2850,6 +2850,17 @@ describe('starting the panel with dsh', () => {
     expect(service.startupStart()).toBeTruthy()
   })
 
+  it('reports the attempt where the page reads it', async () => {
+    const { service } = await harness()
+    expect((await service.status()).startupStart ?? null).toBeNull()
+
+    await service.startPanelWithDsh()
+
+    const status = await service.status()
+    expect(status.startupStart).toBe(service.startupStart())
+    expect(status.panel).not.toHaveProperty('startupStart')
+  })
+
   it('does nothing when the setting is off', async () => {
     const panel = await withPanel()
     const { service, settings } = await harness({ panel })

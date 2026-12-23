@@ -738,8 +738,6 @@ export class HomeHostedService extends Service {
       ...(password.state === 'recorded' || password.state === 'unrecorded'
         ? { firstRunPassword: password }
         : {}),
-      // Reported, never re-run: a status read must not be able to start anything.
-      ...(this.startupStartDetail === null ? {} : { startupStart: this.startupStartDetail }),
       detail: answered
         ? (token === 'enrolled'
             ? (mayWrite
@@ -2338,6 +2336,8 @@ export class HomeHostedService extends Service {
 
     return {
       defaultEntryId: this.options.defaultEntryId,
+      // Reported, never re-run: a status read must not be able to start anything.
+      ...(this.startupStartDetail === null ? {} : { startupStart: this.startupStartDetail }),
       lanAddress: detectLanAddress(),
       surface: this.options.surface ?? 'web',
       workspace: this.managedWorkspace(),
