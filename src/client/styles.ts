@@ -218,16 +218,12 @@ export const CSS = `
   line-height: var(--hh-lh-sm);
 }
 
-.hh-hint-tight { margin: 0; }
-
 .hh-code {
   font-family: var(--hh-code);
   font-size: 0.94em;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-
-.hh-strong { font-weight: 500; }
 
 /* -- links -------------------------------------------------------------- */
 

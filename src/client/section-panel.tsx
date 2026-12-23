@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { Envelope, HomeHostedStatus, PanelStatus, TokenState } from '../shared/contracts.js'
+import { rpc } from './api.js'
+import type { TranslateFn } from './context.js'
+import { CLI_SOURCE_KEYS, dash, effectiveCandidates, TOKEN_KEYS, WRITE_VIA_KEYS } from './format.js'
+import { IconPanel, IconWarning } from './icons.js'
+import type { SectionProps } from './props.js'
+import { Button, Chip, Code, CommandBox, Details, Hint, Link, Note, Option, OutputNote, Section, Spec, Tag } from './ui.js'
 
 /** One process holding the panel's port, as the host reports it. */
 export interface PortHolderView {
@@ -10,12 +16,6 @@ export interface PortHolderView {
   /** The plugin refuses to stop this one: it is this dsh or the panel itself. */
   protected?: boolean
 }
-import { rpc } from './api.js'
-import type { TranslateFn } from './context.js'
-import { CLI_SOURCE_KEYS, dash, effectiveCandidates, shortenPath, TOKEN_KEYS, WRITE_VIA_KEYS } from './format.js'
-import { IconPanel, IconWarning } from './icons.js'
-import type { SectionProps } from './props.js'
-import { Button, Chip, Code, CommandBox, Details, Hint, Link, Note, Option, OutputNote, Section, Spec, Tag } from './ui.js'
 
 /** The measured token states a person must act on, whether or not the panel answers. */
 const TOKEN_WARNING_KEYS: Partial<Record<TokenState, string>> = {
@@ -51,18 +51,11 @@ export function reclaimNote(envelope: Envelope<unknown>, t: TranslateFn): string
 }
 
 /**
- * The code a *dropped transport* carries, as a value rather than a message.
+ * The codes a *dropped transport* carries: `network` and `no-fetch` from `rpc()`, `client` from the
+ * page's own runner.
  *
- * `rpc()` catches its own fetch failure and returns `failure('network', …)` — it never throws —
- * so `'network'` is what a stop arrives as when the caller's own connection dies, and it has to
- * be named here. The check used to be `code === 'client'`, which only `page.tsx`'s `run()` catch
- * produces (when the *call* throws rather than returning an envelope) and which `rpc` never can:
- * the branch was unreachable on the real path, so stopping the panel showed
- * **"The panel did not stop: Failed to fetch"** — the false claim this function exists to avoid.
- *
- * A dropped transport is not a failure, so it reads as "stopping" rather than "did not stop".
- * A persistent entry survives `down` and the panel usually answers, but a non-persistent entry,
- * or a panel that is already wedged, still loses the connection — hence the defensive branch.
+ * Stopping the panel can take this dsh down with it, so a lost connection reads as "stopping"
+ * rather than "did not stop".
  */
 const DROPPED_TRANSPORT = new Set(['network', 'no-fetch', 'client'])
 
@@ -111,7 +104,6 @@ export function controlNoteFor(
   return value?.detail && value.detail.length > 0 ? value.detail : null
 }
 
-/** Draft-then-commit numeric field: empty means `null`, invalid reverts. */
 /**
  * The panel's state root. Blank means automatic; Enter or Apply commits, because a change reloads
  * the plugin onto another panel and must not happen on a stray blur.
@@ -157,6 +149,7 @@ function HomeField({ value, current, label, hint, applyLabel, disabled, onChange
   )
 }
 
+/** Draft-then-commit numeric field: empty means `null`, invalid reverts. */
 function PortField({ value, label, hint, invalidLabel, placeholder, disabled, onChange }: {
   value: number | null
   label: string
@@ -289,12 +282,6 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
       setConflict(null)
       return
     }
-    /**
-     * Through `run`, like every other call in this section. Calling `rpc` directly skipped the
-     * section's own runner — so the failure was never surfaced, `busy` never covered it, the
-     * status never refreshed afterwards, and the call could not be stubbed, which is how the
-     * conflict panel silently failed to appear at all.
-     */
     const envelope = await run('panel.portHolders', () => rpc('panel.portHolders', { port }))
     if (!envelope.ok) {
       setConflict(null)
@@ -323,13 +310,7 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
     await startPanel()
   }
 
-  /**
-   * Start, then follow up a port conflict.
-   *
-   * Declared after `inspectConflict` and `claimPort` on purpose: these are `const` bindings, so a
-   * reference evaluated before the declaration is a temporal-dead-zone throw, and the catch in
-   * `run` would swallow it as "the call failed" — the conflict panel simply never appeared.
-   */
+  /** Start, then follow up a port conflict. */
   const startPanel = async (): Promise<void> => {
     setConfirmingClaim(false)
     const note = controlNoteFor(await run('panel.start', () => rpc('panel.start', {})), t, 'start')
@@ -374,15 +355,8 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
       {tokenNote === null ? null : <Hint>{tokenNote}</Hint>}
 
       {/*
-        The panel's first-run password, which it prints once on the machine that started it and
-        never sends over its API (`defaultPassword` is `null` on purpose). On Desktop this plugin
-        *is* that machine, and the printed line goes to a console nobody is shown — so the person
-        meets a login screen they cannot pass. Read from the secrets file, so it works while the
-        panel is refusing every request.
-      */}
-      {/*
-        A password set from this page is shown here instead of the recovered one, and only until
-        the next refresh: nothing stores it, so a reload is what "shown once" means.
+        A password set from this page is shown here instead of the recovered one, and nothing
+        stores it: a reload is what "shown once" means.
       */}
       {/* `warn`, not `bad`: the reset worked, but the password on screen is about to be gone. */}
       {resetPassword === null ? null : (
@@ -402,10 +376,8 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
                   <>
                     <p>{t('panelFirstRunPasswordBody')}</p>
                     {/*
-                      The account id, because a password is not a way in on its own. The panel signs
-                      in with `{ id, secret }` and one home holds several credentials — this plugin
-                      adds its own `dsh-home-hosted` account — so showing `hh` alone left someone to
-                      guess the id, and the nearest guess is the plugin's, which refuses it.
+                      The account id, because the panel signs in with `{ id, secret }` and one home
+                      holds several credentials.
                     */}
                     <Spec label={t('panelFirstRunPasswordAccount')}>
                       <Code>{panel.firstRunPassword.account}</Code>
@@ -422,13 +394,8 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
                     <>
                       <p>{t('panelFirstRunPasswordLost')}</p>
                       {/*
-                        The advice must be something the person can *do*. Telling a Desktop user to
-                        run a CLI command was wrong twice over: the panel is started by this plugin
-                        so there is no terminal in front of them, and the command named was
-                        `account reset`, which the release of the time did not have (`set-password`
-                        was the one). So the button runs it, with a generated secret. As of
-                        home-hosted 0.20.0 that is now `account reset`, this time aimed at the
-                        person's own account by id — never at the plugin's API token.
+                        A button rather than a command to copy: a Desktop user has no terminal in
+                        front of them. It resets the person's own account, never the plugin's token.
                       */}
                       <div className="hh-note-actions">
                         <Button
@@ -533,18 +500,14 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
 
       {stopNote === null ? null : <Hint>{stopNote}</Hint>}
       {/*
-        A failed start's detail is the CLI's own output — several lines, with ANSI escapes from the
-        panel's logger. `Hint` put that in a paragraph, where newlines collapse and the log arrived
-        as one run-on line, which is the opposite of readable at the moment it matters most.
+        A failed start's detail is the CLI's own output: several lines, with ANSI escapes.
       */}
       {controlNote === null ? null : <OutputNote title={t('panelActionOutput')} output={controlNote} />}
 
       {/*
-        The remedy for a port conflict. Killing whatever holds the port is not undoable, so it is
-        never one click: the offer names *what* would be stopped and asks first, and the safe
-        choice (Cancel) comes first in tab order. A holder this plugin refuses to stop — this dsh,
-        or the panel itself — is named and carries no button at all, because an action that would
-        be refused should not be offered.
+        The remedy for a port conflict. Killing whatever holds the port is not undoable, so the
+        offer names *what* would be stopped and asks first, with Cancel first in tab order. A
+        holder this plugin refuses to stop is named and carries no button.
       */}
       {conflict === null
         ? null
@@ -702,9 +665,7 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
                 </Spec>
                 <Spec label={t('panelCliPath')}><Code>{dash(cli.path)}</Code></Spec>
                 {/*
-                  How the copy was chosen, in the plugin's own words. The hints above name the
-                  *cases* this page anticipated; this line is what says why a fallback happened,
-                  which a `hh.exe` found on PATH could otherwise do in silence.
+                  How the copy was chosen, in the plugin's own words: it says why a fallback happened.
                 */}
                 {cli.detail.length > 0 ? <Hint>{cli.detail}</Hint> : null}
               </>

@@ -41,8 +41,7 @@ export function Section({ icon, title, action, children }: {
  * One topic inside a grouped {@link Section}.
  *
  * The heading is an `h4` under the section's `h3`, so the document outline still says what is
- * inside what. The sentence is for the distinction a person cannot guess from the toggle alone —
- * "this one outlives dsh, that one does not" — rather than restating the label.
+ * inside what. `note` is for what a person cannot guess from the label.
  */
 export function Subsection({ title, note, action, children }: {
   action?: ReactNode
@@ -138,20 +137,8 @@ export function Note({ tone = 'bad', icon = true, title, children }: {
 }
 
 /**
- * Inline refusal block: a title plus the host's own detail, never a silent
- * failure. The title and the optional body are the element's children, in that
- * order, and the body is omitted when the host gave no detail.
- */
-/**
- * A failure whose detail is **multi-line output** — a CLI's stderr, a log tail.
- *
- * The plain `FailureNote` puts the detail in a `<p>`, where HTML collapses every newline and the
- * whole log arrives as one run-on paragraph with its boxes and escapes spliced together. That is
- * exactly the text a person needs to *read* when a start fails, so it gets a preserving block:
- * `white-space: pre-wrap` keeps the breaks and still wraps long paths.
- *
- * ANSI escapes are stripped: they are written for a terminal, and rendered literally they turn
- * into `[41m[30m` noise in the middle of the line.
+ * A failure whose detail is **multi-line output** — a CLI's stderr, a log tail — shown in a block
+ * that keeps the line breaks, with the terminal's ANSI escapes stripped.
  */
 export function OutputNote({ title, output }: { title: string, output: string }) {
   return (
@@ -168,10 +155,8 @@ export function OutputNote({ title, output }: { title: string, output: string })
 /**
  * Remove ANSI colour and control sequences.
  *
- * Written as a character scan rather than one regex: the escape grammar has several forms (CSI,
- * OSC, single-character ESC) and a single pattern that misses one leaks half an escape into the
- * output, which is worse than leaving it. Anything unrecognised after ESC is dropped, because no
- * legitimate log line starts with a raw ESC.
+ * A character scan rather than one regex: the escape grammar has several forms (CSI, OSC,
+ * single-character ESC), and a pattern that misses one leaks half an escape into the output.
  */
 export function stripAnsi(text: string): string {
   let out = ''
@@ -201,6 +186,7 @@ export function stripAnsi(text: string): string {
   return out
 }
 
+/** Inline refusal block: a title plus the host's own detail, when it gave one. */
 export function FailureNote({ title, detail }: { title: string, detail: string }) {
   return (
     <div className="hh-note" role="alert">

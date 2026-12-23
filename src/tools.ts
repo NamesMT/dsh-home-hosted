@@ -23,6 +23,7 @@ import { limitRefusal, narrowStatus } from './home-hosted/account-limits.js'
 import type { HomeHostedService } from './service.js'
 import type { SettingsStore } from './settings.js'
 import { flagValue, peelDirFlags } from './util/args.js'
+import { errorMessage } from './util/error.js'
 
 interface ApprovalLike {
   request: (request: { agent: unknown, toolName: string, reason?: string }) => Promise<string>
@@ -498,10 +499,6 @@ export function redactForAgent(result: unknown): unknown {
   return { ...(result as object), panel: { ...panel, firstRunPassword: rest } }
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
   cli: 'Manage servers and jobs through the host, within what the shared agent account may do. Pass command words. Start with ["status"]: always JSON, and on current releases its `entries` list every service in every workspace with what is wrong. Then ["show","web"], ["logs","web","--lines","100"]; ["ls"] covers one workspace, ["ls","--all"] every one. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
   api: 'Call the managed panel with this machine\'s shared agent account. Read /api/meta first. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
@@ -591,7 +588,7 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
     return `${ended}\n${cliOutput(result, json, document => status ? narrowStatus(document, limits) : document)}`.trimEnd()
   }
   catch (error) {
-    return `failed: ${redactSecrets(messageOf(error))}`
+    return `failed: ${redactSecrets(errorMessage(error))}`
   }
 }
 
@@ -609,7 +606,7 @@ async function runApiTool(ctx: Context, exec: unknown, service: HomeHostedServic
     return fitJson(redactForAgent(await service.apiRequest(method, apiPath, input.body)))
   }
   catch (error) {
-    return `failed: ${redactSecrets(messageOf(error))}`
+    return `failed: ${redactSecrets(errorMessage(error))}`
   }
 }
 

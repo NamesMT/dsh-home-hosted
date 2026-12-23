@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { APPROVAL_CLASS_DESC_KEYS, APPROVAL_CLASS_KEYS, BOOT_STATE_KEYS, CLI_SOURCE_KEYS, dash, effectiveCandidates, EMPTY, formatCandidate, formatDrift, humanizeKey, shortenPath, TOKEN_KEYS, WRITE_VIA_KEYS } from '../../src/client/format.js'
+import { APPROVAL_CLASS_DESC_KEYS, APPROVAL_CLASS_KEYS, BOOT_STATE_KEYS, CLI_SOURCE_KEYS, dash, effectiveCandidates, EMPTY, formatDrift, humanizeKey, shortenPath, TOKEN_KEYS, WRITE_VIA_KEYS } from '../../src/client/format.js'
 import type { CliStatus } from '../../src/shared/contracts.js'
 import { APPROVAL_CLASSES } from '../../src/shared/contracts.js'
 
@@ -74,23 +74,6 @@ describe('locale key tables', () => {
       path: 'panelCliPathSource',
       none: 'panelCliMissing',
     })
-  })
-})
-
-describe('formatCandidate', () => {
-  it('renders version and path together', () => {
-    expect(formatCandidate({ source: 'dependency', path: '/app/node_modules/.bin/home-hosted', version: '0.6.1' }))
-      .toBe('0.6.1 · /app/node_modules/.bin/home-hosted')
-  })
-
-  it('fills either half with the placeholder', () => {
-    expect(formatCandidate({ source: 'path', path: null, version: '0.6.1' })).toBe(`0.6.1 · ${EMPTY}`)
-    expect(formatCandidate({ source: 'path', path: '/usr/local/bin/home-hosted', version: null })).toBe(`${EMPTY} · /usr/local/bin/home-hosted`)
-  })
-
-  it('renders the placeholder for an absent candidate', () => {
-    expect(formatCandidate(null)).toBe(EMPTY)
-    expect(formatCandidate(undefined)).toBe(EMPTY)
   })
 })
 

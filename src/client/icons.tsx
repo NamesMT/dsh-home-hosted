@@ -76,17 +76,6 @@ export function IconTerminal(props: IconProps) {
   )
 }
 
-/** Agent tools: two sliders, the shape of a capability set. */
-export function IconSliders(props: IconProps) {
-  return (
-    <Glyph {...props}>
-      <path d="M2.4 5.4h11.2M2.4 10.6h11.2" />
-      <circle cx="6" cy="5.4" r="1.6" fill="currentColor" stroke="none" />
-      <circle cx="10.4" cy="10.6" r="1.6" fill="currentColor" stroke="none" />
-    </Glyph>
-  )
-}
-
 /** Servers: stacked layers. */
 export function IconLayers(props: IconProps) {
   return (

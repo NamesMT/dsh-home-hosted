@@ -45,23 +45,15 @@ export interface ScopedSelection<T> {
 /**
  * Read a contextual selection, or `null` when the context has moved on.
  *
- * This section is **not remounted** when the viewed workspace changes, so its own
- * state outlives the context that gave it meaning — and a server id is only unique
- * *inside* a workspace, the same invariant `busyKey` above encodes for the in-flight
- * key. Without this, picking a server in workspace A and switching to B left the
- * editor, the delete confirmation and the free-port note describing A's server: with
- * a same-named entry in B they re-bound to it, and a save would have written A's
- * values over B's (`patchFromDraft` returns a full patch of the stale draft).
- *
- * Stamping each selection with its workspace makes a stale one **inert** rather than
- * merely cleared: the value itself carries which context it belongs to, so no future
- * reader — a copy button, a title attribute, a test — can observe a foreign value.
+ * This section is **not remounted** when the viewed workspace changes, and a server id is only
+ * unique *inside* a workspace: an editor opened on `web` in A would otherwise re-bind to `web` in
+ * B, and a save would write A's values over B's.
  */
 export function scopedSelection<T>(workspace: string, selection: ScopedSelection<T> | null): T | null {
   return selection !== null && selection.workspace === workspace ? selection.value : null
 }
 
-/** The three lifecycle buttons, identical in both styles. */
+/** One server's action buttons, identical in both styles. */
 function ServerActions({ handoff, t, workspace, server, run, busy, offline, onEdit, onDelete, onFreePort }: {
   handoff: boolean
   t: ServersSectionProps['t']
@@ -123,13 +115,9 @@ function ServerActions({ handoff, t, workspace, server, run, busy, offline, onEd
   )
 }
 
-/** One machine value on a single line; the full text lives in the title. */
 /**
- * The status chip, with the one distinction the status alone cannot make.
- *
- * A entry the panel gave up on is `stopped`, exactly like one switched off on purpose, so the raw
- * status reported a broken service as a deliberate choice. `stoppedByPanel` separates them; an older
- * panel does not send it, and then the plain chip is still correct.
+ * The status chip. An entry the panel gave up on is `stopped`, exactly like one switched off on
+ * purpose, so `stoppedByPanel` separates them.
  */
 function StatusChip({ t, server }: { t: ServersSectionProps['t'], server: ServerEntryView }) {
   if (server.stoppedByPanel === true && server.status === 'stopped') {
@@ -142,6 +130,7 @@ function StatusChip({ t, server }: { t: ServersSectionProps['t'], server: Server
   return <Chip tone={server.status === 'running' ? 'ok' : 'idle'}>{server.status}</Chip>
 }
 
+/** One machine value on a single line; the full text lives in the title. */
 function OneLine({ text }: { text: string }) {
   if (text.length === 0) return <>{EMPTY}</>
   return <span className="hh-nowrap" title={text}><Code>{text}</Code></span>
@@ -158,14 +147,11 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
       : [],
   )
   const [creating, setCreating] = useState(false)
-  // Each of these names a server in *this* workspace, so each carries the workspace it
-  // was made in — see `scopedSelection`.
   const [editing, setEditing] = useState<ScopedSelection<string> | null>(null)
   const [deleting, setDeleting] = useState<ScopedSelection<string> | null>(null)
   const [freeing, setFreeing] = useState<ScopedSelection<string> | null>(null)
   const [freeNote, setFreeNote] = useState<ScopedSelection<string> | null>(null)
 
-  // Inert in any other workspace: the workspace switch is a re-render, not a remount.
   const editingId = scopedSelection(workspace, editing)
   const deletingId = scopedSelection(workspace, deleting)
   const freeingId = scopedSelection(workspace, freeing)
@@ -317,7 +303,6 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
         : (
             <div className={uiStyle === 'detailed' ? 'hh-cards' : 'hh-list'}>
               {servers.map((server) => {
-                const running = server.status === 'running'
                 const config = server.config
                 const editor = editingId === server.id
                   ? (
@@ -403,13 +388,7 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
 
                       <Details label={t('serversConfiguration')}>
                         <Spec label={t('serversCommand')}>
-                          {config.command === undefined || config.command.length === 0
-                            ? EMPTY
-                            : (
-                                <span className="hh-nowrap" title={config.command}>
-                                  <Code>{config.command}</Code>
-                                </span>
-                              )}
+                          <OneLine text={config.command ?? ''} />
                         </Spec>
                         <Spec label={t('serversArgs')}><OneLine text={args} /></Spec>
                         <Spec label={t('serversCwd')}>

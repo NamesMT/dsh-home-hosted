@@ -1,17 +1,12 @@
 /**
  * The entry fields this editor renders, and the ones it deliberately does not.
  *
- * The page is a **convenience for the common fields**, not a full config editor: the
- * servers section says so ("Entries are managed in the home-hosted panel:") and links
- * to that panel, whose own `ServerConfigEditor.vue` carries all 23 fields. A person
- * who needs `bootstrap`, an env file, a resource ceiling or a restart policy follows
- * that link, and a **minimal-diff** edit here never disturbs those keys — a patch
- * carries only what differs, so nothing unrendered is overwritten or dropped.
+ * The page is a **convenience for the common fields**: it links to the panel, whose own editor
+ * carries them all. A patch holds only what differs, so nothing unrendered is overwritten.
  *
- * `OUT_OF_SCOPE_FIELDS` is not a wishlist: it is the record of a decision, and
- * `test/client/entry-editor` fails if the two lists and the panel's own `serverSchema`
- * disagree. That is what stops a field the panel grows from becoming reachable in the
- * panel and *silently* missing here without anybody noticing which it was.
+ * `OUT_OF_SCOPE_FIELDS` records a decision: `test/client/entry-editor` fails when the two lists
+ * and the panel's own `serverSchema` disagree, so a field the panel grows is never silently
+ * missing here.
  */
 export const EDITOR_FIELDS = ['id', 'command', 'args', 'cwd', 'label', 'port', 'autostart', 'onPortConflict'] as const
 
@@ -32,17 +27,12 @@ export const OUT_OF_SCOPE_FIELDS = [
   'health',
   'restart',
   'stop',
-  // Dump/load hooks are a backup-engine concern with two commands, argument lists and timeouts each.
-  // The panel's own editor has them; this one stays a small form, and a hook set here would be a
-  // half-written backup pipeline — the failure it causes is a refused backup, not a bad form.
+  // A dump/load hook set from a small form would be a half-written backup pipeline.
   'dump',
   'load',
-  // Same reasoning for 0.20's deploy steps: an ordered list of commands with its own cwd and
-  // timeout each, replaced whole on every write. A form that set half of that would silently drop
-  // the steps it did not render, so the group stays the panel's to edit.
+  // Deploy steps are replaced whole on every write, so a partial form would drop the rest.
   'deploy',
-  // Values are deliberately unreadable through the API (they live in `.secrets.json`), so a control
-  // here could only ever edit the names while showing none of the values behind them.
+  // The API never returns the values, so a control here could only edit the names.
   'secretEnv',
 ] as const
 

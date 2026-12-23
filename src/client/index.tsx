@@ -129,21 +129,10 @@ export function apply(ctx: ClientContext): void {
     }, 'dsh-home-hosted: settings section')
 
     /**
-     * The nav glyph, one of two ways depending on the host.
-     *
-     * dsh 0.2.2 wraps every nav glyph and adds a `settings.section.icon` list, scoped by the
-     * same id, rendered as `{ size, active }` with the shell's gear as the *fallback*. So on
-     * those hosts the glyph belongs in the slot.
-     *
-     * Before 0.2.2 there was no slot and the gear was the row's own child, so this plugin
-     * claimed its row and masked the gear with `settings-nav-icon.ts`. That stand-in hides
-     * `button > svg` — and on 0.2.2 the gear moved *inside* a `.navIcon` span, so the selector
-     * stopped reaching it and the row showed **both** the host's gear and our house. Registering
-     * the slot while leaving the stand-in up has the same effect from the other side, which is
-     * the duplicate a user sees.
-     *
-     * The slot is the detection. It can also arrive *after* this effect runs, when the settings
-     * shell mounts later, so arriving stops the stand-in rather than both being present.
+     * The nav glyph, one of two ways depending on the host: dsh 0.2.2 and later take it from the
+     * `settings.section.icon` list; an older one has no such slot, so `settings-nav-icon.ts` masks
+     * the shell's gear. Both at once paint two glyphs, and the slot can arrive after this effect
+     * runs, so its arrival stops the stand-in.
      */
     let stopStandIn: (() => void) | undefined
     let hostPaintsIcon = false
@@ -152,7 +141,6 @@ export function apply(ctx: ClientContext): void {
       try {
         dispose = slots.inject('settings.section.icon', () => {
           hostPaintsIcon = true
-          // The host owns the glyph now; the stand-in would paint a second one beside it.
           stopStandIn?.()
           stopStandIn = undefined
           try {

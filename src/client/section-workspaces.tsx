@@ -2,7 +2,7 @@
  * Which workspace the page looks at.
  *
  * The view moves freely across every workspace the panel serves; the one the
- * plugin's intent (reconcile, the harness entry, boot autostart) applies to is
+ * plugin's intent (the harness entry, boot autostart) applies to is
  * the panel's default, and it is marked rather than chosen.
  */
 import type { WorkspaceSummary } from '../shared/contracts.js'

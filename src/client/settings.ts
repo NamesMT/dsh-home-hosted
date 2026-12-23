@@ -8,7 +8,6 @@ import { APPROVAL_CLASSES, isRecord } from '../shared/contracts.js'
 
 export type { SettingsPatch } from '../shared/contracts.js'
 
-
 function valuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true
   // Arrays (and anything non-primitive) compare by value: they are replaced

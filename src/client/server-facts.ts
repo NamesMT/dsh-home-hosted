@@ -14,7 +14,6 @@ import { EMPTY } from './format.js'
 /** The panel's own probe interval; anything else is worth showing. */
 const DEFAULT_INTERVAL_MS = 5000
 
-
 function numberField(record: Record<string, unknown>, key: string): number | null {
   const value = record[key]
   return typeof value === 'number' && Number.isFinite(value) ? value : null

@@ -11,14 +11,7 @@ export function dash(value: string | number | null | undefined): string {
   return text.length > 0 ? text : EMPTY
 }
 
-/**
- * Render an owned-key drift list.
- *
- * The keys are the plugin's own camelCase (`onPortConflict`,
- * `stopKillPortHolders`), so they are humanised for display — `humanizeKey` was
- * written and tested for exactly this and then never called, so the page showed
- * the raw identifiers.
- */
+/** Render an owned-key drift list, humanising the plugin's camelCase keys. */
 export function formatDrift(drift: readonly string[]): string {
   return drift.length > 0 ? drift.map(humanizeKey).join(', ') : EMPTY
 }
@@ -79,12 +72,6 @@ export const CLI_SOURCE_KEYS: Record<CliSource, string> = {
   dependency: 'panelCliDependency',
   path: 'panelCliPathSource',
   none: 'panelCliMissing',
-}
-
-/** `0.6.1 · /usr/local/bin/home-hosted`, with a placeholder for either half. */
-export function formatCandidate(candidate: CliCandidate | null | undefined): string {
-  if (candidate === null || candidate === undefined) return EMPTY
-  return `${dash(candidate.version)} · ${dash(candidate.path)}`
 }
 
 /**

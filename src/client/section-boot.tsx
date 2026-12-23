@@ -1,18 +1,15 @@
 import { useState } from 'react'
-import type { BootMechanism, Envelope } from '../shared/contracts.js'
+import type { Envelope } from '../shared/contracts.js'
 import { rpc } from './api.js'
 import type { FreshBootAttempt } from './boot.js'
 import { bootAttemptView, bootMechanisms, bootRefusal, isSwitchingMechanism, visibleBootAttempt } from './boot.js'
 import { BOOT_STATE_KEYS, dash } from './format.js'
-import { IconPower } from './icons.js'
 import type { SectionProps } from './props.js'
-import { Button, Code, CommandBox, Details, FailureNote, Hint, Note, Section, Select, Spec } from './ui.js'
+import { Button, Code, CommandBox, Details, FailureNote, Hint, Note, Spec } from './ui.js'
 
 /**
- * The mechanisms this platform can actually use, as selector options.
- *
- * Shared with the group that owns the selector, so the option list can never disagree with what
- * the body explains. `unsupported` is only worth offering when it is the only thing available.
+ * The mechanisms this platform can actually use, as selector options for the group that owns the
+ * selector.
  */
 export function bootMechanismOptions(status: SectionProps['status'], t: SectionProps['t']): Array<{ value: string, label: string }> {
   return bootMechanisms(status.boot.candidates ?? [], status.settings.autostart.mechanism).map(mechanism => ({
@@ -22,7 +19,7 @@ export function bootMechanismOptions(status: SectionProps['status'], t: SectionP
 }
 
 /** What the Autostart controls do, without the outer card: a subsection of Panel settings. */
-export function BootSettingsBody({ t, status, run, updateSettings, busy, uiStyle }: SectionProps) {
+export function BootSettingsBody({ t, status, run, busy, uiStyle }: SectionProps) {
   const boot = status.boot
   const autostart = status.settings.autostart
   const candidates = boot.candidates ?? []
@@ -32,31 +29,12 @@ export function BootSettingsBody({ t, status, run, updateSettings, busy, uiStyle
 
   const switching = autostart.mechanism !== 'auto' && isSwitchingMechanism(boot.mechanism, autostart.mechanism)
 
-  // The option values *are* internal names (`systemd-system`, `xdg-autostart`), because
-  // that is what the setting stores and what the host reports back. The host already
-  // computes a sentence explaining each one — "systemd is the init system here", "a
-  // LaunchAgent loads at login, not at boot", "this needs root here, so the plugin stages
-  // the plist and shows the sudo commands" — and the page was dropping it, so a person (and
-  // a model reading the rendered page) had to know what the identifier meant.
-  //
-  // One lookup serves both places the name appears: the hint under the picker, and the
-  // `Details` block, which describes the mechanism that is actually *installed* — a
-  // different one while a switch is pending, and previously unnamed there entirely.
+  // The option values are internal names (`systemd-system`), so the page shows the host's own
+  // sentence for each: under the picker for the selected one, in `Details` for the installed one.
   const reasonFor = (mechanism: string): string | null =>
     candidates.find(candidate => candidate.mechanism === mechanism)?.reason ?? null
-  /**
-   * `auto` is not a mechanism, it is "let the host decide" — and the host decides with
-   * `recommend()`, whose answer it already sends as `BootStatus.recommended` and which
-   * `install()` resolves to when nothing is installed (`pickOf(mechanism ?? before.mechanism
-   * ?? before.recommended)`). So the page can name the mechanism Automatic will install
-   * instead of leaving a person to install it and read the result. It is only the *next*
-   * install this predicts, which is why the wording stays a prediction.
-   */
-  // `!== boot.mechanism` also covers an older payload that omits the key entirely: a
-  // response field is optional and read defensively here (the page is bundled separately
-  // from the host, so a new page can meet a panel that never sent `recommended`). Reading
-  // it as a plain string is what produced the literal "would use undefined" when that
-  // field was absent, which is why the check is on the value being a non-empty string.
+  // What Automatic would install next: the host resolves `auto` to `recommended`. The field may be
+  // absent, because the page is bundled separately from the host and can meet an older one.
   const autoTarget = typeof boot.recommended === 'string'
     && boot.recommended.length > 0
     && boot.recommended !== boot.mechanism

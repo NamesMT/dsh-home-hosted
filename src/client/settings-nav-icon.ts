@@ -1,18 +1,9 @@
 /**
  * The settings-nav glyph for hosts **without** a `settings.section.icon` slot.
  *
- * Before dsh 0.2.2 the shell resolved nav glyphs from a closed list of section ids and fell back
- * to its own gear for everything else, while `settings.section` projected only
- * `id`/`order`/`label` — so every third-party section wore the gear. This marks our own row and
- * masks the house in place of it.
- *
- * **0.2.2 has the seat**: a `settings.section.icon` list, scoped by the same id, rendered as
- * `{ size, active }` over a gear fallback. Two things changed with it and both broke this
- * stand-in, which is why callers now use it only when the slot is absent
- * (`index.tsx`): the gear moved *inside* a `.navIcon` span, so `button > svg` no longer matches
- * and nothing is hidden — leaving the host's gear **beside** our house, the duplicate a user
- * reports. Registering the slot while this is still up produces the same pair from the other
- * side, so arriving must also stop this module.
+ * Before dsh 0.2.2 every third-party section wore the shell's gear. This marks our own row and
+ * masks the house in place of it. A host with the slot must not run this as well, or the row shows
+ * two glyphs; `index.tsx` stops it when the slot arrives.
  *
  * Delete this module the day the oldest supported host declares the icon slot.
  */
@@ -49,11 +40,8 @@ export function isOwnNavRow(rowText: string | null | undefined, wantedLabel: str
 /** Hide the shell's gear on the marked row; draw the house in its place. */
 export function navIconCss(maskUrl: string): string {
   return [
-    // A **descendant** svg, not a child: 0.2.2 nests the glyph inside a `.navIcon` span, and a
-    // `>` here hides nothing there — which is what let the host's gear sit beside the mask. The
-    // row holds an icon and a label span and nothing else, so a descendant match cannot hit
-    // anything but the glyph, and it keeps this module correct even when it is used on a host
-    // that did grow the seat (an `inject` that throws leaves no way to tell).
+    // A **descendant** svg, not a child: 0.2.2 nests the glyph inside a `.navIcon` span, and this
+    // still runs there when the slot's `inject` throws.
     `[${NAV_ICON_MARKER}] svg { display: none; }`,
     `[${NAV_ICON_MARKER}]::before {`,
     `  content: '';`,
@@ -84,11 +72,8 @@ export interface NavIconContext {
  *
  * @param resolveLabel - the same thunk the section registration passes, re-read on every
  *   sync so a locale switch re-claims the row.
- * @returns a stopper that removes the marker and the stylesheet. The effect's own disposal
- *   does the same, so calling it is safe before or after that, and safe to repeat. The caller
- *   needs it when a host turns out to paint nav glyphs itself *after* this went in: leaving the
- *   stand-in up paints a second glyph beside the host's, which is the duplication this whole
- *   module exists to avoid.
+ * @returns a stopper that removes the marker and the stylesheet, safe to repeat and safe after
+ *   the effect's own disposal.
  */
 export function installSettingsNavIcon(ctx: NavIconContext, resolveLabel: () => string): () => void {
   if (typeof document === 'undefined') return () => {}

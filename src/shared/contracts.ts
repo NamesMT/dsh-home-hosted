@@ -20,12 +20,8 @@ export interface RpcError {
 export type Envelope<T> = { ok: true, value: T } | { ok: false, error: RpcError }
 
 /**
- * Endpoints the browser and the agent tools both speak.
- *
- * The list is the source and the type is derived from it, for the reason the mechanism list
- * records: `readonly RpcEndpoint[]` would force every *entry* to be valid without requiring that
- * every member is present, so adding a member could leave the list behind and refuse a live
- * endpoint. One consumer reads it: the refusal that names what would be accepted.
+ * Endpoints the browser speaks. The type derives from the list, so the list cannot miss a member
+ * and refuse a live endpoint.
  */
 export const RPC_ENDPOINT_NAMES = [
   'status',
@@ -61,7 +57,6 @@ export const RPC_ENDPOINT_NAMES = [
 
 export type RpcEndpoint = (typeof RPC_ENDPOINT_NAMES)[number]
 
-/** A settings write sends only the changed subtree; the host merges group by group. */
 /** The workspace every panel has, and the one this plugin manages. */
 export const DEFAULT_WORKSPACE = 'default'
 
@@ -75,19 +70,14 @@ export function isWorkspaceId(value: unknown): value is string {
 /**
  * A plain object, and nothing else: not `null`, and not an array.
  *
- * This is the shape every untyped boundary here narrows to, and it lived as **seven**
- * private copies (`isRecord`, `isRecordValue`, `isPlainObject`, `isBootAttempt`) across
- * both halves before this one. They agreed except for `client/api.ts`, which accepted an
- * array — see the note there for why that difference is unobservable rather than a bug.
- *
- * The `!Array.isArray` is the load-bearing half: `typeof [] === 'object'` is true, so
- * without it an array reads as a record and `for (const [key, value] of Object.entries(…))`
- * silently yields its *indices*.
+ * Without `!Array.isArray` an array would read as a record, and `Object.entries` on it silently
+ * yields its *indices*.
  */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** A settings write sends only the changed subtree; the host merges group by group. */
 export interface SettingsPatch {
   autostart?: Partial<PluginSettings['autostart']>
   manageDsh?: boolean
@@ -251,14 +241,8 @@ export interface RpcRequest {
 // ---------------------------------------------------------------------------
 
 /**
- * Every policy home-hosted's config schema accepts; anything else stops it booting.
- *
- * The list is the source and the type is derived from it — measured, because this pair had **no**
- * compiler guard in either direction: adding a union member alone produced 0 errors and removing
- * a policy from this list alone also produced 0. The omission is not cosmetic, since
- * `isOnPortConflict` validates against the list and the refusal at `servers.update` builds its
- * "use one of …" message from it, so a policy left out would be refused by name while the config
- * schema still accepts it.
+ * Every policy home-hosted's config schema accepts; anything else stops it booting. A policy missing
+ * here is refused by name although the panel accepts it; a test compares it with the pinned schema.
  */
 export const ON_PORT_CONFLICT_POLICIES = ['block', 'warn', 'follow', 'reclaim', 'kill'] as const
 
@@ -271,11 +255,7 @@ export function isOnPortConflict(value: unknown): value is OnPortConflict {
 /** Only the fields this plugin reads or writes are typed; the rest is preserved. */
 export interface ServerEntry {
   id: string
-  /**
-   * `null` clears it. The panel has accepted that since 0.7.21 (`serverPatchSchema` now uses
-   * `labelOrNullSchema`, matching `serverSchema` and every `label ?? id` display) and `applyPatch`
-   * deletes the key on `null`; `''` is a *value*, which satisfies neither the fallback nor a clear.
-   */
+  /** `null` clears it; `''` is a stored value, which every `label ?? id` shows as blank. */
   label?: string | null
   enabled?: boolean
   autostart?: boolean
@@ -300,7 +280,7 @@ export interface EntryIntent {
   id: string
   /**
    * Run under home-hosted's nanny, so stopping or restarting the *panel* leaves
-   * this process alive. Needs home-hosted 0.6.3.
+   * this process alive.
    */
   persistent: boolean
   autostart: boolean
@@ -388,49 +368,26 @@ export interface PanelStatus {
   /**
    * The panel's **first-run password**, when it is still the generated one.
    *
-   * home-hosted generates a random password on a fresh home and prints it once on the machine
-   * that started it; its API answers `usingDefaultPassword: true` with `defaultPassword: null` on
-   * purpose. This plugin starts the panel as a managed entry, so that printed line goes to a
-   * console nobody is shown — and the person meets a login screen they cannot pass.
-   *
-   * Read from this machine's `.hh/.control-secrets.json`, so it needs no session and works while
-   * the panel is refusing every request. Absent when there is nothing to report, which is the
-   * usual case.
+   * home-hosted prints it once, and its API withholds it on purpose. This plugin starts the panel,
+   * so that line goes to a console nobody is shown. Read from this machine's
+   * `.hh/.control-secrets.json`, so it works while the panel is refusing every request. Absent when
+   * there is nothing to report, which is the usual case.
    */
   firstRunPassword?: FirstRunPasswordView
   detail: string
 }
 
 /**
- * What `get /api/auth/session` cannot tell a client, read from disk instead.
- *
- * `recorded` carries the text **and the account id it belongs to**. The id is not decoration: the
- * panel signs in with `{ id, secret }`, and one home can hold several credentials — this plugin
- * adds its own `dsh-home-hosted` account — so a password shown alone invites a wrong guess at
- * which account to use.
+ * `recorded` carries the text **and the account id it belongs to**: the panel signs in with
+ * `{ id, secret }`, and one home can hold several credentials.
  *
  * `unrecorded` means the generated password is still in use but its text is gone (a
- * `global:secrets` restore carries the hash, not always the text), so nobody can read it back and
- * the page must not offer an empty field for it. That case gets a button that runs the panel's own
- * `account reset` (`panel.resetPassword`) instead of a command to copy.
+ * `global:secrets` restore carries the hash, not always the text). The page then offers
+ * `panel.resetPassword`.
  */
 export type FirstRunPasswordView =
   | { state: 'recorded', account: string, password: string }
   | { state: 'unrecorded' }
-
-/**
- * The panel's own console, as `panel.console` answers it.
- *
- * `error` is a real read failure — a missing log is an empty one, not an error, so
- * a panel that has just started is not reported as broken.
- */
-export interface PanelConsoleResult {
-  /** The live log's path, so a person can read the rest of it themselves. */
-  path: string
-  /** Oldest first. */
-  lines: string[]
-  error: string | null
-}
 
 /** Which home-hosted CLI the plugin drives, and where it came from. */
 export type CliSource = 'config' | 'dependency' | 'path' | 'none'
@@ -499,8 +456,6 @@ export interface PanelControlResult {
  *
  * `terminated`/`forced` are the pids it signalled, and `skipped` the listeners it refused to
  * touch because this panel supervises them; the page only needs whether the port came free.
- * `stopped` was declared here instead and is not a field the panel ever sends — the stub
- * answered it, so the tests confirmed a shape no real panel produces.
  */
 export interface FreePortResult {
   ok?: boolean
@@ -548,10 +503,7 @@ export type InstanceSource = 'managed' | 'env' | 'sibling' | 'configured'
 export interface InstanceView {
   /** The state root itself: what `--home` / `$HHOSTED_HOME` names. */
   home: string
-  /**
-   * The panel this plugin drives. Every tool call targets it unless the call
-   * names another panel, and the plugin never writes to another one.
-   */
+  /** The panel this plugin drives. */
   managed: boolean
   /** This dsh process runs as one of this panel's entries (`HHOSTED_SERVER_ID`). */
   hosting: boolean
@@ -573,16 +525,8 @@ export interface InstanceView {
 // ---------------------------------------------------------------------------
 
 /**
- * Every boot mechanism, as one list.
- *
- * The list is the source and the type is derived from it, rather than two declarations that have to
- * be kept in step. Written the other way round — a hand-written union plus a list annotated with it —
- * the annotation only forces each *entry* to be valid; a union member **missing** from the list
- * compiles silently, and then a valid mechanism is refused by the validator and left out of the
- * agent tool's `enum`.
- *
- * Three consumers read this: the settings validator, the refusal that names what *would* be
- * accepted, and the tool schema.
+ * Every boot mechanism. The type derives from the list, so the settings validator cannot refuse a
+ * valid one.
  */
 export const BOOT_MECHANISM_NAMES = [
   'systemd-user',
@@ -679,13 +623,10 @@ export interface PluginSettings {
   manageDsh: boolean
   entries: EntryIntent[]
   /**
-   * `enabled` is the one master switch: off keeps every tool out of the model's context, for a
-   * person who wants the tokens back. There is no per-tool removal — the tools are small, and a
-   * tool that is absent cannot be discovered.
+   * `enabled` off keeps both tools out of the model's context.
    *
-   * `autoApprove` names the mutating tools that run **without** asking. Everything else asks, and a
-   * read-only tool never asks at all. The default is empty: a fresh install, and an upgrade, ask
-   * before anything on this machine changes.
+   * `autoApprove` names the classes of change that run **without** asking. A read never asks. The
+   * default is empty, so a fresh install asks before anything on this machine changes.
    */
   agentTools: {
     enabled: boolean
@@ -718,13 +659,7 @@ export interface PluginSettings {
    * Start the panel when dsh starts, if it is not already answering. On by default.
    *
    * This is **not** {@link PluginSettings.autostart}: that installs a machine-level boot
-   * entry so the panel survives a reboot whether or not dsh runs. This one covers the case
-   * a person actually hits — they opened dsh and the panel was down — which previously
-   * meant clicking Start, or configuring system autostart for a panel they only drive
-   * through dsh.
-   *
-   * Off is a real choice, not an edge case: someone who keeps the panel down on purpose
-   * must be able to say so once and have it stick.
+   * entry, so the panel survives a reboot whether or not dsh runs.
    */
   autostartWithDsh: boolean
   /** `detailed` shows cards and open disclosures; `compact` folds both away. */
@@ -751,7 +686,6 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   autostart: { enabled: false, mechanism: 'auto' },
   manageDsh: false,
   entries: [],
-  // Every tool on by default; the session's own permission mode is what gates them.
   agentTools: { enabled: true, autoApprove: [] },
   panel: { port: null, home: null },
   dshSkill: true,

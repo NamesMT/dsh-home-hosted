@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Envelope, RpcError, UiStyle } from '../shared/contracts.js'
+import { errorMessage } from '../util/error.js'
 import { rpcSettingsUpdate, useStatus, useWorkspaceServers } from './api.js'
 import type { TranslateFn } from './context.js'
 import { IconHouse, IconRefresh } from './icons.js'
@@ -76,10 +77,7 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
         return envelope
       }
       catch (caught) {
-        const error: RpcError = {
-          code: 'client',
-          message: caught instanceof Error ? caught.message : String(caught),
-        }
+        const error: RpcError = { code: 'client', message: errorMessage(caught) }
         setActionError(error)
         return { ok: false, error }
       }

@@ -4,6 +4,7 @@
  * `result.ok === false`, so the UI has to look inside the value.
  */
 import type { BootAttempt, BootCandidate, BootMechanism, BootState } from '../shared/contracts.js'
+import { isRecord } from '../shared/contracts.js'
 
 export interface BootFailure {
   detail: string
@@ -13,16 +14,7 @@ export interface BootFailure {
 export interface BootAttemptView extends BootFailure {
   ok: boolean
   action: BootAttempt['action']
-  /**
-   * The mechanism the attempt was made for, carried so the note can be gated on it.
-   *
-   * It used to be dropped here, which made the comparison impossible: a persisted
-   * refusal was shown against the live *state* alone, so switching the preference from
-   * `systemd-system` to `xdg-autostart` left the page displaying the old mechanism's
-   * refusal **and its copy-pasteable `sudo` commands** — instructions for a mechanism
-   * the person had just deselected. The fresh path always compared both; the persisted
-   * one could not, and the missing field was the reason.
-   */
+  /** Gates the note: one mechanism's `sudo` commands must not be shown for another. */
   mechanism: BootMechanism | null
 }
 
@@ -53,15 +45,11 @@ export function bootRefusal(value: unknown): BootFailure | null {
 /**
  * Normalise the persisted last attempt for rendering; null when the host kept none.
  *
- * A non-record is treated as "none kept" rather than read: this is a render path, and it
- * used to assume the optional field could only be absent. An explicit `null` — what a
- * cleared optional looks like once written back — made it throw on `.ok` and took the
- * whole Boot section down with it. `SettingsStore.normalize` now refuses to store one,
- * and this keeps a malformed payload from turning into a blank section if one arrives by
- * another route.
+ * A malformed value counts as "none kept": this is a render path, and a throw here blanks the
+ * whole section.
  */
 export function bootAttemptView(attempt: BootAttempt | null | undefined): BootAttemptView | null {
-  if (typeof attempt !== 'object' || attempt === null || Array.isArray(attempt)) return null
+  if (!isRecord(attempt)) return null
   return {
     ok: attempt.ok === true,
     action: attempt.action === 'uninstall' ? 'uninstall' : 'install',

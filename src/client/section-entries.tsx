@@ -2,9 +2,8 @@ import type { EntryIntent } from '../shared/contracts.js'
 import { rpc } from './api.js'
 import { DshNetwork } from './dsh-network.js'
 import { dash, formatDrift } from './format.js'
-import { IconTerminal } from './icons.js'
 import type { SectionProps } from './props.js'
-import { Button, Chip, Hint, Note, Section, Switch } from './ui.js'
+import { Button, Chip, Hint, Note, Switch } from './ui.js'
 
 /**
  * The entry this page manages — the harness itself. Its id comes from the host

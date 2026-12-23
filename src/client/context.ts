@@ -21,10 +21,8 @@ export interface LocaleService {
 /**
  * One slot registration option bag.
  *
- * `settings.section` takes `id`/`order`/`label` and **no icon** — dsh 0.2.2 puts the glyph in a
- * separate `settings.section.icon` list scoped by the same id, so a section that wants its own
- * mark registers there as well. Before 0.2.2 there was no such slot and every third-party
- * section wore the shell's gear; `settings-nav-icon.ts` covers those hosts.
+ * `settings.section` takes **no icon**: dsh 0.2.2 and later read the glyph from a separate
+ * `settings.section.icon` list scoped by the same id. `settings-nav-icon.ts` covers older hosts.
  */
 export interface SlotRegisterOptions {
   name: string
@@ -35,12 +33,7 @@ export interface SlotRegisterOptions {
   inject?: () => Record<string, unknown>
 }
 
-/**
- * What the host hands a `settings.section.icon` contribution.
- *
- * `renderSlot(…, { size: 16, active }, { only: row.id })` in the shell's SettingsRoot: the
- * glyph is told its pixel size and whether its section is the open one.
- */
+/** What the host hands a `settings.section.icon` contribution. */
 export interface SlotIconProps {
   size?: number
   active?: boolean
