@@ -1,6 +1,74 @@
 # Changelog
 
 
+## v0.13.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.8...v0.13.0)
+
+### 🚀 Enhancements
+
+- Sign in with the machine's shared agent account ([f3fa9f1](https://github.com/NamesMT/dsh-home-hosted/commit/f3fa9f1))
+- **tools:** Hold home_hosted_cli to the shared account's limits ([01a74a7](https://github.com/NamesMT/dsh-home-hosted/commit/01a74a7))
+- Tell the panel that dsh is asking ([c53375e](https://github.com/NamesMT/dsh-home-hosted/commit/c53375e))
+
+### 🔥 Performance
+
+- **status:** Ask the panel's health once per refresh ([ff29054](https://github.com/NamesMT/dsh-home-hosted/commit/ff29054))
+
+### 🩹 Fixes
+
+- **tools:** Read the new CLI's words, and never mistake a whole-panel restart ([8f541ca](https://github.com/NamesMT/dsh-home-hosted/commit/8f541ca))
+- **tools:** Close two ways around the approval and the account's limits ([d2f63ab](https://github.com/NamesMT/dsh-home-hosted/commit/d2f63ab))
+- **tools:** Refuse a whole-panel call that says more than up, down or restart ([965ed37](https://github.com/NamesMT/dsh-home-hosted/commit/965ed37))
+- **client:** Keep a refused first install and its commands after a reload ([10b938d](https://github.com/NamesMT/dsh-home-hosted/commit/10b938d))
+- **status:** Report the last automatic start where the page reads it ([0685aed](https://github.com/NamesMT/dsh-home-hosted/commit/0685aed))
+- **prompt:** Name another panel the way the CLI tool accepts ([2c96347](https://github.com/NamesMT/dsh-home-hosted/commit/2c96347))
+- **boot:** Register the Windows logon task without a time limit ([78411e5](https://github.com/NamesMT/dsh-home-hosted/commit/78411e5))
+- **boot:** Do not need or show sudo when already root ([23eb659](https://github.com/NamesMT/dsh-home-hosted/commit/23eb659))
+- **skills:** Show why dsh's own skill could not be updated ([173a27e](https://github.com/NamesMT/dsh-home-hosted/commit/173a27e))
+- **boot:** Do not add carets inside quotes in the .cmd wrapper ([155010d](https://github.com/NamesMT/dsh-home-hosted/commit/155010d))
+- **launcher:** Match a real .cmd or .bat extension ([f787af8](https://github.com/NamesMT/dsh-home-hosted/commit/f787af8))
+- **paths:** Treat a panel owned by another account as running ([9dfbda4](https://github.com/NamesMT/dsh-home-hosted/commit/9dfbda4))
+- **paths:** Treat a panel owned by another account as running" ([a916b66](https://github.com/NamesMT/dsh-home-hosted/commit/a916b66))
+- **status:** Ask again when the health request of a refresh was lost ([af623d5](https://github.com/NamesMT/dsh-home-hosted/commit/af623d5))
+- **tools:** Refuse setup-temp to an account limited to some workspaces, as the next panel does ([5d40b5a](https://github.com/NamesMT/dsh-home-hosted/commit/5d40b5a))
+- **deps:** Require home-hosted 0.25, which has the shared agent account ([32a6511](https://github.com/NamesMT/dsh-home-hosted/commit/32a6511))
+
+### 💅 Refactors
+
+- **boot:** Share the spec checks and drop unreachable branches ([45ed11f](https://github.com/NamesMT/dsh-home-hosted/commit/45ed11f))
+- Merge duplicated host helpers and drop test-only code ([894bc2d](https://github.com/NamesMT/dsh-home-hosted/commit/894bc2d))
+- **client:** Drop unused symbols and trim history from comments ([8388681](https://github.com/NamesMT/dsh-home-hosted/commit/8388681))
+- Correct the comments on the dsh skill outcome ([e199643](https://github.com/NamesMT/dsh-home-hosted/commit/e199643))
+- **tools:** Drop the old token commands and correct when a change asks ([d0594c9](https://github.com/NamesMT/dsh-home-hosted/commit/d0594c9))
+- **service:** Move the CLI, skill, UI and config-file parts out ([9cbeab2](https://github.com/NamesMT/dsh-home-hosted/commit/9cbeab2))
+- **service:** Move the panel connection out ([21ac43c](https://github.com/NamesMT/dsh-home-hosted/commit/21ac43c))
+- **service:** Move the managed entries out ([e6bfc0b](https://github.com/NamesMT/dsh-home-hosted/commit/e6bfc0b))
+- **service:** Move the boot entry and panel lifecycle out ([053191d](https://github.com/NamesMT/dsh-home-hosted/commit/053191d))
+
+### 📖 Documentation
+
+- Shorten the agent rules and drop stale and repeated text ([2dab037](https://github.com/NamesMT/dsh-home-hosted/commit/2dab037))
+- **boot:** Say that an existing .cmd wrapper needs a reinstall ([57b96de](https://github.com/NamesMT/dsh-home-hosted/commit/57b96de))
+
+### 🏡 Chore
+
+- **test:** Drop unused fixtures, imports and debug output ([a413708](https://github.com/NamesMT/dsh-home-hosted/commit/a413708))
+- Turn on noUnusedLocals ([a7eda8a](https://github.com/NamesMT/dsh-home-hosted/commit/a7eda8a))
+
+### ✅ Tests
+
+- Remove scratch directories when a test file ends ([9278683](https://github.com/NamesMT/dsh-home-hosted/commit/9278683))
+- **boot:** Cover the ownership check before a privileged delete ([bfabd6d](https://github.com/NamesMT/dsh-home-hosted/commit/bfabd6d))
+
+### 🤖 CI
+
+- Test against unreleased home-hosted, and refuse a release its pin cannot serve ([91345bb](https://github.com/NamesMT/dsh-home-hosted/commit/91345bb))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.12.8
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.7...v0.12.8)
