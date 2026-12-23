@@ -158,6 +158,10 @@ the `Run` wrapper under `%LOCALAPPDATA%\home-hosted\`, is written only by this p
 with the entry; like every other artifact here it carries the ownership marker, so a file this plugin
 did not write is never deleted.
 
+Releases up to v0.12.8 broke a quoted path containing `(`, `)`, `&` or `^` in the `Run` entry's `.cmd`
+wrapper. An upgrade does not rewrite an existing one, and its status still looks healthy: choose
+**Uninstall**, then install it again.
+
 Two details of that script are load-bearing, and both were measured:
 
 - **It is pure ASCII.** VBScript decodes a BOM-less file in the ANSI code page, so a UTF-8 path became
