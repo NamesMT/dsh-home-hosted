@@ -180,7 +180,6 @@ describe('the mechanism a person picked explains itself', () => {
 describe('a persisted boot attempt is not shown against a state it does not describe', () => {
   it('shows a failed attempt while it still matches the live mechanism', () => {
     const host = render('not-installed', 'systemd-system')
-    console.log('TEXT:', JSON.stringify((host.textContent ?? '').slice(0, 400)))
     expect(host.textContent).toContain('the mechanism refused')
   })
 
@@ -192,7 +191,6 @@ describe('a persisted boot attempt is not shown against a state it does not desc
     const host = render('failed', 'systemd-system')
     // The live mechanism changes under the same mounted section.
     render('not-installed', 'xdg-autostart', 'systemd-system')
-    console.log('AFTER_SWITCH shows old detail:', host.textContent?.includes('the mechanism refused'))
     expect(host.textContent, 'the stale attempt must not be shown').not.toContain('the mechanism refused')
   })
 })

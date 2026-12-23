@@ -11,7 +11,6 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MIGRATION_STEP_ANCHOR, MIGRATION_STEP_SOURCE, migrationNote, migrationSteps, migrationTransitions, repairPanelMigration } from '../src/home-hosted/panel-migrate.js'
 import { buildLauncherSource, launcherPath, writeLauncher } from '../src/home-hosted/launcher.js'

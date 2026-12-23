@@ -40,7 +40,6 @@ function fixture(): Fixture {
   return { root, managed: make('managed'), make }
 }
 
-const alive = (): boolean => true
 const dead = (): boolean => false
 
 describe('instance discovery', () => {

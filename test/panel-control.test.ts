@@ -225,7 +225,6 @@ describe('panel control', () => {
     const { deps: d, log } = deps()
     const bin = path.join(d.stateDir, 'fake-bin')
     fs.mkdirSync(bin, { recursive: true })
-    const calls: string[] = []
     const recorder = path.join(bin, 'systemctl')
     fs.writeFileSync(recorder, `#!/bin/sh\necho "$@" >> ${JSON.stringify(path.join(d.stateDir, 'calls.txt'))}\n`, { mode: 0o755 })
     const cliMarker = path.join(d.stateDir, 'cli-ran.txt')

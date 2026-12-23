@@ -1769,7 +1769,7 @@ describe('retiring the pre-per-instance boot artifact', () => {
     const retired: string[] = []
     const legacyFile = path.join(dir, 'home-hosted.service')
     fs.writeFileSync(legacyFile, '# managed by dsh-home-hosted\n', 'utf8')
-    const stateFor = (unitName: string, state: BootStatus['state'], unitPath: string | null): BootStatus => ({
+    const stateFor = (state: BootStatus['state'], unitPath: string | null): BootStatus => ({
       platform: 'linux',
       mechanism: 'systemd-user',
       recommended: 'systemd-user',
@@ -1786,15 +1786,15 @@ describe('retiring the pre-per-instance boot artifact', () => {
       retired,
       ladder: {
         status: async spec => spec.unitName === 'home-hosted'
-          ? stateFor(spec.unitName, 'enabled-running', legacyFile)
-          : stateFor(spec.unitName, 'not-installed', null),
+          ? stateFor('enabled-running', legacyFile)
+          : stateFor('not-installed', null),
         install: async (spec): Promise<BootInstallResult> => {
           written.push(spec.unitName)
-          return { ok: true, changed: true, detail: 'installed', commands: [], needsPrivilege: false, mechanism: 'systemd-user', status: stateFor(spec.unitName, 'enabled-running', legacyFile) }
+          return { ok: true, changed: true, detail: 'installed', commands: [], needsPrivilege: false, mechanism: 'systemd-user', status: stateFor('enabled-running', legacyFile) }
         },
         uninstall: async (spec): Promise<BootInstallResult> => {
           retired.push(spec.unitName)
-          return { ok: true, changed: true, detail: 'removed', commands: [], needsPrivilege: false, mechanism: 'systemd-user', status: stateFor(spec.unitName, 'not-installed', null) }
+          return { ok: true, changed: true, detail: 'removed', commands: [], needsPrivilege: false, mechanism: 'systemd-user', status: stateFor('not-installed', null) }
         },
         activate: async () => null,
         control: async () => null,

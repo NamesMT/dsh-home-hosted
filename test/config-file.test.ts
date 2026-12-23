@@ -204,7 +204,6 @@ describe('config file fallback', () => {
   })
 
   it('merges a control patch and removes a key an explicit null clears', () => {
-    const dir = home()
     const raw = { control: { port: 4000, auth: { enabled: true, sessionTtlMs: 90000 }, tls: { enabled: false } } }
     // `auth`/`tls` are the panel's CONTROL_MERGE_KEYS.
     const merged = patchControl(raw, { auth: { enabled: false }, tls: { enabled: true } })

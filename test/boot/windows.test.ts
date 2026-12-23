@@ -12,7 +12,6 @@ import {
   hiddenLaunchScript,
   MARKER_KEY,
   RUN_KEY,
-  scheduledTaskXml,
   windowsRunPayload,
   wscriptExecutable,
 } from '../../src/boot/windows.js'

@@ -167,19 +167,11 @@ describe('apply', () => {
  * The nav glyph, on both host shapes.
  *
  * dsh 0.2.2 moved the settings-nav gear *inside* a `.navIcon` span and added a
- * `settings.section.icon` list (rendered as `{ size, active }`, scoped by the section id, with
- * the gear as the fallback). The plugin's stand-in hides `button > svg` and paints a mask, so on
- * 0.2.2 it hid nothing and the row showed the host's gear beside our house — the duplicated icon
- * a user sees. The slot is therefore the detection: register the glyph where the host offers the
- * seat, and keep the stand-in only for hosts that never declare it.
+ * `settings.section.icon` list. The slot is the detection: register the glyph where the host offers
+ * it, and keep the stand-in only for hosts that never declare it, or the row shows two icons.
  */
 describe('the settings-nav glyph on the host slot', () => {
   const stylesheet = (): Element | null => document.querySelector('style[data-plugin-css="dsh-home-hosted/settings-nav-icon"]')
-
-  /** A nav row for this plugin, shaped like the shell's (icon span + label span). */
-  function mountRow(label: string): void {
-    document.body.innerHTML = `<div role="dialog"><nav><button type="button"><span><svg data-gear="1"></svg></span><span>${label}</span></button></nav></div>`
-  }
 
   afterEach(() => {
     document.body.innerHTML = ''
