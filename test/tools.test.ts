@@ -28,6 +28,7 @@ function harness(options: {
   sandbox?: string | null
   approval?: (reason: string) => string
   stopOk?: boolean
+  stdout?: string
   api?: (method: string, path: string, body: unknown) => Promise<unknown>
 } = {}) {
   const scratch = tempDir()
@@ -70,7 +71,7 @@ function harness(options: {
     harnessEntryId: () => FACTS.entryId,
     runCli: async (args: string[], stdin?: string) => {
       cli.push({ args, ...(stdin === undefined ? {} : { stdin }) })
-      return result(`ran ${args.join(' ')}`)
+      return result(options.stdout ?? `ran ${args.join(' ')}`)
     },
     apiRequest: async (method: string, path: string, body: unknown) => {
       api.push({ method, path })
@@ -143,6 +144,38 @@ describe('planCli', () => {
   it('refuses what a tool call cannot finish, saying what to do instead', () => {
     for (const args of [[], ['logs', 'web', '--follow'], ['up', '--foreground'], ['mcp'], ['service', 'install'], ['secret', 'set', 'web', 'TOKEN'], ['init'], ['rm', '-rf']])
       expect(planCli(args, FACTS).verdict.kind, args.join(' ')).toBe('refuse')
+  })
+})
+
+describe('planCli for ids, flags and the whole panel', () => {
+  it('guards the harness by its full name as by its id', () => {
+    for (const command of ['stop', 'restart', 'deploy', 'free-port', 'edit']) {
+      for (const words of [['default/dsh'], [' default/dsh '], ['--', 'default/dsh'], ['default/dsh', '-w', 'default']])
+        expect(planCli([command, ...words], FACTS).verdict, [command, ...words].join(' ')).toHaveProperty('always', expect.stringContaining('harness'))
+      expect(planCli([command, 'staging/dsh'], FACTS).verdict, command).not.toHaveProperty('always')
+    }
+    expect(planCli(['start', 'default/dsh', '--free-port'], FACTS).verdict).toHaveProperty('always')
+    expect(planCli(['rm', 'default/dsh', '--yes'], FACTS).verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('not removed') })
+    expect(planCli(['rm', 'staging/dsh', '--yes'], FACTS).verdict.kind).toBe('config')
+  })
+
+  it('refuses an id that is blank, a path, or in two workspaces', () => {
+    for (const args of [['restart', ''], ['restart', ' '], ['logs', ''], ['logs', '../../x'], ['logs', '..\\x'], ['logs', '/x'], ['job', 'log', '../../x'], ['stop', 'default/dsh', '-w', 'staging'], ['show', 'a/b', '-w', 'c']])
+      expect(planCli(args, FACTS).verdict.kind, args.join(' ')).toBe('refuse')
+    for (const args of [['logs', 'staging/web'], ['show', 'staging/web', '-w', 'staging'], ['job', 'log', 'staging/nightly', '--lines', '20']])
+      expect(planCli(args, FACTS).verdict, args.join(' ')).toEqual({ kind: 'read' })
+  })
+
+  it('never takes a flag value for the server of a whole-panel restart', () => {
+    for (const words of [[], ['-p', '5000'], ['--port', '5000'], ['--host', 'lan']])
+      expect(planCli(['restart', ...words], FACTS), words.join(' ')).toMatchObject({ panel: 'restart', verdict: { always: expect.stringContaining('whole panel') } })
+    for (const words of [['web'], ['--', 'web']])
+      expect(planCli(['restart', ...words], FACTS), words.join(' ')).toEqual({ verdict: { kind: 'lifecycle' } })
+  })
+
+  it('reads with every inspection flag', () => {
+    for (const args of [['ls', '--all'], ['ls', '--port', '3000'], ['logs', 'web', '--search', 'EADDRINUSE', '--since', '2h', '--stream', 'stderr', '--timestamps'], ['logs', '--search', 'x'], ['show', 'web', '--events', '20'], ['job', 'log', 'n', '--search', 'dsh', '--lines', '5']])
+      expect(planCli(args, FACTS).verdict, args.join(' ')).toEqual({ kind: 'read' })
   })
 })
 
@@ -223,6 +256,33 @@ describe('the agent tools', () => {
     expect(planApi('POST', '/api/backups/restore?confirm=true', FACTS)).toMatchObject({ always: expect.any(String) })
   })
 
+  it('compacts JSON, and says what it cut: the head of a document, the oldest lines of a log', async () => {
+    const pretty = (value: unknown): string => JSON.stringify(value, null, 2)
+    const small = harness({ stdout: pretty({ servers: [{ id: 'web' }] }) })
+    expect(await small.run('cli', { args: ['ls', '--json'] })).toBe('exit 0\n{"servers":[{"id":"web"}]}')
+
+    const servers = Array.from({ length: 900 }, (_, index) => ({ id: `server-${index}`, status: 'running' }))
+    const document = await harness({ stdout: pretty({ servers }) }).run('cli', { args: ['status'] })
+    expect(document).toMatch(/^exit 0\n\(cut: the first 12000 of \d+ characters/)
+    expect(document).toContain('{"servers":[{"id":"server-0"')
+    expect(document.length).toBeLessThan(12_200)
+
+    const lines = Array.from({ length: 3000 }, (_, index) => `line ${index}`)
+    const log = JSON.parse((await harness({ stdout: pretty({ path: '/x', lines }) }).run('cli', { args: ['logs', 'web', '--json'] })).slice('exit 0\n'.length)) as { lines: string[], earlierLinesCut: number }
+    expect(log.lines.at(-1)).toBe('line 2999')
+    expect(log.earlierLinesCut + log.lines.length).toBe(3000)
+    expect(JSON.stringify(log).length).toBeLessThanOrEqual(12_000)
+
+    const text = await harness({ stdout: lines.join('\n') }).run('cli', { args: ['logs', 'web'] })
+    expect(text).toMatch(/earlier characters cut\)[\s\S]*line 2999$/)
+  })
+
+  it('withholds a secret that follows a line break inside JSON', async () => {
+    const secret = 'hh_abcdefghijklmnopqrstuvwxyz'
+    expect(await harness({ stdout: JSON.stringify({ lines: [`token:\n${secret}`] }) }).run('cli', { args: ['logs', 'web', '--json'] })).not.toContain(secret)
+    expect(await harness({ api: async () => ({ text: `token:\n${secret}` }) }).run('api', { method: 'GET', path: '/api/state' })).not.toContain(secret)
+  })
+
   it('passes stdin through, and withholds panel secrets from the output', async () => {
     const h = harness({ autoApprove: ['config'] })
     await h.run('cli', { args: ['secret', 'set', 'web', 'TOKEN', '--stdin'], stdin: 's3cret' })
@@ -275,8 +335,12 @@ describe('the agent tools', () => {
 
   it('sees the harness however the CLI lets its id and workspace be written', () => {
     for (const words of [[' dsh'], ['--', 'dsh'], ['--id', 'dsh'], ['--lines', '-w', 'dsh'], ['dsh', '--lines', '-w', 'other'], ['dsh', '--lines', '--workspace=other'], ['--zz', 'dsh'], ['dsh', '--', '-w', 'other']]) {
-      for (const command of ['stop', 'restart', 'deploy', 'free-port', 'edit'])
-        expect(planCli([command, ...words], FACTS).verdict, [command, ...words].join(' ')).toHaveProperty('always', expect.stringContaining('harness'))
+      for (const command of ['stop', 'restart', 'deploy', 'free-port', 'edit']) {
+        if (command === 'restart' && words[0] === '--id')
+          expect(planCli([command, ...words], FACTS).verdict.kind).toBe('refuse')
+        else
+          expect(planCli([command, ...words], FACTS).verdict, [command, ...words].join(' ')).toHaveProperty('always', expect.stringContaining('harness'))
+      }
       expect(planCli(['rm', 'x', ...words], FACTS).verdict.kind, ['rm', ...words].join(' ')).toBe('refuse')
     }
     for (const flags of [['--w', 'default'], ['--w=default'], ['-wdefault'], ['-w=default'], ['-yw', 'default'], ['--no-workspace'], ['--workspace', ' '], ['--workspace', ' default'], ['-w', '--json'], ['-w', 'other', '--w', 'default']])

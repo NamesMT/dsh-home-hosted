@@ -70,16 +70,19 @@ interface Facts {
   entryId: string
 }
 
-/** Words that are not flags or their values; `--x v` pairs are skipped for the flags that take one. */
-const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--port', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule'])
+/** Flags that take the next word as their value, in any command. One the CLI does not know there is refused by it. */
+const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--search', '--stream', '--since', '--events', '--port', '-p', '--host', '--servers', '--token', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule'])
 
+/** Flags that never take a value, so a flag after one is surely a flag. */
+const BOOLEAN_FLAGS = new Set(['--json', '--yes', '-y', '--all', '--timestamps'])
+
+/** The words that are neither flags nor their values, as the CLI pairs them: those after `--` count too. */
 function positionals(args: readonly string[]): string[] {
   const out: string[] = []
   for (let index = 0; index < args.length; index++) {
     const word = args[index]!
-    if (word === '--') {
-      break
-    }
+    if (word === '--')
+      return [...out, ...args.slice(index + 1)]
     // A lone `-` is a value (stdout, for `skills export -`), not a flag.
     if (word.startsWith('-') && word !== '-') {
       if (VALUE_FLAGS.has(word))
@@ -89,6 +92,17 @@ function positionals(args: readonly string[]): string[] {
     out.push(word)
   }
   return out
+}
+
+/** Commands that name one server or job. Its id is the word after them, or after a group's subcommand. */
+const ID_COMMANDS = new Set(['start', 'stop', 'restart', 'free-port', 'deploy', 'show', 'edit', 'rm', 'logs', 'job', 'secret'])
+
+/** `<id>` or `<workspace>/<id>`, which later releases take where a command reads. */
+function entryRef(word: string): { id: string, workspace?: string } | null {
+  const parts = word.trim().split('/').map(part => part.trim())
+  if (parts.length > 2 || parts.some(part => part === '' || part.includes('\\')))
+    return null
+  return parts.length === 1 ? { id: parts[0]! } : { workspace: parts[0]!, id: parts[1]! }
 }
 
 /** Commands whose next word names what they do. */
@@ -104,7 +118,8 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     return refuse(`${problem}. For a server whose own arguments need it, use home_hosted_api with POST /api/servers`)
   if (rest.length === 0)
     return refuse('args is empty — e.g. ["ls"], ["status"], ["start", "web"]')
-  const [command, second] = positionals(rest)
+  const named = positionals(rest)
+  const [command, second] = named
   const separator = rest.indexOf('--')
   const flags = separator < 0 ? rest : rest.slice(0, separator)
   const has = (flag: string): boolean => flags.includes(flag)
@@ -120,15 +135,17 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     return refuse('--follow never ends; read the latest lines with --lines <n> and call again')
 
   // The CLI's parser expands `-no-json` letter by letter, ending the flags at its inner dash, and drops
-  // `--no-x=1` before it pairs flags with values: neither says to it what it says here.
-  const misread = flags.find(word => /^-[^-]./.test(word) || /^--no-.*=/.test(word))
+  // `--no-x` words before it pairs flags with values: neither says to it what it says here.
+  const misread = flags.find((word, at) => /^-[^-]./.test(word) || /^--no-.*=/.test(word) || (word.startsWith('--no-') && VALUE_FLAGS.has(flags[at - 1] ?? '')))
   if (misread !== undefined)
     return refuse(`write "${misread}" another way: long flags take two dashes, short ones stand alone, a value starting with "-" goes in --flag=value, and --no-… takes no value`)
-  // Whether the flag at this place is surely one to the CLI, not the value of the flag before it. A `--`
-  // may itself be such a value, and what follows it then counts.
+  if (separator > 0 && VALUE_FLAGS.has(rest[separator - 1]!))
+    return refuse(`"${rest[separator - 1]}" would take the "--" after it as its value`)
+  // Whether the flag at this place is surely one to the CLI, not the value of the flag before it.
+  // Behind a `--`, one unknown here may have taken that `--`, and what follows it then counts.
   const standsAlone = (at: number): boolean => {
     const before = flags[at - 1] ?? ''
-    return separator < 0 && (!before.startsWith('-') || before.includes('=') || ['--json', '--yes', '-y'].includes(before))
+    return separator < 0 && (!before.startsWith('-') || before.includes('=') || BOOLEAN_FLAGS.has(before))
   }
 
   // The CLI takes the last of a repeated flag, a blank one as the default workspace, and `--w x` as
@@ -138,6 +155,14 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   if (flags.some((word, at) => at !== workspaceAt && /^(?:--(?:no-)?w(?:orkspace)?(?:=|$)|-w$)/.test(word))
     || (workspace !== undefined && command !== 'account' && command !== 'token' && !/^[^\s-]\S*$/.test(workspace)))
     return refuse('name one workspace, once, as --workspace <id>')
+  // A blank id is an unset variable, and `restart ""` restarts the whole panel. An unchecked one is a path
+  // to releases up to 0.24: `logs ../../x`.
+  const idWord = ID_COMMANDS.has(command) ? named[SUBCOMMAND_GROUPS.has(command) ? 2 : 1] : undefined
+  const target = idWord === undefined ? null : entryRef(idWord)
+  if (idWord !== undefined && target === null)
+    return refuse(idWord.trim() === '' ? `the id after "${command}" is blank` : `${JSON.stringify(idWord)} is not an id: give <id> with --workspace <id>`)
+  if (target?.workspace !== undefined && workspace !== undefined && target.workspace !== workspace)
+    return refuse(`"${idWord}" and --workspace ${workspace} name different workspaces`)
   // `--no-dry-run` undoes it, and after a flag that takes a value it is that value.
   const dryRunWords = flags.filter(word => /^--?(?:no-)?dry-?run/i.test(word))
   const dryRun = dryRunWords.length === 1 && dryRunWords[0] === '--dry-run' && standsAlone(flags.indexOf('--dry-run'))
@@ -146,7 +171,11 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   // The CLI finds the id among flags, after `--` and with spaces around it, so the harness's id anywhere
   // means the harness, unless a workspace flag no other flag can have swallowed names another one.
   const elsewhere = workspace !== undefined && workspace !== 'default' && standsAlone(workspaceAt)
-  const harness = !elsewhere && rest.slice(1).some(word => [word, word.slice(word.indexOf('=') + 1)].some(value => value.trim() === facts.entryId))
+  const isHarness = (value: string): boolean => {
+    const ref = entryRef(value)
+    return ref?.id === facts.entryId && (ref.workspace === undefined ? !elsewhere : ref.workspace === 'default')
+  }
+  const harness = rest.slice(1).some(word => isHarness(word) || isHarness(word.slice(word.indexOf('=') + 1)))
   const change = (kind: ApprovalClass, always?: string): CliPlan => {
     const reason = foreign === null ? always : `it changes another panel (${foreign}), not the one this plugin manages`
     return { verdict: reason === undefined ? { kind } : { kind, always: reason } }
@@ -168,7 +197,10 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
         ? { verdict: { kind: 'lifecycle', always: 'it stops the panel and its non-persistent servers' }, panel: 'stop' }
         : change('lifecycle', 'it stops a whole panel')
     case 'restart':
-      if (second === undefined && !harness) {
+      // Its id is here, but as some flag's value: this would restart the panel, and say it was the harness.
+      if (second === undefined && harness)
+        return refuse('put the server id right after "restart"')
+      if (second === undefined) {
         return foreign === null
           ? { verdict: { kind: 'lifecycle', always: 'it restarts the whole panel' }, panel: 'restart' }
           : change('lifecycle', 'it restarts a whole panel')
@@ -303,10 +335,53 @@ export function redactSecrets(text: string): string {
   return text.replace(/\bhh_[\w-]{12,}/g, 'hh_…(withheld)')
 }
 
-/** The tail of a long answer: the end of a log or a listing is the part that matters. */
 const MAX_OUTPUT = 12_000
-function tail(text: string): string {
-  return text.length <= MAX_OUTPUT ? text : `…(${text.length - MAX_OUTPUT} earlier characters cut)\n${text.slice(-MAX_OUTPUT)}`
+
+/** Text cut to its end: the last lines of a log, or of a failure, are the part that matters. */
+function tail(text: string, max = MAX_OUTPUT): string {
+  return text.length <= max ? text : `…(${text.length - max} earlier characters cut)\n${text.slice(-max)}`
+}
+
+/** One compact line. Secrets go string by string: in the text, the `n` of a `\n` before one hides it. */
+function compact(value: unknown): string {
+  return redactSecrets(JSON.stringify(value, (_key, part: unknown) => typeof part === 'string' ? redactSecrets(part) : part) ?? 'null')
+}
+
+/** A JSON document within the limit. A log's loses its oldest `lines` and stays valid; any other keeps its head. */
+function fitJson(value: unknown, max = MAX_OUTPUT): string {
+  const text = compact(value)
+  if (text.length <= max)
+    return text
+  if (isRecord(value) && Array.isArray(value.lines)) {
+    const lines = value.lines as unknown[]
+    const envelope = compact({ ...value, lines: [], earlierLinesCut: lines.length }).length
+    let from = lines.length
+    for (let size = envelope; from > 0; from--) {
+      size += compact(lines[from - 1]).length + 1
+      if (size > max)
+        break
+    }
+    if (from < lines.length)
+      return compact({ ...value, lines: lines.slice(from), earlierLinesCut: from })
+  }
+  return `(cut: the first ${max} of ${text.length} characters, so this JSON is incomplete; ask for less, such as one workspace or one id)\n${text.slice(0, max)}`
+}
+
+/** What a CLI run printed, within the limit. */
+function cliOutput(result: { stdout: string, stderr: string, error: string | null }, json: boolean): string {
+  const join = (...parts: string[]): string => parts.filter(part => part.length > 0).join('\n')
+  const notes = redactSecrets(join(result.stderr.trimEnd(), result.error ?? ''))
+  if (json) {
+    try {
+      const document: unknown = JSON.parse(result.stdout)
+      const said = tail(notes, 2000)
+      return join(fitJson(document, MAX_OUTPUT - said.length), said)
+    }
+    catch {
+      // A refusal, or a release that prints text here.
+    }
+  }
+  return tail(join(redactSecrets(result.stdout.trimEnd()), notes))
 }
 
 /**
@@ -331,7 +406,7 @@ function messageOf(error: unknown): string {
 }
 
 const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
-  cli: 'Manage servers and jobs through the host. Pass command words, e.g. ["ls"], ["show","web"], ["logs","web","--lines","100"]. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
+  cli: 'Manage servers and jobs through the host. Pass command words. Start with ["status"]: always JSON, and on current releases its `entries` list every service in every workspace with what is wrong. Then ["show","web"], ["logs","web","--lines","100"]; ["ls"] covers one workspace, ["ls","--all"] every one. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
   api: 'Call the managed panel with this machine\'s shared agent account. Read /api/meta first. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
 }
 
@@ -402,11 +477,13 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
     // Rebuilt rather than appended to: after a `--`, `--json` would not be the command's own.
     const words = args as string[]
     const { rest, home } = peelDirFlags(words)
-    const safeArgs = rest[0] === 'status' ? [...(home === undefined ? [] : ['--home', home]), 'status', '--json'] : words
+    const status = rest[0] === 'status'
+    const safeArgs = status ? [...(home === undefined ? [] : ['--home', home]), 'status', '--json'] : words
     const result = await service.runCli(safeArgs, stdin)
-    const output = [result.stdout.trimEnd(), result.stderr.trimEnd(), result.error ?? ''].filter(part => part.length > 0).join('\n')
-    const status = result.timedOut ? 'timed out' : `exit ${String(result.code)}`
-    return `${status}\n${tail(redactSecrets(output))}`.trimEnd()
+    const separator = rest.indexOf('--')
+    const json = status || (separator < 0 ? rest : rest.slice(0, separator)).includes('--json')
+    const ended = result.timedOut ? 'timed out' : `exit ${String(result.code)}`
+    return `${ended}\n${cliOutput(result, json)}`.trimEnd()
   }
   catch (error) {
     return `failed: ${redactSecrets(messageOf(error))}`
@@ -424,7 +501,7 @@ async function runApiTool(ctx: Context, exec: unknown, service: HomeHostedServic
     return denied
 
   try {
-    return tail(redactSecrets(JSON.stringify(redactForAgent(await service.apiRequest(method, apiPath, input.body))) ?? 'null'))
+    return fitJson(redactForAgent(await service.apiRequest(method, apiPath, input.body)))
   }
   catch (error) {
     return `failed: ${redactSecrets(messageOf(error))}`

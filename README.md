@@ -121,7 +121,7 @@ Two small tools, and a skill that says what to do with them:
 
 | Tool | Does |
 |---|---|
-| `home_hosted_cli` | Runs a home-hosted CLI command against the managed panel: `["ls"]`, `["start","web"]`, `["logs","web","--lines","100"]` |
+| `home_hosted_cli` | Runs a home-hosted CLI command against the managed panel: `["status"]` (every service), `["ls","--all"]`, `["start","web"]`, `["logs","web","--lines","100"]` |
 | `home_hosted_api` | Calls the managed panel's HTTP API as the shared agent account, for what the CLI does not offer (settings, DDNS, notifications, the proxy) |
 
 The plugin installs the home-hosted [Agent Skills](https://agentskills.io) folder into dsh's own

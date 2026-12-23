@@ -21,7 +21,7 @@ Each call is classified before it runs:
 
 | | CLI | API |
 | --- | --- | --- |
-| **read** — never asks | `status`, `ls`, `show`, `usage`, `logs`, `job ls/runs/log`, `workspace ls`, `secret ls`, `backup list`, `skills status`, `--help`, a `--dry-run` (after the command's own words or `--json`) | every JSON `GET` |
+| **read** — never asks | `status`, `ls` (`--all` and `--port` too), `show`, `usage`, `logs`, `job ls/runs/log`, `workspace ls`, `secret ls`, `backup list`, `skills status`, `--help`, a `--dry-run` (after the command's own words or `--json`) | every JSON `GET` |
 | **lifecycle** | `start`, `stop`, `restart <id>`, `free-port`, `deploy`, `job run/stop`, `up`, `down`, `restart` | `POST …/start\|stop\|restart\|free-port\|deploy\|clear-logs`, `POST /api/jobs/<id>/run\|stop` |
 | **config** | `add`, `edit`, `rm`, `import`, `migrate`, `secret set/unset`, `job add/edit/rm/enable/disable`, `workspace add/rename/rm` | writes under `/api/servers`, `/api/jobs`, `/api/workspaces`, DDNS, notifications |
 | **maintenance** | `backup`, `skills`, `account` (a bare `account shared` is a read), `token`, `ui-*`, `setup-temp` | everything else (settings, auth, backups, proxy, TLS) |
@@ -34,12 +34,15 @@ fails closed and says so.
 These ask even when their class is auto-approved, because ticking a class does not say yes to them:
 
 - stopping, restarting, freeing the port of (`start --free-port` too) or deploying the **harness entry** this session runs as
-  (in the default workspace) — it ends the session. Its id anywhere in the command counts;
+  (in the default workspace) — it ends the session. Its id anywhere in the command counts, also as `default/<id>`;
 - `edit` of the harness entry: the change applies when it restarts, which ends the session;
 - `rm`, `job rm` and `workspace rm`: each removes something, and `workspace rm` deletes its config,
   secrets and logs;
 - `down` and a bare `restart`: the whole panel and everything it supervises;
 - a CLI call whose `--home` names **another panel**.
+
+A command that acts on one server or job takes its id, or `<workspace>/<id>` where the panel's release does.
+A blank id is refused, because `restart ""` restarts the whole panel; so is one written as a path.
 
 A refused or missing credential is reported, never repaired by a tool: the agent is told to ask you to
 select **Set up shared account** on the Panel page.
@@ -47,7 +50,7 @@ select **Set up shared account** on the Panel page.
 Refused outright, with what to do instead: `account shared` with anything but `--json` (no agent creates,
 replaces or prints the shared credential, even under Full access), an `account` or `token` change that names `agents`, a
 workspace written any way but one `--workspace <id>` or `-w <id>`, joined short flags (`-yw`) and
-`--no-…=…`, which the CLI reads another way, a `--home` after `--`, removing the harness entry (`rm` or the API), `--follow` and
+`--no-…=…`, which the CLI reads another way, a flag whose value is `--` or `--no-…`, a `--home` after `--`, removing the harness entry (`rm` or the API), `--follow` and
 `up --foreground` (they never return), `mcp`, `init`, `service install/uninstall` (the boot entry is
 this plugin's), `secret set` without `--stdin`, a stream or file route, anything outside `/api/`.
 
@@ -56,5 +59,15 @@ CLI), exactly as the page's Start and Stop do.
 
 ## Output
 
-The CLI answers `exit <code>` then its output; the API answers compact JSON. Both keep the last 12,000
-characters, and both withhold panel secrets (`hh_…`) and the first-run password.
+The CLI answers `exit <code>` then its output; the API answers JSON. JSON is compacted, and an answer is at
+most 12,000 characters:
+
+- a log, or any other text, keeps its end;
+- a log as JSON drops its oldest `lines`, counts them in `earlierLinesCut` and still parses;
+- any other JSON keeps its head after a line that says it is incomplete.
+
+`status` always answers JSON, because the text can show the first-run password. On releases that have it,
+its `entries` list every service in every workspace with its state and what is wrong, so it is the place to
+start; `ls` covers one workspace and `ls --all` every one.
+
+Both withhold panel secrets (`hh_…`) and the first-run password.
