@@ -45,6 +45,8 @@ import { firstRunPassword } from './home-hosted/first-run-password.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
 import { peelDirFlags } from './util/args.js'
+import type { AccountLimits } from './home-hosted/account-limits.js'
+import { readAccountLimits } from './home-hosted/account-limits.js'
 import type { SharedAccountResult } from './home-hosted/token.js'
 import { accountStamp, forgetStoredToken, heldTokens, mayCreateUnasked, mayWriteEntries, PROGRAM_ACCOUNT_IDS, rememberShared, setUpSharedAccount, sharedAccount, tokenSlot } from './home-hosted/token.js'
 import type { SettingsStore } from './settings.js'
@@ -1305,6 +1307,13 @@ export class HomeHostedService extends Service {
     // First, as a global flag: after a `--` it would become the declared server's own argument.
     const words = named ? [...args] : ['--home', home, ...args]
     return await this.cliExec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }) }, 150_000, stdin)
+  }
+
+  /** What agents may do on a panel (this one, or the one a call names), read afresh each time. */
+  agentLimits(named?: string): { limits: AccountLimits, defaultWorkspace: string } {
+    const home = path.resolve(named ?? this.options.home)
+    const slot = home === path.resolve(this.options.home) ? undefined : tokenSlot(home)
+    return { limits: readAccountLimits(home, this.options.stateDir, slot), defaultWorkspace: defaultWorkspace(home) }
   }
 
   /** The managed panel's state root. */

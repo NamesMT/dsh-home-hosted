@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ApprovalClass, RpcEndpoint } from '../src/shared/contracts.js'
 import { AGENT_TOOL_NAMES } from '../src/shared/contracts.js'
 import { PanelError } from '../src/home-hosted/panel.js'
+import type { AccountLimits } from '../src/home-hosted/account-limits.js'
 import type { HomeHostedService } from '../src/service.js'
 import { SettingsStore } from '../src/settings.js'
 import type { RunResult } from '../src/util/exec.js'
@@ -28,6 +29,7 @@ function harness(options: {
   sandbox?: string | null
   approval?: (reason: string) => string
   stopOk?: boolean
+  limits?: AccountLimits
   stdout?: string
   api?: (method: string, path: string, body: unknown) => Promise<unknown>
 } = {}) {
@@ -40,6 +42,8 @@ function harness(options: {
   /** `panel.start` must never be one: the page's start may make the shared account. */
   const calls: string[] = []
   const approvals: string[] = []
+  /** The panels whose account was asked about; undefined is the managed one. */
+  const limited: Array<string | undefined> = []
 
   const scoped = {
     tools: {
@@ -69,6 +73,10 @@ function harness(options: {
   const service = {
     panelHome: () => FACTS.home,
     harnessEntryId: () => FACTS.entryId,
+    agentLimits: (home?: string) => {
+      limited.push(home)
+      return { limits: options.limits ?? { known: true, who: 'the account', scopes: ['admin'], workspaces: null, servers: null }, defaultWorkspace: 'default' }
+    },
     runCli: async (args: string[], stdin?: string) => {
       cli.push({ args, ...(stdin === undefined ? {} : { stdin }) })
       return result(options.stdout ?? `ran ${args.join(' ')}`)
@@ -94,7 +102,7 @@ function harness(options: {
       throw new Error(`${name} is not registered`)
     return await tool.execute(input, { agent: 'a' })
   }
-  return { tools, cli, api, calls, approvals, settings, run }
+  return { tools, cli, api, calls, approvals, limited, settings, run }
 }
 
 describe('planCli', () => {
@@ -281,6 +289,24 @@ describe('the agent tools', () => {
     const secret = 'hh_abcdefghijklmnopqrstuvwxyz'
     expect(await harness({ stdout: JSON.stringify({ lines: [`token:\n${secret}`] }) }).run('cli', { args: ['logs', 'web', '--json'] })).not.toContain(secret)
     expect(await harness({ api: async () => ({ text: `token:\n${secret}` }) }).run('api', { method: 'GET', path: '/api/state' })).not.toContain(secret)
+  })
+
+  it('refuses what the shared account may not do before asking, even under Full access', async () => {
+    const limits: AccountLimits = { known: true, who: 'the shared agent account', scopes: ['read'], workspaces: ['media'], servers: null }
+    for (const sandbox of ['read-only', 'danger-full-access']) {
+      const h = harness({ sandbox, limits, approval: () => 'allowed-once' })
+      expect(await h.run('cli', { args: ['start', 'web', '-w', 'media'] })).toMatch(/^refused: this needs the lifecycle scope/)
+      expect(await h.run('cli', { args: ['down'] })).toMatch(/^refused/)
+      expect(await h.run('cli', { args: ['show', 'web', '--home', '/elsewhere'] })).toContain('may use only workspace media')
+      expect([h.approvals, h.cli, h.calls]).toEqual([[], [], []])
+      expect(h.limited.at(-1)).toBe('/elsewhere')
+      expect(await h.run('cli', { args: ['show', 'web', '-w', 'media'] })).toContain('ran show')
+    }
+  })
+
+  it('shows a workspace-limited account only its own rows in status', async () => {
+    const h = harness({ limits: { known: true, who: 'a', scopes: ['read'], workspaces: ['media'], servers: null }, stdout: JSON.stringify({ entries: [{ workspaceId: 'media', id: 'a' }, { workspaceId: 'x', id: 'hidden' }] }) })
+    expect(await h.run('cli', { args: ['status'] })).toBe('exit 0\n{"entries":[{"workspaceId":"media","id":"a"}],"limitedToWorkspaces":["media"]}')
   })
 
   it('passes stdin through, and withholds panel secrets from the output', async () => {

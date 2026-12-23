@@ -113,7 +113,9 @@ nobody reads is worse than a long file.
   what to run is the home-hosted skill's job, installed into dsh's root while `dshSkill` is on. A
   change asks unless its class is in `agentTools.autoApprove` or the session is
   `danger-full-access`, and fails closed without an approval service. Stopping the harness entry,
-  stopping the whole panel, or naming another panel's `--home` bypasses category exceptions in restricted sessions. Never add a
+  stopping the whole panel, or naming another panel's `--home` bypasses category exceptions in restricted sessions.
+  The CLI runs as the owner, so `cliNeed` also holds each call to the shared account's scopes and limits
+  (`home-hosted/account-limits.ts`), before any prompt: a new command needs a row there too. Never add a
   per-operation tool: teach it in the panel's skill instead.
 - **A panel is a state root**: the plugin drives exactly one — chosen in settings (`panel.home`),
   else resolved, with `$HHOSTED_HOME` winning — and discovery names the others. An agent reaches
@@ -255,7 +257,7 @@ deliberately excludes `.agentDocs/`.
 - **Endpoint**: `contracts.ts` (endpoint + payload) → `service.ts` dispatch → `src/client/api.ts` when
   the page needs it.
 - **What an agent may do**: nothing here — the panel's CLI, API and skill. A new kind of call is a
-  row in `planCli`/`planApi` (`tools.ts`) and `test/tools.test.ts`.
+  row in `planCli`/`planApi` and `cliNeed` (`tools.ts`), and in `test/tools.test.ts` and `test/account-limits.test.ts`.
 - **Panel inventory**: `src/home-hosted/instances.ts` (which roots exist) → `service.instances()`
   (cache) → `instances-notice.ts` (what the agent is told) · `tools.ts` (which panel a call may hit).
 - **Boot mechanism**: a provider in `src/boot/<mechanism>.ts` → the list in `ladder.ts` → `test/boot`.

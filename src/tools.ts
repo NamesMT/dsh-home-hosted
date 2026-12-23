@@ -9,7 +9,8 @@
  * thing: whether to ask first. A read never asks. A change asks unless its class
  * (`lifecycle`/`config`/`maintenance`) is auto-approved, and the session is below Full access. A
  * change to another panel, or one that would stop the harness running this session, always asks.
- * The call itself runs host-side, outside the session's file sandbox, against the managed root.
+ * A CLI call also stays within what the shared agent account may do (`home-hosted/account-limits.ts`),
+ * since the CLI runs as the owner. The call itself runs host-side, outside the session's file sandbox, against the managed root.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
@@ -17,6 +18,8 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
 import type { AgentToolName, ApprovalClass } from './shared/contracts.js'
 import { AGENT_TOOL_NAMES, isRecord } from './shared/contracts.js'
+import type { CliNeed } from './home-hosted/account-limits.js'
+import { limitRefusal, narrowStatus } from './home-hosted/account-limits.js'
 import type { HomeHostedService } from './service.js'
 import type { SettingsStore } from './settings.js'
 import { flagValue, peelDirFlags } from './util/args.js'
@@ -78,20 +81,29 @@ const BOOLEAN_FLAGS = new Set(['--json', '--yes', '-y', '--all', '--timestamps']
 
 /** The words that are neither flags nor their values, as the CLI pairs them: those after `--` count too. */
 function positionals(args: readonly string[]): string[] {
+  return pairWords(args).words
+}
+
+function pairWords(args: readonly string[]): { words: string[], workspace?: string } {
   const out: string[] = []
+  let workspace: string | undefined
   for (let index = 0; index < args.length; index++) {
     const word = args[index]!
     if (word === '--')
-      return [...out, ...args.slice(index + 1)]
+      return { words: [...out, ...args.slice(index + 1)], workspace }
     // A lone `-` is a value (stdout, for `skills export -`), not a flag.
     if (word.startsWith('-') && word !== '-') {
+      if (word === '-w' || word === '--workspace')
+        workspace = args[index + 1]
+      else if (word.startsWith('--workspace='))
+        workspace = word.slice('--workspace='.length)
       if (VALUE_FLAGS.has(word))
         index++
       continue
     }
     out.push(word)
   }
-  return out
+  return { words: out, workspace }
 }
 
 /** Commands that name one server or job. Its id is the word after them, or after a group's subcommand. */
@@ -278,6 +290,76 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   }
 }
 
+/**
+ * What a call `planCli` let through needs from the shared account: the scope the panel's own route for it
+ * asks (`home-hosted/src/middleware/token-scope.ts`), and where it acts. `null` is help or a version.
+ */
+export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null {
+  const { rest } = peelDirFlags(args)
+  const { words, workspace: flag } = pairWords(rest)
+  const [command, second] = words
+  const separator = rest.indexOf('--')
+  const flags = separator < 0 ? rest : rest.slice(0, separator)
+  if (command === undefined || command === 'help' || command === 'version' || flags.some(word => ['--help', '-h', '--version', '-v'].includes(word)))
+    return null
+  const idWord = ID_COMMANDS.has(command) ? words[SUBCOMMAND_GROUPS.has(command) ? 2 : 1] : undefined
+  const target = idWord === undefined ? null : entryRef(idWord)
+  const workspace = target?.workspace ?? flag ?? ''
+  const change = reads ? 'read' : 'config'
+
+  switch (command) {
+    case 'status':
+      return { scope: 'read', reads }
+    case 'ls':
+      return flags.some(word => /^--(?:all|port)(?:=|$)/.test(word)) ? { scope: 'read', reads, spans: true } : { scope: 'read', reads, workspace }
+    case 'usage':
+      return { scope: 'read', reads, spans: true }
+    case 'logs':
+      // With no id it is the panel's own console, which names every workspace's servers.
+      return target === null ? { scope: 'logs', reads, spans: true } : { scope: 'logs', reads, workspace }
+    case 'show':
+      return { scope: 'read', reads, workspace }
+    case 'up':
+      return { scope: 'lifecycle', reads, startsPanel: true }
+    case 'down':
+      return { scope: 'lifecycle', reads, spans: true }
+    case 'start':
+    case 'stop':
+    case 'restart':
+    case 'deploy':
+      return target === null ? { scope: 'lifecycle', reads, spans: true } : { scope: 'lifecycle', reads, workspace, server: target.id }
+    case 'free-port':
+      return { scope: 'lifecycle', reads, workspace }
+    case 'job':
+      return { scope: second === 'log' ? 'logs' : second === 'run' || second === 'stop' ? 'lifecycle' : change, reads, workspace }
+    case 'add':
+    case 'edit':
+    case 'rm':
+    case 'import':
+    case 'secret':
+      return { scope: change, reads, workspace }
+    case 'migrate':
+      return { scope: change, reads, spans: true }
+    case 'workspace':
+      if (second === 'ls' || second === undefined)
+        return { scope: 'read', reads, spans: true }
+      return second === 'add' ? { scope: 'config', reads } : { scope: 'config', reads, workspace: words[2]?.trim() ?? '' }
+    case 'backup':
+      // An archive may carry the accounts, which the API lets no program restore.
+      return { scope: second === 'restore' ? 'admin' : change, reads, spans: true }
+    case 'skills':
+    case 'setup-temp':
+      return { scope: change, reads }
+    case 'service':
+      return { scope: 'read', reads }
+    case 'account':
+      return { scope: second === 'shared' ? 'read' : 'admin', reads }
+    default:
+      // `token`, `ui-*`, and whatever is added above without a row here.
+      return { scope: 'admin', reads }
+  }
+}
+
 /** Routes that answer a stream or a file, which this tool cannot return. */
 const NOT_JSON = [/^\/api\/events$/, /^\/api\/servers\/[^/]+\/stream$/, /^\/api\/metrics$/, /\/download$/]
 const LIFECYCLE_API = [
@@ -368,14 +450,14 @@ function fitJson(value: unknown, max = MAX_OUTPUT): string {
 }
 
 /** What a CLI run printed, within the limit. */
-function cliOutput(result: { stdout: string, stderr: string, error: string | null }, json: boolean): string {
+function cliOutput(result: { stdout: string, stderr: string, error: string | null }, json: boolean, view: (document: unknown) => unknown): string {
   const join = (...parts: string[]): string => parts.filter(part => part.length > 0).join('\n')
   const notes = redactSecrets(join(result.stderr.trimEnd(), result.error ?? ''))
   if (json) {
     try {
       const document: unknown = JSON.parse(result.stdout)
       const said = tail(notes, 2000)
-      return join(fitJson(document, MAX_OUTPUT - said.length), said)
+      return join(fitJson(view(document), MAX_OUTPUT - said.length), said)
     }
     catch {
       // A refusal, or a release that prints text here.
@@ -406,7 +488,7 @@ function messageOf(error: unknown): string {
 }
 
 const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
-  cli: 'Manage servers and jobs through the host. Pass command words. Start with ["status"]: always JSON, and on current releases its `entries` list every service in every workspace with what is wrong. Then ["show","web"], ["logs","web","--lines","100"]; ["ls"] covers one workspace, ["ls","--all"] every one. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
+  cli: 'Manage servers and jobs through the host, within what the shared agent account may do. Pass command words. Start with ["status"]: always JSON, and on current releases its `entries` list every service in every workspace with what is wrong. Then ["show","web"], ["logs","web","--lines","100"]; ["ls"] covers one workspace, ["ls","--all"] every one. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
   api: 'Call the managed panel with this machine\'s shared agent account. Read /api/meta first. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
 }
 
@@ -455,6 +537,11 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
   const plan = planCli(args as string[], facts)
   if (plan.verdict.kind === 'refuse')
     return `refused: ${plan.verdict.reason}`
+  const need = cliNeed(args as string[], plan.verdict.kind === 'read')
+  const { limits, defaultWorkspace } = service.agentLimits(peelDirFlags(args as string[]).home)
+  const beyond = need === null ? null : limitRefusal(need, limits, defaultWorkspace)
+  if (beyond !== null)
+    return `refused: ${beyond}`
   const denied = await permission(ctx, exec, settings, toolNameFor('cli'), plan.verdict, JSON.stringify(args))
   if (denied !== null)
     return denied
@@ -483,7 +570,7 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
     const separator = rest.indexOf('--')
     const json = status || (separator < 0 ? rest : rest.slice(0, separator)).includes('--json')
     const ended = result.timedOut ? 'timed out' : `exit ${String(result.code)}`
-    return `${ended}\n${cliOutput(result, json)}`.trimEnd()
+    return `${ended}\n${cliOutput(result, json, document => status ? narrowStatus(document, limits) : document)}`.trimEnd()
   }
   catch (error) {
     return `failed: ${redactSecrets(messageOf(error))}`

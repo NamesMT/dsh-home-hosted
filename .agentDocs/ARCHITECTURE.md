@@ -62,6 +62,7 @@ builders are pure and snapshot-pinned.
 The page and the tools are two consumers of one `service.call` dispatch, which is why a refusal is
 `ok: false` **inside a successful envelope**: read the payload, not just `envelope.ok`.
 
-Tools are declared in `src/tools.ts` against `AgentToolName` and gated by the session's sandbox. The
+Tools are declared in `src/tools.ts` against `AgentToolName` and gated by the session's sandbox.
+`src/home-hosted/account-limits.ts` reads what the shared account may do, and refuses a CLI call beyond it. The
 declared parameter list is the *only* thing a model can see, so a field the panel accepts but the tool
 never names is a capability with no way to reach it.

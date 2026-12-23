@@ -156,9 +156,14 @@ function sharedSeenFile(stateDir: string, home: string): string {
   return path.join(stateDir, 'shared-account', tokenSlot(home))
 }
 
+/** Whether this profile ever saw a shared account on this root. */
+export function sharedWasSeen(home: string, stateDir: string): boolean {
+  return fs.existsSync(sharedSeenFile(stateDir, home))
+}
+
 /** Whether the plugin may make the shared account unasked: there never was one, nor a credential of its own. */
 export function mayCreateUnasked(home: string, stateDir: string): boolean {
-  return !rememberShared(home, stateDir) && !fs.existsSync(sharedSeenFile(stateDir, home)) && readStoredToken(stateDir) === null
+  return !rememberShared(home, stateDir) && !sharedWasSeen(home, stateDir) && readStoredToken(stateDir) === null
 }
 
 /** Records the account while it is there to see, whoever made it. Returns whether it is. */

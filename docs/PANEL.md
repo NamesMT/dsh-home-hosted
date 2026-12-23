@@ -377,6 +377,7 @@ the account can too. To allow less, narrow it with
 `home-hosted account edit agents --scope read,logs,lifecycle`, or create it yourself before the plugin's
 first start (`home-hosted account shared --create` grants just those). The plugin never widens an existing account. Without
 `config`, it writes entries to the config file instead, and other changes are refused with the panel's reason.
+[The agent's CLI tool keeps to the same limits](AGENT-TOOLS.md#what-the-shared-account-may-not-do).
 
 Upgrading from 0.12 or earlier: the plugin's own `dsh-home-hosted` account keeps working and is used
 first. If the panel refuses it, or you set up the shared account, the plugin forgets it. To retire it,

@@ -235,6 +235,7 @@ on this machine. home-hosted keeps its credential in the panel's state directory
 The plugin creates it the first time the panel runs, so there is nothing to set up. It gets `read`, `logs`,
 `lifecycle` and `config`; `config` can run any command, so give it less if your agents should not:
 `home-hosted account edit agents --scope read,logs,lifecycle`. Remove or disable it and it stays that way.
+`home_hosted_cli` keeps to the same limits, as a guardrail: an agent with a shell can still run the CLI.
 If it stops working, the page says so and offers **Set up shared account**.
 [What it grants, and upgrading from the plugin's own account](docs/PANEL.md#credentials).
 

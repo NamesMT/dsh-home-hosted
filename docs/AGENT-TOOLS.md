@@ -57,6 +57,40 @@ this plugin's), `secret set` without `--stdin`, a stream or file route, anything
 `up`, `down` and a bare `restart` go through whoever supervises the panel (the boot entry, else the
 CLI), exactly as the page's Start and Stop do.
 
+## What the shared account may not do
+
+The panel holds the [shared agent account](PANEL.md#credentials) to its scopes and limits on `/api`, but the
+CLI runs as the owner. So `home_hosted_cli` checks each call against the same account and refuses what the
+API would, before any approval prompt and also under Full access. **It is a guardrail, not a sandbox**: an
+agent with a shell can run the CLI itself.
+
+| Scope | CLI |
+| --- | --- |
+| `read` | `status`, `ls`, `show`, `usage`, `job ls/runs`, `workspace ls`, `secret ls`, `backup list`, a `--dry-run`, `account shared` |
+| `logs` | `logs`, `job log` |
+| `lifecycle` | `start`, `stop`, `restart`, `deploy`, `free-port`, `job run/stop`, `up`, `down` |
+| `config` | every other change |
+| `admin` | `account`, `token`, `ui-*`, and `backup restore`, since an archive can replace the accounts |
+
+No command needs `proxy`. `lifecycle` and `config` include `read` and `logs`; `admin` includes everything.
+
+- **A workspace limit** refuses a call about another workspace, or about the default one when it names none.
+  What spans every workspace is refused too: `ls --all`, `ls --port`, `usage`, `workspace ls`, the panel's own
+  console (`logs` with no id), `backup`, `migrate`, `down` and a bare `restart`. `status` still runs, without
+  the rows about other workspaces; its totals, and the names a plain `ls` ends with, still count them.
+- **A server limit** covers `start`, `stop`, `restart`, `deploy`, `down` and a bare `restart`, as on the API.
+- **`up`** needs only `lifecycle`: it brings back what you declared.
+
+The limits are read from the panel's accounts file on every call, so an edit applies at once and a stopped
+panel changes nothing. (No API route tells a credential its own scopes.) A call with `--home` is held to that
+panel's account.
+
+| The account | Agents may |
+| --- | --- |
+| There never was one | What the plugin would grant it: `read`, `logs`, `lifecycle`, `config` |
+| Only the plugin's own from 0.12 or earlier | What that account may do |
+| You disabled or removed it, or the file cannot be read | Read, and start the panel; nothing else |
+
 ## Output
 
 The CLI answers `exit <code>` then its output; the API answers JSON. JSON is compacted, and an answer is at

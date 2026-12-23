@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { planCli } from '../src/tools.js'
+import { cliNeed, planCli } from '../src/tools.js'
 
 /**
  * `planCli` against the parser the panel's CLI really uses (its own `citty`): random argument lists must
@@ -89,6 +89,17 @@ function gap(command: string, words: string[]): string | undefined {
   if (verdict.kind === 'refuse')
     return undefined
   const parsed = parseArgs(words, COMMANDS[command]!)
+  // Where the account's limits are checked must be where the CLI acts.
+  if (command !== 'migrate' && declared(words, COMMANDS[command]!)) {
+    const need = cliNeed([command, ...words], verdict.kind === 'read')!
+    // `import` takes its id as a flag, which names what it makes.
+    const [id, ...workspaces] = (typeof parsed.id === 'string' && command !== 'import' ? parsed.id : '').split('/').reverse().map(part => part.trim())
+    const where = workspaces[0] ?? (typeof parsed.workspace === 'string' ? parsed.workspace.trim() : '')
+    if (need.spans !== true && need.workspace !== where)
+      return `workspace ${where}, checked as ${need.workspace}`
+    if (need.server !== undefined && need.server !== id)
+      return `server ${id}, checked as ${need.server}`
+  }
   if (verdict.kind === 'read')
     return (parsed['dry-run'] ?? parsed.dryRun) === true ? undefined : 'a write taken for a read'
   const scope = typeof parsed.workspace === 'string' ? parsed.workspace.trim() : ''
