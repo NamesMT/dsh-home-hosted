@@ -111,6 +111,10 @@ exactly why this is a per-machine decision rather than a default. Measured on Wi
 `BootTrigger` task with the SYSTEM SID really does run in session 0, and the Task Scheduler accepts the
 generated XML.
 
+Every task is registered with no execution time limit; Windows would otherwise stop it after three days.
+Releases up to v0.12.8 left that default on a `windows-task`, and an upgrade does not re-register an
+existing one: choose **Uninstall**, then install it again, as administrator.
+
 The two task mechanisms register under **different names** — `home-hosted` and `home-hosted-boot` — so
 installing one does not replace the other and you can switch back. Only the boot task carries a boot
 trigger, and only it uses the SYSTEM SID; neither stores a password, because a task that needs a named

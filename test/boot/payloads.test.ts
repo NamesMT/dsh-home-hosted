@@ -184,6 +184,13 @@ describe('windows payloads', () => {
     expect(registerBootTaskScript(winSpec())).toContain("-Execute 'C:\\Program Files\\nodejs\\node.exe'")
   })
 
+  it('gives every task form no execution time limit, or Windows stops the panel after three days', () => {
+    for (const xml of [scheduledTaskXml(winSpec()), bootTaskXml(winSpec())])
+      expect(xml).toContain('<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>')
+    for (const script of [registerTaskScript(winSpec()), registerBootTaskScript(winSpec())])
+      expect(script).toContain('-ExecutionTimeLimit ([TimeSpan]::Zero)')
+  })
+
   it('builds the Register-ScheduledTask script from cmdlets', () => {
     const script = registerTaskScript(winSpec())
     expect(script).toMatchSnapshot()
