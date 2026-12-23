@@ -66,12 +66,20 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+const HEALTH_TIMEOUT_MS = 2000
+
+/**
+ * What `/healthz` said at each address during one status refresh. Made by that refresh and passed
+ * down its reads, never stored: an action, or another refresh, has to ask the panel itself.
+ */
+export type HealthReads = Map<string, Promise<string | null>>
+
 /**
  * Ask the panel's public health route whether it is answering. Uses the raw
  * http/https modules so a self-signed TLS pair answers too.
  */
-export async function probePanel(url: string, timeoutMs = 2000): Promise<boolean> {
-  return await healthBody(url, timeoutMs) !== null
+export async function probePanel(url: string, reads?: HealthReads): Promise<boolean> {
+  return await healthBody(url, reads) !== null
 }
 
 /** Where a credential may go: the loopback address when the panel names one, never its LAN address. */
@@ -96,11 +104,11 @@ export function homeFingerprint(home: string): string {
  * names the same root. Asked without a credential, before one is sent, because a record outlives its
  * panel and another program can take the port.
  */
-export async function answersForHome(home: string, runtime: PanelRuntime, timeoutMs = 2000): Promise<boolean> {
+export async function answersForHome(home: string, runtime: PanelRuntime, reads?: HealthReads): Promise<boolean> {
   if (!pidAlive(runtime.pid))
     return false
   const origin = credentialOrigin(runtime)
-  const body = await healthBody(origin, timeoutMs)
+  const body = await healthBody(origin, reads)
   try {
     const health = JSON.parse(body ?? 'null') as { home?: unknown, uptimeMs?: unknown } | null
     if (health?.home !== undefined)
@@ -127,8 +135,17 @@ function startedWhenRecorded(uptimeMs: unknown, runtime: PanelRuntime): boolean 
 }
 
 /** What `/healthz` answered, or `null` when nothing did. */
-async function healthBody(url: string, timeoutMs: number): Promise<string | null> {
+function healthBody(url: string, reads?: HealthReads): Promise<string | null> {
   const target = `${url.replace(/\/+$/, '')}/healthz`
+  const known = reads?.get(target)
+  if (known !== undefined)
+    return known
+  const asked = askHealth(target)
+  reads?.set(target, asked)
+  return asked
+}
+
+async function askHealth(target: string): Promise<string | null> {
   return await new Promise<string | null>((resolve) => {
     let settled = false
     const done = (value: string | null): void => {
@@ -153,7 +170,7 @@ async function healthBody(url: string, timeoutMs: number): Promise<string | null
         hostname: parsed.hostname,
         port: parsed.port,
         path: `${parsed.pathname}${parsed.search}`,
-        timeout: timeoutMs,
+        timeout: HEALTH_TIMEOUT_MS,
         rejectUnauthorized: false,
       },
       (response) => {

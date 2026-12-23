@@ -6,7 +6,8 @@ Related: [boot autostart](BOOT.md) · [server entries](ENTRIES.md) · [workspace
 
 The settings page polls every five seconds while visible. Returning to a hidden tab refreshes
 the status. **Refresh** also rescans for local panels. The plugin rechecks its CLI once a minute
-while polling and leaves unchanged launcher records on disk.
+while polling and leaves unchanged launcher records on disk. A refresh asks the panel's `/healthz` once
+(a LAN panel once per address it records); every action asks again.
 
 ## Which home-hosted runs
 

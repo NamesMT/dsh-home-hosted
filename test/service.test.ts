@@ -2284,6 +2284,86 @@ describe('panel token verification', () => {
   })
 })
 
+describe('how often a refresh asks the panel whether it is up', () => {
+  const healthReads = (panel: StubPanel): number => panel.requests.filter(request => request.path === '/healthz').length
+  /** How many times the panel was asked while `work` ran. */
+  const during = async (panel: StubPanel, work: () => Promise<unknown>): Promise<number> => {
+    const before = healthReads(panel)
+    await work()
+    return healthReads(panel) - before
+  }
+
+  it('asks once, with a client to prove or one already proved', async () => {
+    const panel = await withPanel()
+    const { service } = await harness({ panel })
+    expect(await during(panel, () => service.status()), 'first refresh').toBe(1)
+    expect(await during(panel, () => service.status()), 'cached client').toBe(1)
+    expect((await service.status()).panel).toMatchObject({ reachable: true, token: 'enrolled' })
+  })
+
+  it('asks once while there is no usable credential, repairs included', async () => {
+    const panel = await withPanel()
+    const { service, settings } = await harness({ panel, shared: false })
+    expect(await during(panel, () => service.status())).toBe(1)
+    await service.call('entries.apply', { intents: [{ id: 'dsh', autostart: true }] })
+    expect(settings.get().manageDsh).toBe(true)
+    vi.setSystemTime(Date.now() + 60_000)
+    expect(await during(panel, () => service.status()), 'with the managed entry checked').toBe(1)
+  })
+
+  it('asks each address of a LAN panel once', async () => {
+    const [panel, lan] = [await withPanel(), await withPanel()]
+    const { service, home } = await harness({ panel })
+    writeJsonFile(runFile(home), { version: '0.6.1', pid: process.pid, url: lan.url, probeUrl: panel.url, port: 1234 })
+    await service.status()
+    expect([healthReads(lan), healthReads(panel)]).toEqual([1, 1])
+  })
+
+  it('makes every action ask the panel again', async () => {
+    const panel = await withPanel()
+    const { service } = await harness({ panel, controlWaitMs: 0 })
+    const actions: Array<[string, () => Promise<unknown>]> = [
+      ['start', () => service.startPanelNow()],
+      ['sign-in', () => service.reclaimPanelToken()],
+      ['takeover', () => service.takeoverPanel()],
+      ['boot install', () => service.installBoot()],
+      ['stop', () => service.stopPanelNow()],
+    ]
+    for (const [name, action] of actions) {
+      await service.status()
+      expect(await during(panel, () => action().catch(() => {})), name).toBeGreaterThan(0)
+    }
+  })
+
+  it('never starts from an answer the last refresh was given', async () => {
+    const panel = await withPanel()
+    const { service } = await harness({ panel })
+    expect((await service.status()).panel.reachable).toBe(true)
+    await panel.stop()
+    panels.splice(panels.indexOf(panel), 1)
+    expect((await service.stopPanelNow()).detail).toContain('no panel is answering')
+    expect((await service.startPanelNow().catch(() => null))?.detail).not.toBe('a panel is already answering')
+  })
+
+  it('gives two overlapping refreshes their own answer', async () => {
+    const panel = await withPanel()
+    let asked!: () => void
+    let release!: () => void
+    const reached = new Promise<void>((resolve) => { asked = resolve })
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const { service } = await harness({ panel, preflight: async () => { asked(); await held; return null } })
+    // Held after the first one has heard from the panel, before it answers.
+    const first = service.status()
+    await reached
+    await panel.stop()
+    panels.splice(panels.indexOf(panel), 1)
+    const second = service.status()
+    release()
+    expect((await first).panel.reachable).toBe(true)
+    expect((await second).panel.reachable).toBe(false)
+  })
+})
+
 describe('making the shared account by itself', () => {
   const created = (calls: Array<{ args: string[] }>): number => calls.filter(call => call.args.includes('--create')).length
 

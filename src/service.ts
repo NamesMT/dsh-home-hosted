@@ -38,7 +38,7 @@ import { readSkillTarget, skillTargets } from './home-hosted/agent-skill-state.j
 import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
 import { CLIENT_LABEL, PanelClient, PanelError, probeToken } from './home-hosted/panel.js'
 import type { TokenProbe } from './home-hosted/panel.js'
-import { answersForHome, credentialOrigin, type PanelRuntime, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
+import { answersForHome, credentialOrigin, type HealthReads, type PanelRuntime, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
 import { firstRunPassword } from './home-hosted/first-run-password.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
@@ -349,12 +349,12 @@ export class HomeHostedService extends Service {
    * The first credential held for a panel that it accepts. It never makes one: a poll reaches this.
    * `probe` is what the panel said when none was accepted, or `null` when none is held.
    */
-  private async acceptedToken(home: string, runtime: PanelRuntime, slot?: string, timeoutMs = 5000): Promise<{ token: string | null, probe: TokenProbe | null }> {
+  private async acceptedToken(home: string, runtime: PanelRuntime, slot?: string, timeoutMs = 5000, reads?: HealthReads): Promise<{ token: string | null, probe: TokenProbe | null }> {
     rememberShared(home, this.options.stateDir)
     const held = heldTokens(home, this.options.stateDir, slot)
     if (held.length === 0)
       return { token: null, probe: null }
-    if (!(await answersForHome(home, runtime)))
+    if (!(await answersForHome(home, runtime, reads)))
       return { token: null, probe: 'unreachable' }
     let refused = false
     let probe: TokenProbe | null = null
@@ -695,10 +695,10 @@ export class HomeHostedService extends Service {
     this.tokenProof = { runtime, token, until: Date.now() + 30_000 }
   }
 
-  async panelStatus(): Promise<PanelStatus> {
+  async panelStatus(reads?: HealthReads): Promise<PanelStatus> {
     const runtime = this.runtime()
     // Judged by whether it *answers*, never by whether its pid exists: the OS recycles pids.
-    const answered = runtime !== null && await probePanel(runtime.url)
+    const answered = runtime !== null && await probePanel(runtime.url, reads)
 
     // The token state is measured, not assumed: when the panel answers, every credential held for it
     // is proved against it. A refusal is `stale`; a panel that would not answer the API call leaves
@@ -708,7 +708,7 @@ export class HomeHostedService extends Service {
     let mayWrite = false
     const shared = sharedAccount(this.options.home)
     if (answered) {
-      const accepted = await this.acceptedToken(this.options.home, runtime, undefined, TOKEN_PROBE_TIMEOUT_MS)
+      const accepted = await this.acceptedToken(this.options.home, runtime, undefined, TOKEN_PROBE_TIMEOUT_MS, reads)
       if (accepted.probe === null) {
         token = shared === null ? 'absent' : 'present'
       }
@@ -845,17 +845,17 @@ export class HomeHostedService extends Service {
     return result
   }
 
-  private async tryClient(): Promise<PanelClient | null> {
+  private async tryClient(reads?: HealthReads): Promise<PanelClient | null> {
     const runtime = this.runtime()
     const cached = this.clientCache
     if (runtime && cached && cached.until > Date.now() && pidAlive(runtime.pid) && samePanel(cached.runtime, runtime)
       && heldTokens(this.options.home, this.options.stateDir).includes(cached.token))
       return cached.client
     this.clientCache = null
-    if (runtime === null || !(await probePanel(runtime.url)))
+    if (runtime === null || !(await probePanel(runtime.url, reads)))
       return null
 
-    const { token } = await this.acceptedToken(this.options.home, runtime)
+    const { token } = await this.acceptedToken(this.options.home, runtime, undefined, undefined, reads)
     if (token === null)
       return null
     const client = this.clientFor(this.options.home, runtime, token, { workspace: this.managedWorkspace() })
@@ -910,9 +910,9 @@ export class HomeHostedService extends Service {
   // Entries
   // -------------------------------------------------------------------------
 
-  private async liveEntries(): Promise<Map<string, LiveEntry>> {
+  private async liveEntries(reads?: HealthReads): Promise<Map<string, LiveEntry>> {
     const map = new Map<string, LiveEntry>()
-    const client = await this.tryClient()
+    const client = await this.tryClient(reads)
     if (client !== null) {
       try {
         for (const view of await client.listServers())
@@ -1444,8 +1444,8 @@ export class HomeHostedService extends Service {
     return { queued: true }
   }
 
-  async entriesStatus(): Promise<ManagedEntryStatus[]> {
-    return this.describeEntries(await this.liveEntries())
+  async entriesStatus(reads?: HealthReads): Promise<ManagedEntryStatus[]> {
+    return this.describeEntries(await this.liveEntries(reads))
   }
 
   private describeEntries(live: Map<string, LiveEntry>): ManagedEntryStatus[] {
@@ -2187,8 +2187,9 @@ export class HomeHostedService extends Service {
    * who deletes the entry from the panel is looking at the page right then — not
    * at the next plugin start. A failed attempt is not repeated for a while, so a
    * config that cannot be written does not turn every poll into a write.
+   * `reads` serves the look only: the write itself asks the panel again.
    */
-  private async ensureManagedEntry(): Promise<void> {
+  private async ensureManagedEntry(reads?: HealthReads): Promise<void> {
     const { settings } = this.options
     const id = this.options.defaultEntryId
     if (this.options.surface === 'desktop')
@@ -2201,7 +2202,7 @@ export class HomeHostedService extends Service {
     if (now - this.entryRecoveryAt < ENTRY_RECOVERY_INTERVAL_MS)
       return
     this.entryRecoveryAt = now
-    if ((await this.entriesStatus()).every(entry => entry.intent.id !== id || entry.exists))
+    if ((await this.entriesStatus(reads)).every(entry => entry.intent.id !== id || entry.exists))
       return
     try {
       await this.writeOwned({ ...settings.intentFor(id), autostart: true })
@@ -2218,7 +2219,7 @@ export class HomeHostedService extends Service {
    * the row when the toggle is applied. So the drift is repaired where the entry's existence is
    * checked, and only for a row this plugin manages.
    */
-  private async repairManagedCommand(): Promise<void> {
+  private async repairManagedCommand(reads?: HealthReads): Promise<void> {
     const id = this.options.defaultEntryId
     if (this.options.surface === 'desktop')
       return
@@ -2232,7 +2233,7 @@ export class HomeHostedService extends Service {
     this.commandRepairAt = now
     if (this.snapshots()[id] === undefined)
       return
-    const live = (await this.liveEntries()).get(id)?.config ?? null
+    const live = (await this.liveEntries(reads)).get(id)?.config ?? null
     if (live === null || !needsLauncherRepair(live))
       return
     const repair = await this.dshCommandRepair(live)
@@ -2288,15 +2289,16 @@ export class HomeHostedService extends Service {
     // available, and the page should see the state after that, not before. A
     // failure here is not a failed read — the page polls this, and a mistyped
     // `homeHostedCommand` must degrade to the config file rather than blank it.
+    const reads: HealthReads = new Map()
     let client: PanelClient | null = null
     let clientError: string | null = null
     try {
-      client = await this.tryClient()
+      client = await this.tryClient(reads)
     }
     catch (error) {
       clientError = errorMessage(error)
     }
-    const panel = await this.panelStatus()
+    const panel = await this.panelStatus(reads)
     const { resolution, launcher, launcherVersion } = await this.cli()
     const cliDetail = resolution.status.detail
     const panelVersion = panel.version
@@ -2311,8 +2313,8 @@ export class HomeHostedService extends Service {
         : cliDetail,
     }
     // Finish repairs first so the list and managed entry describe the same generation.
-    await this.ensureManagedEntry()
-    await this.repairManagedCommand()
+    await this.ensureManagedEntry(reads)
+    await this.repairManagedCommand(reads)
     let managedCount: number | undefined
     let servers: ServerEntryView[] = []
     let lastError: string | null = null
