@@ -1,9 +1,6 @@
 /**
  * A near-miss suggestion for a refusal that already knows the valid set.
  *
- * "unknown endpoint \"servers.lst\"" makes a reader consult the source. The valid names are in
- * hand where the refusal is made, so the message can name the one probably meant.
- *
  * **A wrong hint is worse than silence.** An unrelated name sends a reader somewhere that cannot
  * be what they wanted, while no name sends them to the list. So the bound errs toward silence,
  * and it needs **two** conditions:
@@ -12,10 +9,6 @@
  *   prefixes: `--no-open` scores 3 against `--no-yes` and passes a ratio bound of 3, naming an
  *   unrelated flag;
  * - so the distance must also be small in **absolute** terms.
- *
- * Measured over the 26 RPC endpoints, this scores a typo correctly or stays silent, never
- * suggesting an unrelated name. `servers.zzz` and the other shared-prefix nonsense stay silent,
- * because `servers.` alone is 8 characters of the distance.
  */
 
 /** Levenshtein distance, iterative, two rows of state. */
@@ -57,11 +50,7 @@ export function suggestName(given: string, valid: readonly string[]): string | n
   const needle = given.trim().toLowerCase()
   if (needle.length === 0)
     return null
-  // A name that is already valid has no typo to correct. Without this, one real endpoint
-  // suggests another: `servers.start` and `servers.restart` are distance 2 apart, so asking
-  // about the former would answer "did you mean servers.restart?" — a wrong hint, and the exact
-  // failure this helper exists to avoid. The caller only reaches its refusal for an unknown
-  // name, but the rule belongs here so the helper is safe to reuse.
+  // A valid name has no typo to correct, or `servers.start` would suggest `servers.restart`.
   if (valid.some(name => name.toLowerCase() === needle))
     return null
   let best: { name: string, distance: number } | null = null

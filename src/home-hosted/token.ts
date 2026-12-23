@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
+import { errorMessage } from '../util/error.js'
 import type { RunResult } from '../util/exec.js'
 import { readJson, readText } from '../util/fsx.js'
 import { secretsFile, sharedCredentialFile } from './layout.js'
@@ -132,7 +133,7 @@ async function runShared(options: SharedAccountOptions, flags: string[]): Promis
     result = await options.exec(args, { ...process.env, HHOSTED_HOME: options.home })
   }
   catch (error) {
-    return { failure: error instanceof Error ? error.message : String(error) }
+    return { failure: errorMessage(error) }
   }
   const failure = result.error?.trim() || result.stderr.trim() || `exit ${String(result.code)}`
   if (result.code !== 0)

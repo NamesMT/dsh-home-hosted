@@ -60,11 +60,11 @@ describe('panel client', () => {
     expect(patched.id).toBe('dsh')
     expect((patched.config as Record<string, unknown>).id).toBeUndefined()
 
-    await client.startServer('dsh')
+    await client.lifecycle('dsh', 'start')
     expect((await client.getServer('dsh')).status).toBe('running')
-    await client.stopServer('dsh')
+    await client.lifecycle('dsh', 'stop')
     expect((await client.getServer('dsh')).status).toBe('stopped')
-    await client.restartServer('dsh')
+    await client.lifecycle('dsh', 'restart')
     await client.freePort('dsh')
 
     await client.deleteServer('dsh')
@@ -112,7 +112,7 @@ describe('panel client', () => {
     const address = server.address() as AddressInfo
     const client = new PanelClient({ baseUrl: `http://127.0.0.1:${address.port}`, token: 'acct:secret', timeoutMs: 2000 })
 
-    await expect(client.startServer('gitea')).rejects.toMatchObject({
+    await expect(client.lifecycle('gitea', 'start')).rejects.toMatchObject({
       message: 'server "gitea" is disabled',
       status: 409,
     })

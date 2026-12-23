@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { launchdPlist } from '../../src/boot/launchd.js'
 import { systemdSystemUnit, systemdUserUnit } from '../../src/boot/systemd.js'
-import { bootTaskNameOf, bootTaskXml, hiddenLaunchPath, registerBootTaskScript, registerTaskScript, scheduledTaskXml, windowlessSpec } from '../../src/boot/windows.js'
+import { bootTaskNameOf, bootTaskXml, hiddenLaunch, hiddenLaunchPath, registerBootTaskScript, registerTaskScript, scheduledTaskXml } from '../../src/boot/windows.js'
 import { xdgDesktopEntry } from '../../src/boot/xdg.js'
 import { ctxFor, fakeRun, spec, winSpec } from './harness.js'
 import type { BootProviderContext } from '../../src/boot/types.js'
@@ -161,7 +161,7 @@ describe('windows payloads', () => {
   it('names wscript.exe in a logon task built from the derived spec', () => {
     const ctx = windowsCtx()
     const original = winSpec()
-    const derived = windowlessSpec(ctx, original)
+    const derived = hiddenLaunch(ctx, original).spec
     const xml = scheduledTaskXml(derived)
     expect(xml).toContain('<Command>C:\\Windows\\System32\\wscript.exe</Command>')
     expect(xml).toContain(`//B //nologo ${hiddenLaunchPath(ctx, original)}`)

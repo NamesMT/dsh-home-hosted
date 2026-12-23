@@ -11,8 +11,8 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import process from 'node:process'
 import type { PanelControlResult } from '../shared/contracts.js'
+import { errorMessage } from '../util/error.js'
 import { run } from '../util/exec.js'
 import type { RunResult } from '../util/exec.js'
 import { writeFileAtomic } from '../util/fsx.js'
@@ -40,14 +40,6 @@ export interface PanelControlDeps {
   nodeInterpreter?: NodeInterpreterSource
 }
 
-/**
- * The words a CLI command runs with, aimed at this panel: its state root, and the project relative
- * entry paths resolve against.
- */
-function cliArgs(deps: PanelControlDeps, words: string[]): string[] {
-  return [...(deps.launch?.args ?? []), ...panelWords(deps, words)]
-}
-
 /** A command aimed at this panel: its state root, and the project its entry paths resolve against. */
 function panelWords(deps: PanelControlDeps, words: string[]): string[] {
   const out = [...words, '--home', deps.home]
@@ -58,7 +50,8 @@ function panelWords(deps: PanelControlDeps, words: string[]): string[] {
 
 /** Run the resolved CLI with this panel's argv; one seam for every command. */
 async function runCliArgs(deps: PanelControlDeps, words: string[]): Promise<RunResult> {
-  const args = cliArgs(deps, words)
+  const aimed = panelWords(deps, words)
+  const args = [...(deps.launch?.args ?? []), ...aimed]
   if (deps.exec !== undefined)
     return await deps.exec(args, deps.env)
   const launch = deps.launch
@@ -67,13 +60,23 @@ async function runCliArgs(deps: PanelControlDeps, words: string[]): Promise<RunR
   // One rule for every spawn: a script entry runs under a real node (never this process's
   // executable, which is the Electron binary under Desktop) and a `.cmd` shim runs through
   // `cmd.exe`, because `spawn` without a shell cannot run either one directly.
-  const argv = await launchArgv(launch, panelWords(deps, words), deps.nodeInterpreter ?? nodeInterpreter)
+  const argv = await launchArgv(launch, aimed, deps.nodeInterpreter ?? nodeInterpreter)
   if (argv === null)
     return { command: '', args, code: null, signal: null, stdout: '', stderr: NO_INTERPRETER_DETAIL, timedOut: false, error: null }
   return await run(argv[0] ?? '', argv.slice(1), {
     env: deps.env,
     timeoutMs: deps.timeoutMs ?? 90_000,
   })
+}
+
+/** The address `up` prints, so the page can link it. */
+function printedUrl(result: RunResult): string | null {
+  return /https?:\/\/[^\s]+/.exec(result.stdout)?.[0] ?? null
+}
+
+/** What a failed CLI call says went wrong. */
+function failureOf(result: RunResult): string {
+  return result.stderr.trim() || result.stdout.trim() || `the CLI exited ${String(result.code)}`
 }
 
 /**
@@ -87,12 +90,10 @@ async function runCliArgs(deps: PanelControlDeps, words: string[]): Promise<RunR
  */
 export async function startPanel(deps: PanelControlDeps): Promise<PanelControlResult> {
   const result = await runCliArgs(deps, ['up'])
-  if (result.code === 0) {
-    const match = /https?:\/\/[^\s]+/.exec(result.stdout)
-    return { ok: true, detail: 'the panel is answering', url: match?.[0] ?? null }
-  }
+  if (result.code === 0)
+    return { ok: true, detail: 'the panel is answering', url: printedUrl(result) }
 
-  const failed = result.stderr.trim() || result.stdout.trim() || `the CLI exited ${String(result.code)}`
+  const failed = failureOf(result)
   const migration = await repairPanelMigration(words => runCliArgs(deps, words))
   if (migration.failure !== null)
     return { ok: false, detail: `${failed}; the panel config needs a migration and it did not apply: ${migration.failure}` }
@@ -101,12 +102,9 @@ export async function startPanel(deps: PanelControlDeps): Promise<PanelControlRe
 
   // The same `up` that just failed, now on a config the panel can boot.
   const retried = await runCliArgs(deps, ['up'])
-  if (retried.code !== 0) {
-    const again = retried.stderr.trim() || retried.stdout.trim() || `the CLI exited ${String(retried.code)}`
-    return { ok: false, detail: `${migration.note}, but the panel still did not start: ${again}` }
-  }
-  const match = /https?:\/\/[^\s]+/.exec(retried.stdout)
-  return { ok: true, detail: `${migration.note}; the panel is answering`, url: match?.[0] ?? null }
+  if (retried.code !== 0)
+    return { ok: false, detail: `${migration.note}, but the panel still did not start: ${failureOf(retried)}` }
+  return { ok: true, detail: `${migration.note}; the panel is answering`, url: printedUrl(retried) }
 }
 
 /**
@@ -120,10 +118,8 @@ export async function startPanel(deps: PanelControlDeps): Promise<PanelControlRe
  */
 export async function stopPanel(deps: PanelControlDeps): Promise<PanelControlResult> {
   const result = await runCliArgs(deps, ['down'])
-  if (result.code !== 0) {
-    const detail = result.error ?? (result.stderr.trim() || result.stdout.trim() || `the CLI exited ${String(result.code)}`)
-    return { ok: false, detail: `the panel did not stop: ${detail}` }
-  }
+  if (result.code !== 0)
+    return { ok: false, detail: `the panel did not stop: ${result.error ?? failureOf(result)}` }
   return { ok: true, detail: 'the panel stopped; the servers it supervised stopped with it' }
 }
 
@@ -305,25 +301,11 @@ export interface TakeoverControl {
 
 /** The generated helper's source; exported so a test can inspect it. */
 export function buildTakeoverSource(deps: PanelControlDeps, oldPid: number | null, control: TakeoverControl | null = null, marker = 'managed by dsh-home-hosted'): string {
-  /**
-   * The complete argv that runs the CLI *inside this helper*, from the one shared rule.
-   *
-   * A JS entry is run by `process.execPath` here — correct, because by the time this helper
-   * exists it is itself running under a real node — while a `.cmd` shim needs `cmd.exe /d /c`,
-   * which `spawnSync` cannot replace with the shim itself (measured: `EINVAL`). `helperArgv`
-   * owns that decision so this builder cannot bake in a program the helper cannot spawn.
-   */
-  const upWords = ['up', '--home', deps.home, ...(deps.projectDir ? ['--project', deps.projectDir] : [])]
-  const up = deps.launch === null ? null : helperArgv(deps.launch, upWords)
+  const up = deps.launch === null ? null : helperArgv(deps.launch, panelWords(deps, ['up']))
   const down = deps.launch === null ? null : helperArgv(deps.launch, ['down', '--home', deps.home])
   const program = up === null ? 'process.execPath' : up.program
   const args = up === null ? [] : up.args
   const downArgs = down === null ? [] : down.args
-  // The entry's own steps when it has them, the CLI otherwise. `null` is "nothing installed", not
-  // "fall back silently": the helper logs which path it took, because the two leave the machine
-  // in different states.
-  const stopSteps = control === null ? null : control.stop
-  const startSteps = control === null ? null : control.start
   return `#!/usr/bin/env node
 // ${marker} — replaces the panel; do not edit.
 import fs from 'node:fs'
@@ -335,8 +317,8 @@ const PROGRAM = ${program === 'process.execPath' ? 'process.execPath' : JSON.str
 const ARGS = ${JSON.stringify(args)}
 const ENV = ${JSON.stringify(deps.env)}
 const LOG = ${JSON.stringify(takeoverLogPath(deps.stateDir))}
-const ENTRY_STOP = ${JSON.stringify(stopSteps)}
-const ENTRY_START = ${JSON.stringify(startSteps)}
+const ENTRY_STOP = ${JSON.stringify(control?.stop ?? null)}
+const ENTRY_START = ${JSON.stringify(control?.start ?? null)}
 
 function log(line) {
   try { fs.appendFileSync(LOG, new Date().toISOString() + ' ' + line + '\\n') } catch {}
@@ -426,18 +408,44 @@ log('started with exit ' + String(started.status))
 `
 }
 
-export function writeTakeoverHelper(deps: PanelControlDeps, oldPid: number | null, control: TakeoverControl | null = null): string {
-  const file = takeoverHelperPath(deps.stateDir)
-  writeFileAtomic(file, buildTakeoverSource(deps, oldPid, control), 0o755)
+function writeHelper(file: string, source: string): string {
+  writeFileAtomic(file, source, 0o755)
   fs.chmodSync(file, 0o755)
   return file
 }
 
+export function writeTakeoverHelper(deps: PanelControlDeps, oldPid: number | null, control: TakeoverControl | null = null): string {
+  return writeHelper(takeoverHelperPath(deps.stateDir), buildTakeoverSource(deps, oldPid, control))
+}
+
 export function writeActivationHelper(stateDir: string, plan: ActivationPlan): string {
-  const file = activationHelperPath(stateDir)
-  writeFileAtomic(file, buildActivationSource(plan), 0o755)
-  fs.chmodSync(file, 0o755)
-  return file
+  return writeHelper(activationHelperPath(stateDir), buildActivationSource(plan))
+}
+
+/**
+ * Run a generated helper detached; the failure text, or null once it was started.
+ *
+ * The helper is a JS file, so it needs a real node: this process's own executable is the Electron
+ * binary under Desktop. That is resolved before the helper is written, so a refusal leaves no
+ * artifact behind that reads as a hand-over which happened.
+ */
+async function launchHelper(what: string, write: () => string, spawnChild: SpawnDetached, source: NodeInterpreterSource): Promise<string | null> {
+  const program = (await source())?.path
+  if (program === undefined)
+    return `could not start the ${what} helper: ${NO_INTERPRETER_DETAIL}`
+  const helper = write()
+  let child: ChildProcess
+  try {
+    child = spawnChild(program, [helper])
+  }
+  catch (error) {
+    return `could not start the ${what} helper: ${errorMessage(error)}`
+  }
+  // A detached child reports a failed start asynchronously; an unhandled 'error' event would end
+  // this process instead of the helper's.
+  child.on('error', () => {})
+  child.unref()
+  return null
 }
 
 /**
@@ -449,38 +457,13 @@ export function writeActivationHelper(stateDir: string, plan: ActivationPlan): s
  * is the one that brings the plugin back.
  */
 export async function spawnActivation(stateDir: string, plan: ActivationPlan, spawnChild: SpawnDetached = spawnDetached, source: NodeInterpreterSource = nodeInterpreter): Promise<PanelControlResult> {
-  // The helper is a JS file, so it needs a real node: this process's own executable is
-  // the Electron binary under Desktop, and spawning that with no environment opens the
-  // app. Resolved before the helper is written, so a refusal leaves no artifact behind
-  // for the next run to find and treat as a hand-over that happened.
-  const program = await helperProgram(source)
-  if (program === null)
-    return { ok: false, detail: `could not start the autostart helper: ${NO_INTERPRETER_DETAIL}` }
-  const helper = writeActivationHelper(stateDir, plan)
-  let child: ChildProcess
-  try {
-    child = spawnChild(program, [helper])
-  }
-  catch (error) {
-    return { ok: false, detail: `could not start the autostart helper: ${error instanceof Error ? error.message : String(error)}` }
-  }
-  child.on('error', () => {})
-  child.unref()
+  const failure = await launchHelper('autostart', () => writeActivationHelper(stateDir, plan), spawnChild, source)
+  if (failure !== null)
+    return { ok: false, detail: failure }
   return {
     ok: true,
-    detail: `starting the panel through its autostart entry now; the page shows it again when it answers`,
+    detail: 'starting the panel through its autostart entry now; the page shows it again when it answers',
   }
-}
-
-/**
- * The node that runs a generated helper: a real node, never this process's executable.
- *
- * Both helpers are JS files with a POSIX shebang and no Windows counterpart, so a
- * Windows launch must name a node — and under Desktop that node is Desktop's bundled
- * runtime node rather than `process.execPath`.
- */
-async function helperProgram(source: NodeInterpreterSource): Promise<string | null> {
-  return (await source())?.path ?? null
 }
 
 /** Spawn a helper process; injected so a test can drive the failure paths. */
@@ -489,45 +472,27 @@ export type SpawnDetached = (program: string, args: string[]) => ChildProcess
 /**
  * The real spawn, exported so a test can pin its options.
  *
- * The **options** are the part that matters and the part an injected fake never exercises: a
- * helper that takes over the panel is started detached in the background, and on Windows a
- * console-subsystem child without `windowsHide` is given a console window — visible to the person
- * who asked for a background panel.
+ * `windowsHide` is the only flag that suppresses the console window Windows gives a
+ * console-subsystem child; `stdio: 'ignore'` does not.
  */
 export function spawnDetached(program: string, args: string[]): ChildProcess {
-  // `stdio: 'ignore'` is **not** a hidden window on Windows: `windowsHide` is the only flag that
-  // suppresses the console a console-subsystem child would otherwise be given. Measured from the
-  // other side in this repo already — a console-subsystem start shows a window even with no
-  // stdio attached — which is the same reason the boot entry launches through `wscript.exe`.
   return spawn(program, args, { detached: true, stdio: 'ignore', windowsHide: true })
+}
+
+export interface TakeoverOptions {
+  /** The installed entry's own stop and start; null when nothing supervises the panel. */
+  control?: TakeoverControl | null
 }
 
 /**
  * Spawn the helper detached and return immediately: the old panel's shutdown is
  * about to stop this very process, so waiting for the result would lose it.
  */
-export interface TakeoverOptions {
-  /** The installed entry's own stop and start; null when nothing supervises the panel. */
-  control?: TakeoverControl | null
-}
-
 export async function spawnTakeover(deps: PanelControlDeps, oldPid: number | null, options: TakeoverOptions = {}, spawnChild: SpawnDetached = spawnDetached, source: NodeInterpreterSource = nodeInterpreter): Promise<PanelControlResult> {
   const control = options.control ?? null
-  const program = await helperProgram(source)
-  if (program === null)
-    return { ok: false, detail: `could not start the panel-replacement helper: ${NO_INTERPRETER_DETAIL}` }
-  const helper = writeTakeoverHelper(deps, oldPid, control)
-  let child: ChildProcess
-  try {
-    child = spawnChild(program, [helper])
-  }
-  catch (error) {
-    return { ok: false, detail: `could not start the panel-replacement helper: ${error instanceof Error ? error.message : String(error)}` }
-  }
-  // A detached child reports a failed start asynchronously; an unhandled 'error'
-  // event is thrown, and that would end this process instead of the helper's.
-  child.on('error', () => {})
-  child.unref()
+  const failure = await launchHelper('panel-replacement', () => writeTakeoverHelper(deps, oldPid, control), spawnChild, source)
+  if (failure !== null)
+    return { ok: false, detail: failure }
   return {
     ok: true,
     detail: control === null

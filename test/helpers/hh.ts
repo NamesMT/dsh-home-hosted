@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { globalSettingsFile, hhDir, runFile, secretsFile, serversFile, workspaceSettingsFile, workspacesFile } from '../../src/home-hosted/layout.js'
+import { globalSettingsFile, hhDir, runFile, secretsFile, serversFile, workspaceDir, workspacesFile } from '../../src/home-hosted/layout.js'
 import { writeJsonFile } from './temp.js'
 
 export interface HhWorkspaceInput {
@@ -55,7 +55,7 @@ export function makeHhHome(home: string, options: HhHomeOptions = {}): string {
   for (const [workspace, raw] of Object.entries(options.servers ?? {}))
     writeJsonFile(serversFile(home, workspace), { servers: [], ...raw })
   for (const [workspace, raw] of Object.entries(options.workspaceSettings ?? {}))
-    writeJsonFile(workspaceSettingsFile(home, workspace), raw)
+    writeJsonFile(path.join(workspaceDir(home, workspace), 'settings.json'), raw)
   return home
 }
 

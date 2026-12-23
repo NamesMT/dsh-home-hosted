@@ -13,7 +13,6 @@ import {
   MARKER_KEY,
   RUN_KEY,
   scheduledTaskXml,
-  windowlessSpec,
   windowsRunPayload,
   wscriptExecutable,
 } from '../../src/boot/windows.js'
@@ -1195,7 +1194,7 @@ describe('the windowless launch', () => {
 
   it('derives wscript + //B //nologo + the .vbs, copying everything else', () => {
     const spec = winSpec()
-    const derived = windowlessSpec(ctx(), spec)
+    const derived = hiddenLaunch(ctx(), spec).spec
     expect(derived.command).toBe(WSCRIPT)
     expect(derived.args).toEqual(['//B', '//nologo', hiddenLaunchPath(ctx(), spec)])
     // Everything else is the caller's spec, unchanged.
@@ -1221,8 +1220,8 @@ describe('the windowless launch', () => {
    * `conhost --headless`. Both are asserted, in the two tests around this one.
    */
   it('runs wscript in batch mode, so a missing script cannot open a modal dialog', () => {
-    expect(windowlessSpec(ctx(), winSpec()).args[0]).toBe('//B')
-    expect(windowlessSpec(ctx(), winSpec()).args[1]).toBe('//nologo')
+    expect(hiddenLaunch(ctx(), winSpec()).spec.args[0]).toBe('//B')
+    expect(hiddenLaunch(ctx(), winSpec()).spec.args[1]).toBe('//nologo')
   })
 
   it('puts the .vbs beside the .cmd fallback, named for the unit', () => {
@@ -1252,7 +1251,7 @@ describe('the windowless launch', () => {
     const spec = winSpec()
     const none = ctx({ exists: () => false })
     expect(wscriptExecutable(none)).toBeNull()
-    expect(windowlessSpec(none, spec)).toEqual(spec)
+    expect(hiddenLaunch(none, spec).spec).toEqual(spec)
     expect(hiddenLaunch(none, spec)).toEqual({ spec, scriptPath: null })
   })
 
@@ -1267,7 +1266,7 @@ describe('the windowless launch', () => {
       exists: () => true,
     })
     expect(wscriptExecutable(noRoot)).toBeNull()
-    expect(windowlessSpec(noRoot, winSpec())).toEqual(winSpec())
+    expect(hiddenLaunch(noRoot, winSpec()).spec).toEqual(winSpec())
   })
 
   it('honours windir when SystemRoot is absent', () => {

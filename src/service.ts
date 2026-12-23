@@ -51,6 +51,7 @@ import { accountStamp, forgetStoredToken, heldTokens, mayCreateUnasked, mayWrite
 import type { SettingsStore } from './settings.js'
 import { bootUnitName, dshHome } from './util/paths.js'
 import type { RunResult } from './util/exec.js'
+import { errorMessage } from './util/error.js'
 import { failureOutput, run } from './util/exec.js'
 import { suggestName } from './util/suggest.js'
 import { readJson, writeJsonAtomic } from './util/fsx.js'
@@ -157,10 +158,8 @@ export interface HomeHostedServiceOptions {
   /**
    * Test seam: the version the generated launcher answers, without running it.
    *
-   * `preflightLauncher` spawns the real CLI, which loads the whole panel graph (~500 ms)
-   * just to print a version — so a test that stubs `execCli` still paid for it, once per
-   * `status()`. The preflight asks a real question (does the launcher the boot entry runs
-   * actually work?), so production keeps running it; tests answer it directly.
+   * `preflightLauncher` spawns the real CLI (~500 ms) once per `status()`, even when `execCli`
+   * is stubbed.
    */
   preflight?: (stateDir: string) => Promise<string | null>
   /** Test seam: install the pinned CLI globally without spawning a package manager. */
@@ -223,10 +222,8 @@ export class HomeHostedService extends Service {
   /**
    * Set when the person stops the panel in this session.
    *
-   * Startup-with-dsh must not resurrect a panel somebody deliberately stopped: a panel that
-   * comes back by itself after Stop is exactly what makes an automatic behaviour untrustworthy,
-   * and the fix is not a shorter delay but remembering the intent. Deliberately in memory only —
-   * a fresh dsh start is a fresh decision.
+   * Startup-with-dsh must not resurrect a panel somebody deliberately stopped. In memory only: a
+   * fresh dsh start is a fresh decision.
    */
   private panelStoppedByUser = false
   /** What the last automatic start did, for the page to report without re-running it. */
@@ -243,10 +240,8 @@ export class HomeHostedService extends Service {
   }
 
   /**
-   * The workspace this plugin manages. Fixed to the panel's own default: one
-   * workspace is what its intent (reconcile, the harness entry, snapshots) is
-   * about, and a setting for it bought nothing but a way to write into the wrong
-   * one. Every other workspace is still reachable per call.
+   * The workspace this plugin manages (reconcile, the harness entry, snapshots): the panel's own
+   * default. Every other workspace is still reachable per call.
    */
   private managedWorkspace(): string {
     return DEFAULT_WORKSPACE
@@ -305,11 +300,6 @@ export class HomeHostedService extends Service {
       this.instanceCache = { at: now, list: [] }
     }
     return this.instanceCache.list
-  }
-
-  /** The inventory as last measured, without touching the disk. */
-  instancesSnapshot(): InstanceView[] {
-    return this.instanceCache?.list ?? []
   }
 
   // -------------------------------------------------------------------------
@@ -539,10 +529,7 @@ export class HomeHostedService extends Service {
    * holds no API token for a panel it does not manage, and a config edit cannot
    * start anything.
    *
-   * `restart <id>` is one command in every supported release, and it is what the
-   * panel's own UI does. The stop-then-start pair it replaces was never equivalent:
-   * it is not atomic, and a stop that is not followed by a start left the entry
-   * **down**.
+   * `restart` stays one command: a stop then a start is not atomic, and could leave the entry down.
    */
   private async lifecycleForeign(home: string, action: 'start' | 'stop' | 'restart', id: string, workspace: string = defaultWorkspace(home)): Promise<{ home: string, workspace: string, id: string, action: string, via: 'cli' }> {
     const result = await this.cliExec([action, id, '--workspace', workspace, '--home', home], { ...process.env, HHOSTED_HOME: home })
@@ -606,6 +593,17 @@ export class HomeHostedService extends Service {
     return this.cliCache
   }
 
+  /** The seam that resolves the node which runs a JavaScript file. */
+  private nodeSource(): NodeInterpreterSource {
+    return this.options.nodeInterpreter ?? nodeInterpreter
+  }
+
+  /** Drop what was built from the panel or the token that was in play. */
+  private forgetConnection(): void {
+    this.clientCache = null
+    this.tokenProof = null
+  }
+
   private async panelControlDeps(): Promise<PanelControlDeps> {
     const { resolution } = await this.cli()
     const launch = resolution.launch
@@ -617,7 +615,7 @@ export class HomeHostedService extends Service {
       stateDir: this.options.stateDir,
       env: launch === null ? {} : homeHostedEnv({ home: this.options.home, projectDir }, launch),
       exec: this.options.execCli,
-      nodeInterpreter: this.options.nodeInterpreter ?? nodeInterpreter,
+      nodeInterpreter: this.nodeSource(),
     }
   }
 
@@ -628,10 +626,7 @@ export class HomeHostedService extends Service {
     const launch = resolution.launch
     if (launch === null)
       throw new HomeHostedError(resolution.status.detail, 'CLI_NOT_FOUND')
-    // One rule for every spawn of the CLI: a script entry runs under a real node (never this
-    // process's executable, which is the Electron binary under Desktop) and a `.cmd` shim runs
-    // through `cmd.exe`, because `spawn` without a shell can run neither directly.
-    const argv = await launchArgv(launch, args, this.options.nodeInterpreter ?? nodeInterpreter)
+    const argv = await launchArgv(launch, args, this.nodeSource())
     if (argv === null)
       throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
     return await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs, ...(input === undefined ? {} : { input }) })
@@ -702,10 +697,7 @@ export class HomeHostedService extends Service {
 
   async panelStatus(): Promise<PanelStatus> {
     const runtime = this.runtime()
-    // The panel is judged by whether it *answers*, never by whether its pid exists: the OS
-    // recycles pids, so a live one is not an identity (home-hosted 0.7.20 fixes the same class).
-    // A dead pid is only ever a fallback for something too wedged to answer, and the page
-    // reports that separately as `reachable: false` with the token state measured below.
+    // Judged by whether it *answers*, never by whether its pid exists: the OS recycles pids.
     const answered = runtime !== null && await probePanel(runtime.url)
 
     // The token state is measured, not assumed: when the panel answers, every credential held for it
@@ -730,18 +722,6 @@ export class HomeHostedService extends Service {
     // Neither a refused token nor one the person did not grant `config` is a write path.
     const writeVia: PanelStatus['writeVia'] = mayWrite ? 'api' : 'file'
 
-    /**
-     * The first-run password, when the panel is still using it.
-     *
-     * The panel never sends it over the API — `GET /api/auth/session` answers
-     * `usingDefaultPassword: true` with `defaultPassword: null` on purpose — because it prints the
-     * text once on the machine that started it. This plugin *is* that machine when it starts the
-     * panel as a managed entry, and nobody sees that console, so the text is read from the
-     * secrets file and shown here. Both states are reported: `unrecorded` means the text is gone
-     * (a restored `global:secrets` keeps the hash, not always the text), and for it the page offers
-     * the `panel.resetPassword` button — never an empty field, and never a command to copy, since a
-     * Desktop user has no terminal in front of them and this plugin owns the panel's process.
-     */
     const password = firstRunPassword(this.options.home)
 
     return {
@@ -756,7 +736,7 @@ export class HomeHostedService extends Service {
       tokenVerified,
       ...(token !== 'enrolled' && shared?.scopes ? { sharedScopes: shared.scopes } : {}),
       ...(password.state === 'recorded' || password.state === 'unrecorded'
-        ? { firstRunPassword: password.state === 'recorded' ? { state: 'recorded' as const, account: password.account, password: password.password } : { state: 'unrecorded' as const } }
+        ? { firstRunPassword: password }
         : {}),
       // Reported, never re-run: a status read must not be able to start anything.
       ...(this.startupStartDetail === null ? {} : { startupStart: this.startupStartDetail }),
@@ -800,9 +780,7 @@ export class HomeHostedService extends Service {
     const answering = await probePanel(runtime.url)
 
     const result = await this.setUpShared(this.options.home, true)
-    // Whatever happened, nothing cached was built from the token in play now.
-    this.clientCache = null
-    this.tokenProof = null
+    this.forgetConnection()
     this.tokenDetail = result.detail
     if (result.token === null)
       throw new HomeHostedError(result.detail, 'TOKEN_RECLAIM_FAILED')
@@ -975,10 +953,8 @@ export class HomeHostedService extends Service {
   }
 
   /**
-   * An entry written before the launcher existed still runs a clone's build
-   * output directly. Point it at the stable launcher, or the fix would only
-   * ever apply to freshly created entries — the plugin never rewrites an
-   * existing entry's command.
+   * The repair for an existing entry that does not run through the stable launcher, such as a
+   * clone's build output written by an earlier release.
    */
   private async dshCommandRepair(live: ServerEntry | null): Promise<{ command: string, args: string[] } | null> {
     if (live === null || !needsLauncherRepair(live))
@@ -1049,11 +1025,9 @@ export class HomeHostedService extends Service {
   /**
    * Is a panel up and watching this workspace's config?
    *
-   * Deliberately still `pid alive OR answering`, unlike the status read: this only chooses between
-   * one write and two, and a live pid errs toward the *cautious* two-step write (add disabled, then
-   * flip autostart) for a panel too wedged to answer — whose watcher may still fire and would start
-   * a new autostart entry at once. A recycled pid therefore costs a redundant second write, which is
-   * the harmless direction; the harmful one was signalling it, which no helper here does any more.
+   * `pid alive OR answering`, unlike the status read: this only chooses between one write and two,
+   * and a panel too wedged to answer may still have a watcher that starts a new autostart entry at
+   * once. A recycled pid only costs a redundant second write.
    */
   private async panelRunning(): Promise<boolean> {
     const runtime = this.runtime()
@@ -1132,8 +1106,7 @@ export class HomeHostedService extends Service {
       if (refusal !== null)
         throw refusal
     }
-    const snapshots = this.snapshots()
-    const snapshot = snapshots[id]
+    const snapshot = this.snapshots()[id]
     const adopted = snapshot !== undefined && Object.keys(snapshot).some(key => key !== 'id')
     if (adopted)
       return await this.restoreEntry(id)
@@ -1162,37 +1135,27 @@ export class HomeHostedService extends Service {
         throw new HomeHostedError(read.error ?? 'the config file is unreadable', 'CONFIG_UNREADABLE')
       writeConfig(this.options.home, removeConfigEntry(read.raw, id), this.writtenBy(), this.managedWorkspace())
     }
+    return await this.forgetEntry(id)
+  }
+
+  /** Drop the snapshot and the intent of an entry that is no longer managed. */
+  private async forgetEntry(id: string): Promise<ManagedEntryStatus[]> {
+    const snapshots = this.snapshots()
     delete snapshots[id]
     this.saveSnapshots(snapshots)
-    const current = this.options.settings.get()
     this.options.settings.update({
       // Only the harness entry drives the page's manage toggle.
       ...(id === this.options.defaultEntryId ? { manageDsh: false } : {}),
-      entries: current.entries.filter(entry => entry.id !== id),
+      entries: this.options.settings.get().entries.filter(entry => entry.id !== id),
     })
     return await this.entriesStatus()
   }
 
   /** Turn off the autostart intent for one entry, keeping the entry itself. */
   private async pauseManagedEntry(id: string): Promise<ManagedEntryStatus[]> {
-    const intent = this.options.settings.intentFor(id)
-    await this.applyIntents([{ ...intent, autostart: false }])
-    const current = this.options.settings.get()
-    this.options.settings.update({
-      ...(id === this.options.defaultEntryId ? { manageDsh: false } : {}),
-      entries: current.entries,
-    })
-    return await this.entriesStatus()
+    return await this.applyIntents([{ ...this.options.settings.intentFor(id), autostart: false }])
   }
 
-  /**
-   * Drive the panel's own UI through its CLI, and report what is installed.
-   *
-   * `ui-switch --asset` is preferred over a local zip for an official UI: the
-   * panel's own CLI picks the release for its version, matches the asset name
-   * and downloads it, so nothing here has to reimplement a GitHub lookup or
-   * guess which release belongs to the running panel.
-   */
   /** The skills roots, read from the same homes the CLI below is told to write. */
   private skillHomes(): { userHome: string, dshHome: string } {
     const userHome = this.options.homeDir ?? os.homedir()
@@ -1291,7 +1254,7 @@ export class HomeHostedService extends Service {
       }
     }
     catch (error) {
-      this.dshSkillOutcome = { ok: false, detail: error instanceof Error ? error.message : String(error) }
+      this.dshSkillOutcome = { ok: false, detail: errorMessage(error) }
     }
   }
 
@@ -1334,6 +1297,13 @@ export class HomeHostedService extends Service {
     return await (await this.requireClient()).raw(method, apiPath, body)
   }
 
+  /**
+   * Drive the panel's own UI through its CLI, and report what is installed.
+   *
+   * `ui-switch --asset` is preferred over a local zip for an official UI: the
+   * panel's own CLI picks the release for its version, matches the asset name
+   * and downloads it.
+   */
   async uiManage(action: UiAction, options: { file?: string, asset?: string, repo?: string, tag?: string } = {}, target?: string): Promise<UiResult> {
     const home = target ?? this.options.home
     const cli = action === 'status' ? null : await this.cli()
@@ -1345,7 +1315,7 @@ export class HomeHostedService extends Service {
       const words = [...args, '--home', home]
       const full = [...launch.args, ...words]
       const env = { ...process.env, HHOSTED_HOME: home }
-      const argv = await launchArgv(launch, words, this.options.nodeInterpreter ?? nodeInterpreter)
+      const argv = await launchArgv(launch, words, this.nodeSource())
       if (argv === null)
         throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
       const result = this.options.execCli !== undefined
@@ -1408,12 +1378,12 @@ export class HomeHostedService extends Service {
     const live = (await this.liveEntries()).get(id) ?? null
     if (live === null)
       throw new HomeHostedError(`no server "${id}" exists`, 'ENTRY_MISSING')
-    const snapshots = this.snapshots()
+    const snapshot = this.snapshots()[id]
     // A restore without a snapshot would write schema defaults over the person's
     // own autostart and conflict policy, silently and irreversibly.
-    if (snapshots[id] === undefined)
+    if (snapshot === undefined)
       throw new HomeHostedError(`"${id}" was never adopted by this plugin, so there is nothing to restore; adopt it first`, 'NOT_ADOPTED')
-    const patch = restorePatch(live.config, snapshots[id] ?? null)
+    const patch = restorePatch(live.config, snapshot)
     const client = await this.writeClient()
     if (client !== null)
       await client.updateServer(id, patch)
@@ -1423,14 +1393,7 @@ export class HomeHostedService extends Service {
         throw new HomeHostedError(read.error ?? 'the config file is unreadable', 'CONFIG_UNREADABLE')
       writeConfig(this.options.home, patchEntry(read.raw, id, patch), this.writtenBy(), this.managedWorkspace())
     }
-    delete snapshots[id]
-    this.saveSnapshots(snapshots)
-    const current = this.options.settings.get()
-    this.options.settings.update({
-      ...(id === this.options.defaultEntryId ? { manageDsh: false } : {}),
-      entries: current.entries.filter(entry => entry.id !== id),
-    })
-    return await this.entriesStatus()
+    return await this.forgetEntry(id)
   }
 
   /** The current host cannot finish a second RPC after it exits. Queue start outside it. */
@@ -1441,7 +1404,7 @@ export class HomeHostedService extends Service {
       throw new HomeHostedError('Only the managed web harness can be handed over.', 'BAD_REQUEST')
 
     const { resolution } = await this.cli()
-    const source = this.options.nodeInterpreter ?? nodeInterpreter
+    const source = this.nodeSource()
     const node = await source()
     if (!node || !resolution.launch)
       throw new HomeHostedError('A working panel CLI and Node are required.', 'CLI_NOT_FOUND')
@@ -1508,6 +1471,11 @@ export class HomeHostedService extends Service {
   // Boot autostart
   // -------------------------------------------------------------------------
 
+  /** This process's environment, from the test seam when one is supplied. */
+  private processEnv(): Readonly<Record<string, string | undefined>> {
+    return this.options.env ?? process.env
+  }
+
   /**
    * Everything account resolution reads.
    *
@@ -1515,11 +1483,6 @@ export class HomeHostedService extends Service {
    * process launched at boot (a system unit that names no `User=`) can still be
    * told whose panel it is running.
    */
-  /** This process's environment, from the test seam when one is supplied. */
-  private processEnv(): Readonly<Record<string, string | undefined>> {
-    return this.options.env ?? process.env
-  }
-
   private accountFacts(): Omit<AccountInput, 'warn'> {
     return {
       env: this.processEnv() as Record<string, string | undefined>,
@@ -1540,14 +1503,7 @@ export class HomeHostedService extends Service {
     return createBootLadder(this.accountFacts())
   }
 
-  /**
-   * Everything a boot artifact needs, or why it cannot be built.
-   *
-   * The two failures are kept apart because they are different statements about the
-   * machine with different remedies: no CLI resolved at all, versus a CLI that resolved
-   * and a node that did not. Calling the second one "no home-hosted CLI is available"
-   * would be false about a machine whose CLI is fine.
-   */
+  /** Everything a boot artifact needs, or why it cannot be built ({@link BootArtifactFailure}). */
   private async bootArtifact(options: { legacyCommandWhenNoNode?: boolean } = {}): Promise<BootArtifact> {
     const { resolution, launcher } = await this.cli()
     const launch = resolution.launch
@@ -1555,9 +1511,8 @@ export class HomeHostedService extends Service {
       return { failure: { reason: 'cli', detail: resolution.status.detail } }
     const runtime = this.runtime()
     // The account a system entry hands the panel to, resolved from the login that
-    // elevated (or this process's own), never from `$USER`: under `sudo` the
-    // environment says *root*, which is how a system unit came to run the panel as
-    // root. A root answer travels as `root: true` so providers refuse to write it.
+    // elevated (or this process's own), never from `$USER`, which says *root* under
+    // `sudo`. A root answer travels as `root: true` so providers refuse to write it.
     const account = accountOf(this.accountFacts())
     const spec = buildHomeHostedBootSpec(
       {
@@ -1588,8 +1543,8 @@ export class HomeHostedService extends Service {
       // A Windows entry carries no environment and no shebang, so it must name a real
       // node beside the launcher — while `process.execPath` under Desktop is the
       // Electron binary, which without `ELECTRON_RUN_AS_NODE=1` starts the app instead
-      // of the panel. That is the defect this path exists to prevent.
-      const program = await this.nodeInterpreterPath()
+      // of the panel.
+      const program = await this.nodeSource()()
       if (program === null) {
         // Removing an entry must stay possible on a machine whose node has since gone:
         // an artifact this plugin wrote cannot be left un-removable. The uninstall path
@@ -1598,7 +1553,7 @@ export class HomeHostedService extends Service {
           return { failure: { reason: 'node', detail: NO_INTERPRETER_DETAIL } }
       }
       else {
-        spec.command = program
+        spec.command = program.path
       }
       spec.args = [launcher, ...cliArgs]
     }
@@ -1607,11 +1562,6 @@ export class HomeHostedService extends Service {
       spec.args = cliArgs
     }
     return { spec }
-  }
-
-  /** The node that runs a JS file here, or null; the seam is `options.nodeInterpreter`. */
-  private async nodeInterpreterPath(): Promise<string | null> {
-    return (await (this.options.nodeInterpreter ?? nodeInterpreter)())?.path ?? null
   }
 
   /** The platform a boot artifact is generated for; `options.bootPlatform` pins it in a test. */
@@ -1625,28 +1575,12 @@ export class HomeHostedService extends Service {
   }
 
   async bootStatus(mechanism?: BootMechanism): Promise<BootStatus> {
-    // Read once: the seam can be pinned per call, and three reads invite the three answers
-    // to differ if it ever becomes dynamic.
     const bootPlatform = this.bootPlatform()
-    const platform: BootStatus['platform'] = bootPlatform === 'linux'
-      ? 'linux'
-      : bootPlatform === 'darwin' ? 'darwin' : bootPlatform === 'win32' ? 'win32' : 'other'
+    const platform = bootPlatform === 'linux' || bootPlatform === 'darwin' || bootPlatform === 'win32' ? bootPlatform : 'other'
     const artifact = await this.bootArtifact()
     if ('failure' in artifact) {
-      /**
-       * A missing **node** is not a reason to forget the entry that is already there.
-       *
-       * The page derives `installed` from `boot.mechanism !== null`, so reporting
-       * `mechanism: null` here hides the uninstall button — leaving an entry a previous
-       * release wrote (with the Electron command, before this fix) stranded on exactly the
-       * machine whose node has since gone. That contradicts both `uninstallBoot`, which
-       * deliberately still removes it, and `docs/BOOT.md`'s promise that an entry this
-       * plugin wrote is never stranded.
-       *
-       * The CLI *did* resolve, so a spec still exists to ask the ladder with; the command it
-       * carries cannot be spawned, which is fine because `status()` only compares and names
-       * the artifact. Only the *new* spec is unavailable, and the detail says so.
-       */
+      // A missing node does not hide an entry that is already there: `mechanism: null` would take
+      // the page's uninstall button away and strand it.
       if (artifact.failure.reason === 'node') {
         const installed = await this.installedEntryStatus(mechanism)
         if (installed !== null)
@@ -1716,10 +1650,10 @@ export class HomeHostedService extends Service {
     const installed = mechanism ?? result.mechanism ?? null
     const handover = result.ok
       ? await this.bootHandoverPlan(spec, installed ?? undefined, panel, before.mechanism)
-      : { detail: null, commands: [], stateDir: null, plan: null, display: [] }
+      : { detail: null, plan: null, display: [] }
 
     const detail = [result.detail, handover.detail].filter((line): line is string => line !== null).join('; ')
-    const commands = [...result.commands, ...handover.commands]
+    const { commands } = result
     const current = this.options.settings.get().autostart
     this.options.settings.update({
       autostart: {
@@ -1742,10 +1676,9 @@ export class HomeHostedService extends Service {
 
     // Only now, with the intent already on disk: the helper stops the panel, and
     // this process may not survive to write anything after that.
-    if (handover.plan !== null && handover.stateDir !== null) {
-      const spawned = await (this.options.spawnActivation ?? spawnActivation)(handover.stateDir, handover.plan)
-      this.clientCache = null
-      this.tokenProof = null
+    if (handover.plan !== null) {
+      const spawned = await (this.options.spawnActivation ?? spawnActivation)(this.options.stateDir, handover.plan)
+      this.forgetConnection()
       return {
         result: {
           ...result,
@@ -1782,57 +1715,33 @@ export class HomeHostedService extends Service {
     mechanism: BootMechanism | undefined,
     panel: PanelStatus,
     previousMechanism: BootMechanism | null,
-  ): Promise<{ detail: string | null, commands: string[], stateDir: string | null, plan: ActivationPlan | null, display: string[] }> {
+  ): Promise<{ detail: string | null, plan: ActivationPlan | null, display: string[] }> {
+    const leaveAlone = (detail: string | null) => ({ detail, plan: null, display: [] })
     const activation = await this.ladder().activate(spec, mechanism, previousMechanism)
     if (activation === null) {
-      return {
-        detail: panel.reachable
-          ? `${mechanism ?? 'this mechanism'} cannot start the panel itself, so it was left running rather than stopped with nothing to bring it back`
-          : null,
-        commands: [],
-        stateDir: null,
-        plan: null,
-        display: [],
-      }
+      return leaveAlone(panel.reachable
+        ? `${mechanism ?? 'this mechanism'} cannot start the panel itself, so it was left running rather than stopped with nothing to bring it back`
+        : null)
     }
 
-    if (!panel.reachable) {
-      return {
-        detail: 'no panel is answering, so the entry was not started now; it starts the panel at boot or login',
-        commands: [],
-        stateDir: null,
-        plan: null,
-        display: [],
-      }
-    }
+    if (!panel.reachable)
+      return leaveAlone('no panel is answering, so the entry was not started now; it starts the panel at boot or login')
     // A panel already running under this mechanism is where this is trying to
     // get to; stopping it would only interrupt a working panel.
-    if (previousMechanism !== null && previousMechanism === mechanism) {
-      return {
-        detail: `the panel is already running under ${mechanism}, so it was left alone`,
-        commands: [],
-        stateDir: null,
-        plan: null,
-        display: [],
-      }
-    }
+    if (previousMechanism !== null && previousMechanism === mechanism)
+      return leaveAlone(`the panel is already running under ${mechanism}, so it was left alone`)
 
     const deps = await this.panelControlDeps()
     if (deps.launch === null)
       throw new HomeHostedError((await this.cli()).resolution.status.detail, 'CLI_NOT_FOUND')
-    // A complete argv, so the helper's `spawnSync(STOP[0], …)` names a program: a script
-    // launch's own args start with the entry file, which Windows cannot spawn at all
-    // (`EFTYPE`, measured) and POSIX can only run because of its shebang and mode bit.
     // Resolved here, before the helper exists, so a refusal leaves no artifact behind.
-    const stop = await launchArgv(deps.launch, ['down', '--home', deps.home], deps.nodeInterpreter ?? nodeInterpreter)
+    const stop = await launchArgv(deps.launch, ['down', '--home', deps.home], this.nodeSource())
     if (stop === null)
       throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
 
     const retire = activation.retired.length > 0 ? `; retiring ${activation.retired.join(', ')}` : ''
     return {
       detail: `handing the panel to ${mechanism ?? 'the entry'} now; the page shows the panel again when it answers${retire}`,
-      commands: [],
-      stateDir: deps.stateDir,
       display: [...activation.display, ...activation.retireDisplay],
       plan: {
         commands: activation.commands,
@@ -1883,10 +1792,9 @@ export class HomeHostedService extends Service {
   /**
    * Remove the pre-per-instance artifact once this state root has its own.
    *
-   * An install that used to write `home-hosted` now writes `home-hosted-<hash>`,
-   * and a machine left with both would autostart the panel twice — or keep
-   * starting it from an entry the page no longer reports. Only an artifact
-   * carrying this plugin's marker is touched, so somebody else's unit survives.
+   * Earlier releases wrote `home-hosted` where this one writes `home-hosted-<hash>`; with both,
+   * the machine autostarts the panel twice. Only an artifact carrying this plugin's marker is
+   * touched, so somebody else's unit survives.
    */
   private async retireLegacyBootEntry(spec: BootSpec, mechanism?: BootMechanism): Promise<void> {
     if (spec.unitName === LEGACY_BOOT_UNIT_NAME)
@@ -2033,9 +1941,7 @@ export class HomeHostedService extends Service {
   async claimPortNow(requested?: number): Promise<PanelControlResult & { port: number }> {
     const port = this.portArg(requested)
     const result = await claimPort({ port, protect: this.protectedPids() })
-    // The panel may now be able to start where it could not; the page refetches status anyway.
-    this.clientCache = null
-    this.tokenProof = null
+    this.forgetConnection()
     return { ok: result.ok, detail: result.detail, port }
   }
 
@@ -2102,22 +2008,15 @@ export class HomeHostedService extends Service {
       if (refused !== null)
         return refused
       if (await this.awaitPanelSilent()) {
-        this.clientCache = null
-        this.tokenProof = null
+        this.forgetConnection()
         return { ok: true, detail: `the panel was stopped by its ${control.mechanism} entry; the servers it supervised stopped with it` }
       }
       // The entry was stopped but the panel still answers: it is not the panel that
-      // entry supervises (started by the CLI earlier), so the CLI is the right stop
-      // for it after all.
-      const fallback = await stopPanelProcess(deps)
-      this.clientCache = null
-      this.tokenProof = null
-      return fallback
+      // entry supervises (started by the CLI earlier), so the CLI stops it.
     }
 
     const result = await stopPanelProcess(deps)
-    this.clientCache = null
-    this.tokenProof = null
+    this.forgetConnection()
     return result
   }
 
@@ -2148,11 +2047,8 @@ export class HomeHostedService extends Service {
     }
 
     const live = await this.liveEntries()
-    // Asked of the **managed** entry, never of `selfEntryId()`. The old guard tested whether the
-    // answering panel had spawned *this* process, so a panel started by anything else — a
-    // hand-run `up`, a distro unit, another supervisor — refused every replacement with
-    // `TAKEOVER_UNSAFE`, which is exactly the case the page is most needed for: two copies
-    // disagreeing.
+    // Asked of the **managed** entry, never of `selfEntryId()`: the answering panel may have been
+    // started by a hand-run `up` or another supervisor, and is still replaceable.
     const managed = live.get(this.options.defaultEntryId) ?? null
     const managedStartsAtBoot = managed !== null && managed.config.autostart === true
 
@@ -2185,18 +2081,14 @@ export class HomeHostedService extends Service {
       ? { mechanism: stop.mechanism, stop: stop.commands, start: start.commands }
       : null
     const result = await spawnTakeover(deps, runtime.pid, { control })
-    this.clientCache = null
-    this.tokenProof = null
+    this.forgetConnection()
     return result
   }
 
   /**
    * Install the pinned range globally, so the `global` preference has a copy to run.
    *
-   * The cache is **dropped** rather than left to expire: it holds the answer for the current
-   * `prefer`, and a `global` install immediately followed by a status read would otherwise
-   * serve a cached "not found" for up to a minute — the person installs the thing and the page
-   * still says it is missing.
+   * The CLI cache is dropped, or the page would call the copy missing for up to a minute.
    */
   async installGlobalCli(): Promise<PanelControlResult & { output?: string }> {
     const result = await (this.options.installGlobal ?? installGlobal)(EXPECTED_RANGE)
@@ -2207,15 +2099,9 @@ export class HomeHostedService extends Service {
   /**
    * Start the panel because dsh started, when the setting is on and it is not already up.
    *
-   * The everyday case this exists for: someone runs dsh to drive their servers and the panel is
-   * down, so previously they had to click Start — or configure machine-level autostart for a
-   * panel they may only ever use through dsh. Reusing {@link startPanelNow} rather than writing
-   * a second `up` is deliberate: that path already probes before spawning, defers to an installed
-   * boot entry, and applies the configured port, and a parallel implementation would drift from
-   * every one of those rules within a release.
-   *
-   * It does **not** install a boot entry: that stays the explicit Autostart toggle, because it
-   * needs elevation and changes what the machine does outside dsh.
+   * Through {@link startPanelNow}, which probes before spawning, defers to an installed boot entry
+   * and applies the configured port. It never installs a boot entry: that stays the explicit
+   * Autostart toggle.
    *
    * Returns the detail for the page, and never throws — a startup that cannot reach a CLI is a
    * sentence on the status card, not a failed dsh start.
@@ -2236,7 +2122,7 @@ export class HomeHostedService extends Service {
       return result
     }
     catch (error) {
-      return off(`the panel could not be started: ${error instanceof Error ? error.message : String(error)}`)
+      return off(`the panel could not be started: ${errorMessage(error)}`)
     }
   }
 
@@ -2245,7 +2131,8 @@ export class HomeHostedService extends Service {
     return this.startupStartDetail
   }
 
-  /** Re-assert an entry that is already installed: a node or CLI upgrade moves the
+  /**
+   * Re-assert an entry that is already installed: a node or CLI upgrade moves the
    * paths a unit was written with, and the fix is to rewrite it.
    *
    * Never installs one that is not there. Installing is a deliberate act — it can
@@ -2284,7 +2171,7 @@ export class HomeHostedService extends Service {
     const spec = artifact.spec
     try {
       const own = await this.bootStatus()
-      if (own.state !== 'enabled-running' && own.state !== 'enabled-failing' && own.state !== 'installed-disabled')
+      if (!isInstalledState(own.state))
         return
       await this.retireLegacyBootEntry(spec, own.mechanism ?? undefined)
     }
@@ -2328,11 +2215,9 @@ export class HomeHostedService extends Service {
   /**
    * Re-point a managed `dsh` row that runs the wrong dsh.
    *
-   * A row created before the launcher existed, or by an older release that took
-   * whatever PATH answered, keeps starting that copy — and no click would fix
-   * it, because the plugin only writes the row when the toggle is applied. So
-   * the drift is repaired where the entry's existence is already checked, under
-   * the same throttle, and only for a row this plugin owns.
+   * A row an older release wrote keeps starting whatever copy it named, and the plugin only writes
+   * the row when the toggle is applied. So the drift is repaired where the entry's existence is
+   * checked, and only for a row this plugin manages.
    */
   private async repairManagedCommand(): Promise<void> {
     const id = this.options.defaultEntryId
@@ -2379,8 +2264,8 @@ export class HomeHostedService extends Service {
     if (fileBacked && (status.unitPath === null || !fs.existsSync(status.unitPath)))
       return
     // `enabled-failing` is exactly what a system unit that runs the panel as root
-    // looks like once a server refuses to run as root, so this repair now rewrites
-    // it with the account resolved above. A *working* entry is deliberately not
+    // looks like once a server refuses to run as root, so this repair rewrites it
+    // with the resolved account. A *working* entry is deliberately not
     // touched: re-installing stops the panel and hands it to the entry, which is a
     // person's decision, not a startup side effect — and the status detail names
     // the wrong account so the page's install button is an informed choice.
@@ -2410,7 +2295,7 @@ export class HomeHostedService extends Service {
       client = await this.tryClient()
     }
     catch (error) {
-      clientError = error instanceof Error ? error.message : String(error)
+      clientError = errorMessage(error)
     }
     const panel = await this.panelStatus()
     const { resolution, launcher, launcherVersion } = await this.cli()
@@ -2437,7 +2322,7 @@ export class HomeHostedService extends Service {
         servers = await client.listServers(this.managedWorkspace())
       }
       catch (error) {
-        lastError = error instanceof Error ? error.message : String(error)
+        lastError = errorMessage(error)
       }
     }
     if (client === null || lastError !== null) {
@@ -2494,11 +2379,7 @@ export class HomeHostedService extends Service {
   /**
    * A mechanism a caller named, or `undefined` for "let the host choose".
    *
-   * The cast this replaced accepted any string, so a mistyped `systemd_user` reached the
-   * ladder, found no provider and came back as **"no boot mechanism is available on linux"** —
-   * false, since mechanisms are available, and silent about the actual mistake. Naming what
-   * would be accepted is the fix; the list comes from the shared constant, so this cannot
-   * suggest a mechanism that does not exist.
+   * An unknown one is refused by name: the ladder would only say no mechanism is available.
    */
   private mechanismArg(requested: unknown): BootMechanism | undefined {
     if (requested === undefined || requested === null || requested === '')
@@ -2515,8 +2396,6 @@ export class HomeHostedService extends Service {
 
   async call(endpoint: RpcEndpoint, payload: unknown): Promise<unknown> {
     const input = (payload ?? {}) as Record<string, unknown>
-    const suggestion = suggestName(String(endpoint), RPC_ENDPOINT_NAMES)
-    const meant = suggestion === null ? '' : `; did you mean "${suggestion}"?`
     // A target names a panel; an endpoint with no way to reach another one must
     // refuse it rather than quietly act somewhere else.
     if (typeof input.home === 'string' && input.home.trim().length > 0 && FOREIGN_MECHANISMS[endpoint] === undefined) {
@@ -2595,10 +2474,7 @@ export class HomeHostedService extends Service {
         const target = await this.targetHome(input.home)
         const id = String(input.id)
         const patch = (input.patch ?? {}) as ServerEntryPatch
-        // Refused before either path runs, so an API that answers and a file that
-        // does not give the same answer: the panel's patch schema declares
-        // `restart`/`health`/`stop` optional but not nullable, so a `null` group is
-        // a 400 there and an unbootable config here. Both paths apply the same rule.
+        // Refused before either path runs, so the API and the file give the same answer.
         const refusal = nullGroupRefusal(patch as Record<string, unknown>, SERVER_MERGE_KEYS)
         if (refusal !== null)
           throw new HomeHostedError(refusal, 'INVALID_PATCH')
@@ -2630,50 +2506,23 @@ export class HomeHostedService extends Service {
         return { id, workspace }
       }
 
-      case 'servers.start': {
-        const target = await this.targetHome(input.home)
-        const id = String(input.id)
-        const workspace = this.callWorkspace(input, target.home, target.foreign)
-        if (target.foreign) {
-          if (this.mechanismFor('servers.start', input.via) === 'api') {
-            await (await this.foreignClient(target.home)).startServer(id, workspace)
-            return { home: target.home, workspace, id, action: 'start', via: 'api' }
-          }
-          return await this.lifecycleForeign(target.home, 'start', id, workspace)
-        }
-        await (await this.requireClient()).startServer(id, workspace)
-        return await this.entriesStatus()
-      }
-
-      case 'servers.stop': {
-        const target = await this.targetHome(input.home)
-        const id = String(input.id)
-        const workspace = this.callWorkspace(input, target.home, target.foreign)
-        if (target.foreign) {
-          if (this.mechanismFor('servers.stop', input.via) === 'api') {
-            await (await this.foreignClient(target.home)).stopServer(id, workspace)
-            return { home: target.home, workspace, id, action: 'stop', via: 'api' }
-          }
-          return await this.lifecycleForeign(target.home, 'stop', id, workspace)
-        }
-        await (await this.requireClient()).stopServer(id, workspace)
-        return await this.entriesStatus()
-      }
-
+      case 'servers.start':
+      case 'servers.stop':
       case 'servers.restart': {
+        const action = endpoint === 'servers.start' ? 'start' : endpoint === 'servers.stop' ? 'stop' : 'restart'
         const target = await this.targetHome(input.home)
         const id = String(input.id)
         const workspace = this.callWorkspace(input, target.home, target.foreign)
         if (target.foreign) {
-          if (this.mechanismFor('servers.restart', input.via) === 'api') {
-            await (await this.foreignClient(target.home)).restartServer(id, workspace)
-            return { home: target.home, workspace, id, action: 'restart', via: 'api' }
+          if (this.mechanismFor(endpoint, input.via) === 'api') {
+            await (await this.foreignClient(target.home)).lifecycle(id, action, workspace)
+            return { home: target.home, workspace, id, action, via: 'api' }
           }
-          return await this.lifecycleForeign(target.home, 'restart', id, workspace)
+          return await this.lifecycleForeign(target.home, action, id, workspace)
         }
-        if (input.handoff === true)
+        if (action === 'restart' && input.handoff === true)
           return await this.handoffDsh(id, workspace)
-        await (await this.requireClient()).restartServer(id, workspace)
+        await (await this.requireClient()).lifecycle(id, action, workspace)
         return await this.entriesStatus()
       }
 
@@ -2720,12 +2569,8 @@ export class HomeHostedService extends Service {
         return await this.thenSharedAccount(this.startPanelNow())
 
       case 'panel.stop':
-        /**
-         * A Stop is the person's intent for this session, so it is recorded **before** the
-         * attempt: a stop that half-worked must not leave the panel eligible for the automatic
-         * start to bring back, which is the one outcome nobody asked for. A later explicit
-         * Start clears it again (see `startPanelNow`).
-         */
+        // Recorded before the attempt: the automatic start must not bring back a panel whose stop
+        // half-worked. An explicit Start clears it again (see `startPanelNow`).
         this.panelStoppedByUser = true
         return await this.stopPanelNow()
 
@@ -2742,14 +2587,8 @@ export class HomeHostedService extends Service {
         return await this.reclaimPanelToken()
 
       /**
-       * The locked-out recovery path: the panel's own `account reset`, so a person who cannot
-       * sign in does not also need a terminal. Returns the new secret once.
-       *
-       * The account is named explicitly and never left to the CLI's `recoveryTarget`. That
-       * target picks the highest-ranked `admin` account, and the one an earlier release of this
-       * plugin minted is exactly that shape — enabled, admin, all workspaces — so a bare
-       * `account reset` would replace the plugin's credential instead of the person's and report success while locking
-       * the plugin out of the panel it manages.
+       * The locked-out recovery path; returns the new secret once. The account is always named, for
+       * the reason in `home-hosted/panel-password.ts`.
        */
       case 'panel.resetPassword': {
         const reset = await resetPanelPassword({
@@ -2762,11 +2601,6 @@ export class HomeHostedService extends Service {
         return { ok: true, password: reset.password, detail: reset.detail }
       }
 
-      /**
-       * The panel's console, read from disk: no session, no API token, and no
-       * dependence on the panel answering. This is the diagnostic that still works
-       * in the case it exists for — a panel that is up but misbehaving.
-       */
       case 'panel.console': {
         const requested = typeof input.lines === 'number' ? input.lines : Number.NaN
         const lines = Number.isFinite(requested)
@@ -2775,10 +2609,6 @@ export class HomeHostedService extends Service {
         return readPanelConsole(this.options.home, { lines })
       }
 
-      /**
-       * The agent skill the panel CLI publishes. It belongs to whichever `home-hosted` CLI drives
-       * this panel, so a name other than this one is read by that CLI or not at all.
-       */
       case 'skills.manage': {
         const action = input.action
         if (action !== 'status' && action !== 'install' && action !== 'uninstall')
@@ -2789,11 +2619,10 @@ export class HomeHostedService extends Service {
       case 'cli.installGlobal':
         return await this.installGlobalCli()
 
-      default:
-        // The valid names are in hand, so the refusal can name the one probably meant. It stays
-        // silent when nothing is close — a wrong hint sends a reader somewhere that cannot be
-        // what they wanted, which is worse than making them consult the list.
-        throw new HomeHostedError(`unknown endpoint "${String(endpoint)}"${meant}`, 'UNKNOWN_ENDPOINT')
+      default: {
+        const suggestion = suggestName(String(endpoint), RPC_ENDPOINT_NAMES)
+        throw new HomeHostedError(`unknown endpoint "${String(endpoint)}"${suggestion === null ? '' : `; did you mean "${suggestion}"?`}`, 'UNKNOWN_ENDPOINT')
+      }
     }
   }
 }

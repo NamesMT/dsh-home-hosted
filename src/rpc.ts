@@ -9,6 +9,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { RpcEndpoint, RpcRequest } from './shared/contracts.js'
 import { RPC_PATH, RPC_VERSION } from './shared/contracts.js'
+import { errorMessage } from './util/error.js'
 import type { HomeHostedService } from './service.js'
 
 interface FetchRoute {
@@ -73,12 +74,9 @@ export function registerRpc(ctx: Context, service: HomeHostedService): void {
             catch (error) {
               // A refusal carries its own `code` (from `HomeHostedError` or the config modules),
               // so the page can key a remedy to it; anything else is an opaque `INTERNAL`.
-              // Without this a config refusal reached the page as `INTERNAL`, which offers the
-              // person a message and nothing to act on.
               const code = (error as { code?: unknown } | null)?.code
-              const message = error instanceof Error ? error.message : String(error)
               const detail = (error as { detail?: unknown } | null)?.detail
-              return answer(body.endpoint, { ok: false, error: { code: typeof code === 'string' ? code : 'INTERNAL', message, ...(detail === undefined ? {} : { detail }) } })
+              return answer(body.endpoint, { ok: false, error: { code: typeof code === 'string' ? code : 'INTERNAL', message: errorMessage(error), ...(detail === undefined ? {} : { detail }) } })
             }
           },
         })
@@ -87,7 +85,7 @@ export function registerRpc(ctx: Context, service: HomeHostedService): void {
         // A registration the carrier refuses would otherwise look like a page
         // that silently 404s; say so where an operator can see it.
         const logger = (scoped as unknown as { logger?: LoggerLike }).logger
-        logger?.warn?.(`[dsh-home-hosted] could not register ${RPC_PATH}: ${error instanceof Error ? error.message : String(error)}`)
+        logger?.warn?.(`[dsh-home-hosted] could not register ${RPC_PATH}: ${errorMessage(error)}`)
         return () => {}
       }
 

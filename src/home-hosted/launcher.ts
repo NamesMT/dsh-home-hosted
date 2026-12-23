@@ -10,6 +10,9 @@
  * the boot entry at *that*. At boot the launcher finds the pinned copy again
  * (recorded path → profile node_modules, flat or pnpm) and falls back to PATH,
  * which is why the entry survives plugin upgrades and profile reinstalls.
+ *
+ * Both generated scripts must stay self-contained (no relative import), so what they share is
+ * interpolated from the text fragments below.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,10 +24,6 @@ import { parseVersion } from './launch.js'
 import { nodeInterpreter } from './node-interpreter.js'
 import type { NodeInterpreterSource } from './node-interpreter.js'
 import { MIGRATION_STEP_SOURCE } from './panel-migrate.js'
-import { compareVersions } from './resolve.js'
-
-/** A package-manager shim's real target, as the shim itself records it. */
-const SHIM_TARGET = /^#\s*cmd-shim-target=(.+)$/m
 
 export interface LauncherOptions {
   stateDir: string
@@ -138,7 +137,7 @@ function launchChild(program, prefix, words) {
   })
 }
 
-/** The exit code a launcher reports for a child's outcome, as before. */
+/** The exit code a launcher reports for a child's outcome. */
 function exitWith(result) {
   process.exit(result.code ?? (result.signal ? 1 : 0))
 }`
@@ -150,8 +149,7 @@ function exitWith(result) {
  * stamped below the release's `CONFIG_SCHEMA` makes every `up` fail — so a machine whose panel was
  * upgraded under it never comes back, and no page is left open to click.
  *
- * It is a fragment rather than an import because the script must stay self-contained (the test
- * asserts it carries no relative imports). The rule it encodes is the one in `panel-migrate.ts`
+ * The rule it encodes is the one in `panel-migrate.ts`
  * (`repairPanelMigration`), and `test/panel-migrate` pins the anchor below against the pinned
  * release's own `migrate` module, so reworded output fails a test instead of silently disabling it.
  *
@@ -230,19 +228,7 @@ export function readLauncherRecord(stateDir: string): LauncherRecord | null {
   return readJson<LauncherRecord>(launcherRecordPath(stateDir))
 }
 
-/**
- * The version comparator the **generated** launchers run.
- *
- * A fragment, not an import: each launcher is written to disk as a self-contained
- * script — `test/launcher` asserts it carries no relative imports — so it cannot
- * reach this module at runtime. Both templates interpolate the same text, which is
- * the only way two copies of one algorithm can be kept from drifting. Eight helpers
- * are shared between the two scripts and this is the only one whose body is
- * byte-identical, so it is the only duplication that was real.
- */
-// Kept in step with `compareVersions` in `resolve.ts`: same algorithm, inlined because a
-// generated script must be self-contained. Prerelease identifiers compare numerically where
-// both are numeric, or `rc.2` would sort above `rc.10` and the launcher would run the older.
+/** The version comparator the generated launchers run; keep it in step with `compareVersions`. */
 const COMPARE_VERSIONS_SOURCE = String.raw`function compare(a, b) {
   const split = value => {
     const [core, pre = ''] = String(value).split('-', 2)
@@ -281,7 +267,6 @@ export function buildLauncherSource(options: LauncherOptions): string {
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { isDeepStrictEqual } from 'node:util'
 import { spawn } from 'node:child_process'
 
 const DSH_HOME = ${JSON.stringify(options.dshHome)}
@@ -304,10 +289,7 @@ function readRecord() {
  *
  * A pnpm/npm shim is a shell script whose 'cmd-shim-target' comment names the real
  * entry — and it lives *inside* the plugin's own package, so walking up from the
- * shim reads this plugin's package.json and reports the plugin's version for the
- * CLI. That is not cosmetic: 'choose' sorts by version, so the plugin's own number
- * let a PATH fallback outrank the recorded pinned copy and boot a different
- * home-hosted than this plugin shipped.
+ * shim would report the plugin's version for the CLI, and 'choose' sorts by version.
  */
 function versionOf(entry) {
   let target = entry
@@ -346,10 +328,8 @@ function collectRoot(root, out, tier) {
 }
 
 /**
- * Where a copy can come from, best first. A plain version sort let a copy of the
- * plugin's own version — read from the package-manager shim, or an unrelated
- * global install — outrank the copy the plugin actually pinned. A recorded pin is
- * an instruction; PATH is a hope.
+ * Where a copy can come from, best first. A recorded pin is an instruction, so an
+ * unrelated install never outranks it by version.
  */
 const TIER_RECORD = 0
 const TIER_LOCAL = 1
@@ -365,20 +345,15 @@ function bestOfTier(items) {
 /**
  * Candidates, one tier at a time, best first.
  *
- * The PATH fallback is a scan of every directory on PATH — 38 on the machine this was
- * measured on, and reading each hit's manifest — so building the whole list up front made a
- * *recorded* pin pay for a search it wins anyway. TIER_RECORD is tried first and usually
- * answers, so the lower tiers are now produced only if the ones above them fail.
+ * Lazy, because the lower tiers scan every pnpm store and PATH directory, and the
+ * recorded pin usually answers first.
  */
 function * tiers() {
   const record = readRecord()
   const recorded = []
   if (record && typeof record.entry === 'string') {
     collect(recorded, record.entry, TIER_RECORD)
-    // The record carries the version writeLauncher resolved, so it is used instead of
-    // re-deriving it: walking the filesystem for a number this file already holds is what
-    // made a recorded pin fall through to the local tier (and its .pnpm scan) whenever the
-    // entry was not a package layout versionOf recognises.
+    // versionOf cannot read every layout, so the version writeLauncher resolved is kept.
     if (typeof record.version === 'string')
       for (const item of recorded) item.version = record.version
   }
@@ -404,23 +379,18 @@ function * tiers() {
 }
 
 function choose() {
-  // Two passes over the tiers, as before: a supported copy anywhere beats an unsupported
-  // copy above it, and a too-old copy still beats no panel at all.
+  // Two passes over the tiers: a supported copy anywhere beats an unsupported copy
+  // above it, and a too-old copy still beats no panel at all.
   for (const requireSupported of [true, false]) {
-    const unsupported = []
     for (const tier of tiers()) {
-      // tiers() already put the recorded version on the record tier; re-deriving it here
-      // overwrote it with versionOf, which reads a package manifest and returns null for a
-      // Windows .cmd shim — so a recorded pin lost its version, dropped out of the supported
-      // pass, and a DIFFERENT installed copy won the boot. Keep what the tier carries, and only
-      // ask the filesystem when it carries nothing.
+      // Keep the version the tier carries: versionOf answers null for a Windows .cmd shim,
+      // and the recorded pin would then lose to a different installed copy.
       const found = tier.map(item => ({ ...item, version: item.version !== undefined ? item.version : versionOf(item.entry) }))
       const supported = requireSupported
         ? found.filter(item => item.version !== null && compare(item.version, MIN_VERSION) >= 0)
         : found
       const best = bestOfTier(supported)
       if (best !== null) return best.entry
-      unsupported.push(...found)
     }
   }
   return null
@@ -468,21 +438,24 @@ function saveRecord(file: string, previous: LauncherRecord | DshLauncherRecord |
   writeJsonAtomic(file, { ...next, writtenAt: Date.now() }, 0o600)
 }
 
-export function writeLauncher(options: LauncherOptions): LauncherWrite {
-  const file = launcherPath(options.stateDir)
-  const source = buildLauncherSource(options)
-  const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
-  const changed = previous !== source
+/** Write a generated script when its text changed. */
+function writeScript(file: string, source: string): LauncherWrite {
+  const changed = (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null) !== source
   if (changed) {
     writeFileAtomic(file, source, 0o755)
     fs.chmodSync(file, 0o755)
   }
+  return { path: file, changed }
+}
+
+export function writeLauncher(options: LauncherOptions): LauncherWrite {
+  const written = writeScript(launcherPath(options.stateDir), buildLauncherSource(options))
   saveRecord(launcherRecordPath(options.stateDir), readLauncherRecord(options.stateDir), {
     entry: options.resolvedEntry,
     version: options.resolvedVersion ?? null,
     pluginRoot: options.pluginRoot ?? null,
   })
-  return { path: file, changed }
+  return written
 }
 
 /** What a preflight may be told instead of reading this process. */
@@ -518,65 +491,6 @@ export async function preflightLauncher(stateDir: string, timeoutMs = 10_000, en
   return parseVersion(result.stdout) ?? parseVersion(result.stderr)
 }
 
-/**
- * The file a package-manager shim actually runs, or null when `entry` is a real
- * entry rather than a shim. Read for the same reason the generated launcher reads
- * it: the shim sits inside the plugin's own package.
- */
-function shimTargetOf(entry: string): string | null {
-  try {
-    if (!fs.statSync(entry).isFile())
-      return null
-    const target = SHIM_TARGET.exec(fs.readFileSync(entry, 'utf8'))?.[1]?.trim()
-    return target !== undefined && target.length > 0 ? target : null
-  }
-  catch {
-    return null
-  }
-}
-
-/** The version a CLI entry belongs to, following a shim to what it really runs. */
-export function versionOfEntry(entry: string): string | null {
-  let target = entry
-  const shimTarget = shimTargetOf(entry)
-  if (shimTarget !== null) target = shimTarget
-  let dir = path.dirname(target)
-  for (let hop = 0; hop < 4; hop += 1) {
-    const manifest = readJson<{ version?: string }>(path.join(dir, 'package.json'))
-    if (typeof manifest?.version === 'string')
-      return manifest.version
-    dir = path.dirname(dir)
-  }
-  return null
-}
-
-/** Candidate entries under one root: a flat install, or a pnpm store. */
-export function candidatesUnder(root: string): string[] {
-  const out: string[] = []
-  const direct = path.join(root, 'node_modules', 'home-hosted', 'bin', 'home-hosted.mjs')
-  if (fs.existsSync(direct))
-    out.push(direct)
-  const store = path.join(root, 'node_modules', '.pnpm')
-  if (fs.existsSync(store)) {
-    for (const name of fs.readdirSync(store)) {
-      if (!name.startsWith('home-hosted@') && !name.startsWith('dsh-home-hosted@'))
-        continue
-      const entry = path.join(store, name, 'node_modules', 'home-hosted', 'bin', 'home-hosted.mjs')
-      if (fs.existsSync(entry))
-        out.push(entry)
-    }
-  }
-  return out
-}
-
-/** Highest satisfying candidate among explicit roots; exported for tests. */
-export function findCandidate(roots: string[], minVersion: string): string | null {
-  const found = roots.flatMap(root => candidatesUnder(root).map(entry => ({ entry, version: versionOfEntry(entry) })))
-  const supported = found.filter(item => item.version !== null && compareVersions(item.version, minVersion) >= 0)
-  supported.sort((a, b) => compareVersions(b.version ?? '0.0.0', a.version ?? '0.0.0'))
-  return (supported[0] ?? found[0] ?? null)?.entry ?? null
-}
-
 // ---------------------------------------------------------------------------
 // The running harness's own launcher
 // ---------------------------------------------------------------------------
@@ -606,11 +520,6 @@ export interface DshLauncherOptions {
    * moved build is re-found on the next boot.
    */
   searchRoots?: string[] | null
-}
-
-export interface DshLauncherWrite {
-  path: string
-  changed: boolean
 }
 
 export interface DshLauncherRecord {
@@ -656,7 +565,6 @@ export function buildDshLauncherSource(options: DshLauncherOptions): string {
     ? `import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { isDeepStrictEqual } from 'node:util'
 import { spawn } from 'node:child_process'`
     : `const fs = require('node:fs')
 const path = require('node:path')
@@ -761,8 +669,7 @@ function candidates(skipPath) {
   let profiles = []
   try { profiles = fs.readdirSync(path.join(DSH_HOME, 'profiles')) } catch {}
   for (const name of profiles) collectRoot(path.join(DSH_HOME, 'profiles', name), out)
-  // Last resort: a dsh on the entry's own PATH. It is no longer an equal
-  // candidate: a copy found there is only booted when nothing else answers.
+  // Last resort: a dsh on the entry's own PATH, booted only when nothing else answers.
   if (skipPath) return out
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     const shim = path.join(dir, 'dsh')
@@ -838,8 +745,7 @@ launchChild(program, prefix, args).then(exitWith)
 }
 
 /** Write the launcher and record what `resolveDshLaunch` found. */
-export function writeDshLauncher(options: DshLauncherOptions): DshLauncherWrite {
-  const file = dshLauncherPath(options.stateDir, options.entryExtension)
+export function writeDshLauncher(options: DshLauncherOptions): LauncherWrite {
   const previousRecord = readDshLauncherRecord(options.stateDir)
   // A pin is carried, never guessed. A caller that *is* the running image may
   // adopt a new one; everyone else keeps the existing pin while its file is
@@ -849,15 +755,10 @@ export function writeDshLauncher(options: DshLauncherOptions): DshLauncherWrite 
   const recordedPin = existingEntry(previousRecord?.pinned)
   const offered = existingEntry(options.pinnedEntry)
   const pinned = options.repin === true ? offered ?? recordedPin : recordedPin ?? offered
-  const source = buildDshLauncherSource({
-    ...options,
-    pinnedEntry: pinned === null ? options.pinnedEntry ?? null : pinned,
-  })
-  const changed = (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null) !== source
-  if (changed) {
-    writeFileAtomic(file, source, 0o755)
-    fs.chmodSync(file, 0o755)
-  }
+  const written = writeScript(
+    dshLauncherPath(options.stateDir, options.entryExtension),
+    buildDshLauncherSource({ ...options, pinnedEntry: pinned ?? options.pinnedEntry ?? null }),
+  )
   // Roots are kept while they still look like a dsh install: they are what lets
   // a later boot re-find dsh after this install has moved. The pinned image's
   // own root is kept too, or a rewrite (a process booted through this launcher
@@ -873,7 +774,7 @@ export function writeDshLauncher(options: DshLauncherOptions): DshLauncherWrite 
       : pinned === recordedPin ? previousRecord?.pinnedAt ?? Date.now() : Date.now(),
     roots,
   })
-  return { path: file, changed }
+  return written
 }
 
 /** The canonical path of a file that is still there, or null. */

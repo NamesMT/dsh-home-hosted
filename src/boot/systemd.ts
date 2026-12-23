@@ -26,7 +26,6 @@ import {
   codeOf,
   configHome,
   currentUser,
-  errorMessage,
   existsOf,
   failed,
   inspectOwned,
@@ -37,6 +36,7 @@ import {
   validateSpec,
   writeOwned,
 } from './common.js'
+import { errorMessage } from '../util/error.js'
 
 const ENABLED_UNIT_STATES = new Set(['enabled', 'enabled-runtime', 'alias', 'static', 'indirect', 'generated', 'transient'])
 const FAILED_RESULTS = new Set(['failed', 'exit-code', 'signal', 'timeout', 'core-dump', 'watchdog', 'start-limit-hit', 'oom-kill'])

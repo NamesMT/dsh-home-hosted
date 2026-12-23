@@ -9,13 +9,11 @@ import {
   dshLauncherPath,
   dshLauncherRecordPath,
   dshSearchRoot,
-  findCandidate,
   launcherPath,
   launcherRecordPath,
   preflightLauncher,
   readDshLauncherRecord,
   readLauncherRecord,
-  versionOfEntry,
   writeDshLauncher,
   writeLauncher,
 } from '../src/home-hosted/launcher.js'
@@ -160,18 +158,20 @@ describe('boot launcher', () => {
     })).toBeNull()
   })
 
-  it('reads the version of the package a shim runs, not the one it sits in', () => {
-    // A pnpm shim lives in the plugin's own node_modules/.bin, so walking up from
-    // the shim read this plugin's package.json and reported the plugin's version
-    // for home-hosted — which let PATH outrank the pinned copy in a version sort.
-    const h = harness()
+  it('reads the version of the package a shim runs, not the one it sits in', async () => {
+    // A pnpm shim lives in the plugin's own node_modules/.bin, so walking up from it finds
+    // the plugin's package.json rather than home-hosted's.
+    const h = harness('0.6.1')
     const binDir = path.join(h.profile, 'node_modules', '.bin')
     fs.mkdirSync(binDir, { recursive: true })
     const shim = path.join(binDir, 'home-hosted')
     fs.writeFileSync(shim, `#!/bin/sh\n# cmd-shim-target=${h.entry}\nexec node "$0" "$@"\n`, 'utf8')
     // The plugin's own manifest sits directly above the shim, and is not the CLI's.
     writeJsonFile(path.join(h.profile, 'node_modules', 'package.json'), { version: '9.9.9' })
-    expect(versionOfEntry(shim)).toBe('0.6.1')
+    fakePinned(h.profile, '0.9.5')
+    // Read as 9.9.9 the recorded shim would satisfy the minimum; as 0.6.1 it does not.
+    writeLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: shim, minVersion: '0.9.0' })
+    expect(await preflightLauncher(h.state, 10_000, isolatedPath())).toBe('0.9.5')
   })
 
   it('never lets a PATH install outrank the recorded pinned copy', async () => {
@@ -216,20 +216,17 @@ describe('boot launcher', () => {
     expect(result.stderr).toContain('no home-hosted CLI found')
   })
 
-  it('prefers the newest satisfying copy when several are installed', () => {
+  it('prefers the newest satisfying copy when several are installed', async () => {
     const h = harness('0.6.1')
     fakePinned(h.profile, '0.7.0')
     fakePinned(h.profile, '0.3.0')
-    const picked = findCandidate([h.profile], '0.4.1')
-    expect(picked).toContain('home-hosted@0.7.0_')
-    expect(versionOfEntry(picked!)).toBe('0.7.0')
+    writeLauncher({ stateDir: h.state, dshHome: h.dshHome, resolvedEntry: null, minVersion: '0.4.1' })
+    expect(await preflightLauncher(h.state, 10_000, isolatedPath())).toBe('0.7.0')
   })
 
   /**
-   * The two generated scripts share eight helpers, and only the comparator's body was
-   * byte-identical — so it is now one interpolated fragment rather than two copies that
-   * could drift. The drift would be invisible: each script is rewritten on every plugin
-   * start, and nothing compared them. This asserts both interpolate the same text.
+   * Drift between the two generated scripts would be invisible: each is rewritten on every
+   * plugin start.
    */
   it('gives both generated scripts the same version comparator', () => {
     const grab = (source: string): string => {

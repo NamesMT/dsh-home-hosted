@@ -145,11 +145,8 @@ export async function resolveNodeInterpreter(deps: NodeInterpreterDeps = {}): Pr
 /**
  * Whether this launch runs a JS file, and so needs a real node as its program.
  *
- * The interface's own definition is the fact: `args` are "args that must precede the command,
- * e.g. the CLI entry path", so a launch carrying any names a script for the program to run,
- * and a shim or executable carries none. That is the same rule `resolveShimmedCli` writes, and
- * taking it from the contract rather than from the file extension keeps a `source`-agnostic
- * caller correct. `cliEntry` is the secondary evidence, for a launch built elsewhere.
+ * `args` precede the command, so a launch carrying any names a script for the program to run; a
+ * shim or executable carries none. `cliEntry` is the secondary evidence.
  */
 export function launchRunsScript(launch: Pick<CliLaunch, 'args' | 'cliEntry'> | null): boolean {
   if (launch === null)
@@ -160,10 +157,8 @@ export function launchRunsScript(launch: Pick<CliLaunch, 'args' | 'cliEntry'> | 
 /**
  * What to do about a program that might be a Windows command shim.
  *
- * Three outcomes, deliberately distinct. Collapsing them into one `null` is how this went
- * wrong once already: "not a shim, use it directly" and "a shim that must not be run" look
- * the same to a `??` chain, and the fallthrough hands back the bare `.cmd` — the exact
- * blocker. `refused` must never fall through to anything.
+ * Three outcomes, never collapsed into one `null`: "not a shim, use it directly" and "a shim that
+ * must not be run" would look the same, and the fallthrough would spawn the bare `.cmd`.
  */
 export type CmdShimPlan =
   /** Run this argv; `argv[0]` is `cmd.exe`. */
@@ -182,11 +177,10 @@ const CMD_METACHARACTER = /[&|<>^%]/
  * A `.cmd` is not an executable image, so `spawn` without a shell answers `EINVAL` — measured
  * with the bundled node 24.21.0: `spawnSync('…\\home-hosted.cmd', ['up'], {stdio:'pipe'})`
  * → `{"error":"EINVAL"}`, while `cmd.exe /d /c <shim> up` runs. An npm or pnpm **global**
- * install on Windows is exactly that `.cmd`, so every panel action silently failed there.
+ * install on Windows is exactly that `.cmd`.
  *
- * The form is `cmd /d /c <shim> <words>` **with the shim as its own argv word**. This is the one
- * copy of that rule: the version probe is a launch too, so it goes through {@link launchArgv}
- * rather than keeping a second implementation. The `/d /s /c "<line>"` single-line forms fail as soon
+ * The form is `cmd /d /c <shim> <words>` **with the shim as its own argv word**. The
+ * `/d /s /c "<line>"` single-line forms fail as soon
  * as the path contains a space (`…\Program Files (x86)\…`), while this form handles spaces,
  * parentheses and `%`, because `run()` passes each word separately and `cmd.exe` does its own
  * quoting. A path carrying a cmd metacharacter is **refused** rather than quoted: guessing that

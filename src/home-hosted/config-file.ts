@@ -92,22 +92,7 @@ export function readConfig(home: string, workspace: string = DEFAULT_WORKSPACE):
   return { raw, exists: true, error: null }
 }
 
-/**
- * Write one workspace's entries back with home-hosted's own `meta` contract,
- * which records the release that wrote the file and the shape it wrote.
- *
- * A file that already declares a schema keeps it. One this write **creates** is stamped with
- * the pinned panel's own `CONFIG_SCHEMA`, because an absent schema does not mean "current":
- * every release reads it as the oldest shape, so 0.9.0 refuses to boot a file without a stamp
- * ("config schema 1 needs 1 migration"). Leaving it unstamped is what made a config this
- * plugin wrote before any panel ran unstartable. The number is read from the pinned release,
- * never hard-coded — a fixed `2` breaks again at the next bump, from the other side.
- *
- * A file that already exists **without** a stamp is refused rather than stamped: it may be a
- * pre-stamp config whose content still needs lifting, and stamping it would claim a migration
- * that never ran and lose what the step rewrites. `home-hosted migrate` is the only thing that
- * may lift a config, so the refusal names it.
- */
+/** Write one workspace's entries back, with home-hosted's own `meta` contract ({@link stampedMeta}). */
 export function writeConfig(home: string, raw: RawConfig, writtenBy = 'dsh-home-hosted', workspace: string = DEFAULT_WORKSPACE): void {
   refuseUnmigrated(home)
   const file = serversFile(home, workspace)
@@ -115,28 +100,6 @@ export function writeConfig(home: string, raw: RawConfig, writtenBy = 'dsh-home-
   writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
 }
 
-/**
- * One file's `meta` after this plugin wrote it, or a refusal when the file carries a shape the
- * pinned panel cannot boot.
- *
- * A **new** file is stamped with the pinned panel's own `CONFIG_SCHEMA`, because an absent stamp
- * reads as the oldest shape rather than the current one.
- *
- * An **existing** file has to already declare exactly that schema. Anything else is a config the
- * panel refuses to start — below it needs `home-hosted migrate`, above it was written by a newer
- * release — so writing on regardless would keep this plugin editing a panel that cannot boot while
- * reporting success. Measured on 0.9.2: a schema-1 file answers "config schema 1 needs 1 migration"
- * and a schema-3 file "this release understands schema 2". Lifting or downgrading a config is the
- * panel's job, never this plugin's, so the refusal names the remedy for the direction it found.
- *
- * When the pinned release's own schema cannot be read, an existing stamp is left alone: this
- * plugin cannot judge it, and inventing a number would claim more than it knows.
- *
- * The stamp is read from the **file**, never from `existing`: a caller may hand in a fresh object
- * (an `upsertEntry({}, …)`), and judging by that would report a missing stamp for a file that
- * declares one — the refusal text then named the wrong problem, and a write could overwrite a shape
- * it never looked at. `existing` only carries `writtenBy` and any key the file does not have.
- */
 /**
  * Why the panel would refuse to boot a file stamped `meta`, or null when it would accept it.
  *
@@ -168,6 +131,18 @@ export function schemaRefusal(meta: unknown, where: string, creating: boolean): 
     : `${where} is on config schema ${declared}, written by a newer home-hosted than this plugin's ${pinned}; update home-hosted, or pin this plugin to the release that wrote it`
 }
 
+/**
+ * One file's `meta` after this plugin wrote it, or a refusal when the file carries a shape the
+ * pinned panel cannot boot.
+ *
+ * A **new** file is stamped with the pinned panel's own `CONFIG_SCHEMA`: an absent stamp reads as
+ * the oldest shape, which the panel refuses to boot. An **existing** file has to declare exactly
+ * that schema already; lifting or downgrading a config is the panel's job, so an unstamped one is
+ * refused too rather than claimed as migrated.
+ *
+ * The file's own stamp is read as well as `existing`, because a caller may hand in a fresh object
+ * (an `upsertEntry({}, …)`) that carries none.
+ */
 function stampedMeta(existing: unknown, writtenBy: string, where: string, file: string): Record<string, unknown> {
   const onDisk = fs.existsSync(file) ? readJson<Record<string, unknown>>(file) : null
   const diskMeta = isRecord(onDisk) && isRecord(onDisk.meta) ? onDisk.meta : {}
@@ -224,10 +199,6 @@ export function setControl(home: string, patch: Record<string, unknown>, written
   const read = readGlobalSettings(home)
   if (read.error !== null)
     throw new ConfigLayoutError(read.error)
-  // Through the same merge the panel's own `updateControl` uses, so a caller that
-  // patches `auth` or `tls` does not reset the group's siblings. Today's only
-  // caller writes `{ port }`, which merges the same either way — but an exported
-  // helper should not be the one place a nested patch means something else.
   writeGlobalSettings(home, patchControl(read.raw ?? {}, patch), writtenBy)
 }
 
@@ -255,29 +226,14 @@ export function upsertEntry(raw: RawConfig, entry: ServerEntry): RawConfig {
 /**
  * Nested groups a patch **merges into** rather than replaces.
  *
- * The same three the panel's own `SERVER_MERGE_KEYS` names
- * (`src/config/patch.ts`), and they are not a detail: `servers.update` reaches
- * the config file whenever the panel is not answering or the token is refused,
- * so a file write that replaced `restart` would silently drop every sibling key
- * a partial patch never mentioned. `{ restart: { maxRetries: 1 } }` through the
- * API keeps `baseDelayMs`, `factor` and the rest; through the file it used to
- * wipe them, and the entry fell back to the panel's defaults.
+ * A copy of the panel's own `SERVER_MERGE_KEYS` (`src/config/patch.ts`). A group missing here is
+ * *replaced* by a partial patch, silently dropping every sibling key it did not mention, so
+ * `test/config-file` compares both sets with the pinned dependency's.
  */
 export const SERVER_MERGE_KEYS = new Set(['restart', 'health', 'stop'])
 
-/**
- * The control-block groups the panel merges (`CONTROL_MERGE_KEYS`).
- *
- * Both sets are **copies** of the panel's own, and `test/config-file` reads the
- * panel's from the pinned dependency and fails if they diverge. That guard exists
- * because the failure is silent and destructive: a group this list omits is
- * *replaced* by a partial patch, so a `{ resources: { maxRssBytes: 1 } }` written
- * through the file drops every sibling key — measured, not assumed. Upstream adding
- * a fourth server group would otherwise regress exactly the bug the comment above
- * describes having fixed, and nothing would say so.
- */
+/** The control-block groups the panel merges; a guarded copy of its `CONTROL_MERGE_KEYS`. */
 export const CONTROL_MERGE_KEYS = new Set(['auth', 'tls'])
-
 
 /**
  * Merge one nested group recursively — `health.http` is a group of its own.
@@ -308,12 +264,8 @@ function mergeGroup(target: Record<string, unknown>, patch: Record<string, unkno
 /**
  * The refusal a patch that sets one of `mergeKeys` to `null` gets, or null when it is safe.
  *
- * One rule, both write paths: the panel's patch schema declares these groups `.optional()`
- * but not nullable, so its API answers 400. Writing the `null` through instead produced a
- * config the panel then *refused to boot from* (`servers[0] ("a"): restart must be an object
- * (was null)`) — a file this plugin wrote, that this plugin's own panel cannot start on.
- * `src/service.ts` refuses with `INVALID_PATCH` before choosing a path, so the answering API
- * and the fallback file give the same answer; both read the message from here.
+ * The panel's API answers 400 to one, and a config file carrying it does not boot. `service.ts`
+ * asks this before choosing a path, so the API and the file give the same answer.
  */
 export function nullGroupRefusal(patch: Record<string, unknown>, mergeKeys: Set<string>): string | null {
   for (const key of mergeKeys) {
@@ -326,13 +278,9 @@ export function nullGroupRefusal(patch: Record<string, unknown>, mergeKeys: Set<
 /**
  * Apply one patch onto a target, the way the panel's own `applyPatch` does.
  *
- * `undefined` is "not mentioned" and is skipped. `null` **removes** the key — at the top level
- * as well as inside a group, which is what the panel has meant since 0.7.18 (`fix(patch): an
- * explicit null cleared a key inside a group but not at the top level`) and what its API does
- * (`PATCH {port:null}` deletes `port` from the file). The nested branch here always deleted;
- * the top-level one wrote the `null` through, so one function meant two things and the panel
- * refused to boot the result — for `cwd` through `patchEntry`, and for `auth`/`tls` through
- * `patchControl`. `mergeKeys` names the groups that merge recursively instead of replacing.
+ * `undefined` is "not mentioned" and is skipped. `null` **removes** the key, at the top level as
+ * well as inside a group: a `null` written through stops the panel booting. `mergeKeys` names the
+ * groups that merge recursively instead of replacing.
  */
 function applyPatchFields(target: Record<string, unknown>, patch: Record<string, unknown>, mergeKeys: Set<string>): Record<string, unknown> {
   const next = { ...target }

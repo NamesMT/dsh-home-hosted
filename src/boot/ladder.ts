@@ -22,12 +22,13 @@ import type {
   BootSpec,
   BootStart,
 } from './types.js'
-import { errorMessage, failed, isInstalledState } from './common.js'
+import { failed, isInstalledState } from './common.js'
 import { createSystemdSystemProvider, createSystemdUserProvider } from './systemd.js'
 import { createLaunchdAgentProvider, createLaunchdDaemonProvider } from './launchd.js'
 import { createXdgAutostartProvider } from './xdg.js'
 import { createWindowsBootProvider, createWindowsRunProvider, createWindowsTaskProvider } from './windows.js'
 import { createContainerProvider, createUnsupportedProvider } from './fallback.js'
+import { errorMessage } from '../util/error.js'
 
 function platformKind(platform: NodeJS.Platform): BootStatus['platform'] {
   if (platform === 'linux' || platform === 'darwin' || platform === 'win32')

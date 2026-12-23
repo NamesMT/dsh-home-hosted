@@ -1,11 +1,8 @@
 /**
  * Finding — and, on request, freeing — whatever holds a TCP port.
  *
- * The case this exists for: the panel will not start because `control port 3999 is already in use
- * — another home-hosted, or something else on this port`. The panel knows the holding pid and says
- * so in its own log, but that line never reaches the plugin: `up` exits non-zero and the caller
- * sees only the sentence. Without this module the only advice the page could give was "find it
- * yourself", which on Desktop means a terminal the person may not have.
+ * For a panel that will not start because its control port is in use: `up` does not say who holds
+ * it, and a Desktop person may have no terminal to find out.
  *
  * **Discovery is per-platform, because there is no portable answer.**
  * - Windows: `Get-NetTCPConnection -LocalPort n -State Listen` owns the mapping, and
@@ -23,6 +20,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { run } from '../util/exec.js'
+import { pidAlive } from './runtime.js'
 
 /** What is listening on a port, as the OS reports it. */
 export interface PortHolder {
@@ -53,7 +51,6 @@ export interface PortControlDeps {
 }
 
 const LOOKUP_TIMEOUT_MS = 8000
-const KILL_TIMEOUT_MS = 8000
 /** How long the port has to read free after the kill, before we call it still held. */
 const FREE_POLL_MS = 200
 const FREE_POLL_ATTEMPTS = 15
@@ -70,21 +67,10 @@ function numberOrNull(text: string | null | undefined): number | null {
 async function execText(command: string, args: string[]): Promise<string | null> {
   try {
     const result = await run(command, args, { timeoutMs: LOOKUP_TIMEOUT_MS })
-    /**
-     * `run` reports a **missing binary** through `result.error`, not by throwing, so `stdout` is an
-     * empty string for a command that never ran. Returning that as success is what made a machine
-     * without `lsof` look like a machine with a free port: the lsof branch was taken, read an empty
-     * list, and the `/proc` fallback never ran. A command that did not run is `null`.
-     *
-     * A tool that exits non-zero on "nothing found" is normal (`lsof` does exactly that), which is
-     * why an exit code alone is not a failure here — only a spawn error is.
-     */
-    /**
-     * `error` is `string | null` and a **successful** run sets it to `null`, not `undefined` — so
-     * testing only for `undefined` marked every command as a failure and every lookup as "nothing
-     * is listening". Both `null` and `undefined` mean the command ran.
-     */
-    return result.error === null || result.error === undefined ? result.stdout : null
+    // `run` reports a missing binary through `error`, with an empty `stdout`: reading that as an
+    // answer would call the port free and skip the fallback. The exit code is no failure here,
+    // since `lsof` exits non-zero for "nothing found".
+    return result.error === null ? result.stdout : null
   }
   catch {
     return null
@@ -96,8 +82,7 @@ async function holdersWindows(port: number): Promise<PortLookup> {
   const script = [
     `$conns = @(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue)`,
     'if ($conns.Count -eq 0) { exit 0 }',
-    // pid|name|question-mark as a field separator, because a Windows path can hold any delimiter
-    // a comma or a pipe cannot appear in a *name*, and the command line is last so it may.
+    // `|` cannot appear in a process name; the command line may hold one, so it comes last.
     '$conns | ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; ',
     '  "PAIR|" + $_.OwningProcess + "|" + $(if ($p) { $p.ProcessName } else { "" }) + "|" + ',
     '  $(try { (Get-CimInstance Win32_Process -Filter ("ProcessId=" + $_.OwningProcess)).CommandLine } catch { "" }) }',
@@ -141,15 +126,9 @@ async function holdersWindows(port: number): Promise<PortLookup> {
 /**
  * Parse `lsof -Fpc` output: one field per line, `p<pid>` then `c<command>`.
  *
- * The two are **not** reliably paired per block across implementations, and the macOS platform
- * gate caught exactly that: lsof repeats the pair once per matching file descriptor, and a block
- * can carry a `p` with no `c` at all when the command cannot be read. A parser that cleared the
- * pid after each `c` therefore dropped every holder on macOS, where a listening socket bound to
- * both an IPv4 and an IPv6 address produces two matches. Linux never showed it: `lsof` is often
- * absent there, so the `/proc` fallback answered instead.
- *
- * So a `p` starts a record and a later `c` fills in **that** record; nothing is cleared until the
- * next `p` arrives.
+ * The two are **not** reliably paired: macOS repeats the pair per matching file descriptor (one
+ * listener on both IPv4 and IPv6 is two), and a `p` has no `c` when the command cannot be read.
+ * So a `p` starts a record, and a later `c` fills in that record until the next `p` arrives.
  */
 export function parseLsofFields(out: string): PortHolder[] {
   const holders: PortHolder[] = []
@@ -263,18 +242,6 @@ export async function portBusy(port: number): Promise<boolean> {
   return (await portHolders(port)).holders.length > 0
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    // Signal 0 asks "does this process exist" without touching it.
-    process.kill(pid, 0)
-    return true
-  }
-  catch (error) {
-    // EPERM means it exists and is not ours to signal.
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 async function terminate(pid: number): Promise<void> {
   if (process.platform === 'win32')
     await execText('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Stop-Process -Id ${pid} -Force -ErrorAction SilentlyContinue`])
@@ -323,9 +290,9 @@ export async function claimPort(deps: PortControlDeps): Promise<{ ok: boolean, d
     await terminate(holder.pid)
     // Give it a moment to exit before escalating; a service that closes its socket cleanly on
     // SIGTERM should never be force-killed.
-    for (let attempt = 0; attempt < 10 && isAlive(holder.pid); attempt++)
+    for (let attempt = 0; attempt < 10 && pidAlive(holder.pid); attempt++)
       await sleep(FREE_POLL_MS)
-    if (isAlive(holder.pid))
+    if (pidAlive(holder.pid))
       await forceKill(holder.pid)
     stopped.push(holder.pid)
   }

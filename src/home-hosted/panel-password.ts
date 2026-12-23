@@ -1,24 +1,15 @@
 /**
  * Resetting a locked-out person's way into the panel, without the API.
  *
- * A person can be locked out of their own panel with no session to change anything — the
- * first-run secret's text gone after a restore, a secret forgotten, a legacy home whose shared
- * `hh` is meant to be replaced. The panel's answer is its own CLI, but telling a Desktop user to
- * run a command is not an answer: the panel is started by this plugin, on this machine, and
- * there is no terminal in front of them.
+ * A person can be locked out of their own panel (a forgotten secret, a restore that lost its text)
+ * with no terminal in front of them, so the plugin runs the panel's own `account reset <id>`. The
+ * secret goes through `HHOSTED_SECRET`, never argv, which is visible in a process list.
  *
- * So the plugin runs it. home-hosted 0.20.0 replaced `set-password` (which read
- * `HHOSTED_PASSWORD`) with `account reset [id]` / `account secret <id>`, both of which take a
- * non-interactive secret from `HHOSTED_SECRET`. The secret goes through the environment, never
- * argv: argv is visible in a process list.
+ * ## The id is always passed
  *
- * ## The id is always passed, and this is the trap the old code did not have
- *
- * `account reset` with **no id** picks `recoveryTarget`: the highest-ranked account holding
- * `admin`, where an enabled, all-workspaces account ranks first. This plugin's own API token is
- * exactly that shape — enabled, `admin`, every workspace — so a bare `account reset` would reset
- * *the plugin's own credential* instead of the person's account, silently locking the plugin out
- * of the panel it manages while reporting success. Every call here names the account explicitly.
+ * `account reset` with **no id** picks the highest-ranked `admin` account, which can be the one an
+ * earlier release of this plugin minted: it would lock the plugin out of its panel while reporting
+ * success. Every call here names the account explicitly.
  *
  * ## Which account
  *
@@ -78,40 +69,18 @@ export function generatePassword(source: Buffer = randomBytes(SECRET_LENGTH)): s
  */
 export function defaultAccountId(home: string, programIds: readonly string[]): string {
   const secrets = readJson<{ accounts?: unknown }>(secretsFile(home))
-  const accounts = (Array.isArray(secrets?.accounts) ? secrets.accounts : [])
-    .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
-  const usable = (entry: Record<string, unknown>): entry is Record<string, unknown> & { id: string } =>
-    typeof entry.id === 'string' && entry.id.length > 0 && !programIds.includes(entry.id)
+  const people = (Array.isArray(secrets?.accounts) ? secrets.accounts : [])
+    .filter((entry): entry is Record<string, unknown> & { id: string } =>
+      typeof entry === 'object' && entry !== null
+      && typeof entry.id === 'string' && entry.id.length > 0 && !programIds.includes(entry.id))
 
-  // The boot-generated credential first: it is the one a person loses the text of.
-  const flagged = accounts.find(entry => entry.isDefault === true && usable(entry))
-  if (flagged !== undefined && typeof flagged.id === 'string')
-    return flagged.id
-
-  /**
-   * Otherwise an account that already exists and can operate the panel.
-   *
-   * `account reset` **creates** the account it is given when it does not exist (measured on
-   * 0.20.2), so falling back to the literal `default` on a home whose accounts were all created by
-   * hand would add a second, empty `default` account and report success while the person stayed
-   * locked out of the account they actually wanted. Only a home with no account of its own is
-   * allowed to name one that may not exist yet — and there `default` is exactly what the panel
-   * migrates a pre-0.15 `password` record into.
-   *
-   * A program's account is excluded by `usable`, so it can never be the choice.
-   */
-  const candidates = accounts.filter(usable)
-  const enabledAdmin = candidates.find(entry => entry.enabled === true && Array.isArray(entry.scopes) && entry.scopes.includes('admin'))
-  if (enabledAdmin !== undefined && typeof enabledAdmin.id === 'string')
-    return enabledAdmin.id
-  const enabled = candidates.find(entry => entry.enabled === true)
-  if (enabled !== undefined && typeof enabled.id === 'string')
-    return enabled.id
-  const anyAccount = candidates[0]
-  if (anyAccount !== undefined && typeof anyAccount.id === 'string')
-    return anyAccount.id
-
-  return DEFAULT_ACCOUNT_ID
+  // An existing account before the literal `default`: `account reset` **creates** the account it is
+  // given when there is none, and would report success while the person stayed locked out.
+  const chosen = people.find(entry => entry.isDefault === true)
+    ?? people.find(entry => entry.enabled === true && Array.isArray(entry.scopes) && entry.scopes.includes('admin'))
+    ?? people.find(entry => entry.enabled === true)
+    ?? people[0]
+  return chosen?.id ?? DEFAULT_ACCOUNT_ID
 }
 
 export interface ResetPasswordOptions {

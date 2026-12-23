@@ -211,10 +211,8 @@ function pathRejectionNote(rejected: readonly PathRejection[]): string | null {
  * The probe *is* a launch, so it obeys the same rule as the boot entry, the panel's own start
  * and the generated helpers: a script entry needs a real node, and under Desktop
  * `process.execPath` is the Electron binary. Measured on Windows: the Electron executable with a
- * script argument and no `ELECTRON_RUN_AS_NODE` exits 0 printing nothing, because it answers
- * `--version` itself rather than running the script — so probing with `launch.program` made every
- * legitimate script override (including the pinned dependency's own `.mjs`) unidentifiable and
- * refused. `launchArgv` is the one place that decides how a launch runs, so the probe uses it too.
+ * script argument and no `ELECTRON_RUN_AS_NODE` exits 0 printing nothing, so probing with
+ * `launch.program` would refuse every script override.
  */
 async function defaultReadVersion(launch: CliLaunch, timeoutMs: number, source?: NodeInterpreterSource): Promise<string | null> {
   const argv = await launchArgv(launch, ['--version'], source)
@@ -227,6 +225,8 @@ async function defaultReadVersion(launch: CliLaunch, timeoutMs: number, source?:
   return parseVersion(result.stdout) ?? parseVersion(result.stderr)
 }
 
+const launchPath = (launch: CliLaunch): string => launch.cliEntry ?? launch.shimPath ?? launch.program
+
 export async function resolveCli(options: ResolveCliOptions = {}): Promise<CliResolution> {
   const timeoutMs = options.timeoutMs ?? 5000
   const prefer = options.prefer ?? 'pinned'
@@ -237,11 +237,8 @@ export async function resolveCli(options: ResolveCliOptions = {}): Promise<CliRe
   //    instruction that cannot be carried out is reported, never silently
   //    replaced by a copy the operator did not ask for.
   //
-  //    "Carried out" means the target identifies itself: a value that cannot name
-  //    its own version is not this plugin's CLI, whatever the operator pointed at
-  //    (an `hh.exe` is the reported case). Two ways to be unusable, kept apart in the
-  //    detail because the remedy differs — a path that is not there, and a program
-  //    that runs but does not answer as home-hosted.
+  //    The target has to identify itself: a program that cannot name its own version
+  //    is not this plugin's CLI (`hh.exe` may be the Windows help viewer).
   const override = options.override?.trim()
   let unusableOverride: { reason: 'missing' | 'not-identified', path: string } | null = null
   if (override !== undefined && override.length > 0) {
@@ -251,10 +248,8 @@ export async function resolveCli(options: ResolveCliOptions = {}): Promise<CliRe
     }
     else {
       const version = await readVersion(launch)
-      // No version is not "unknown but trust it": it is the same proof the PATH loop
-      // demands, and accepting it here reproduced the defect through `homeHostedCommand`.
       if (version === null) {
-        unusableOverride = { reason: 'not-identified', path: launch.cliEntry ?? launch.shimPath ?? launch.program }
+        unusableOverride = { reason: 'not-identified', path: launchPath(launch) }
       }
       else {
         const supported = compareVersions(version, MIN_SUPPORTED_VERSION) >= 0
@@ -262,7 +257,7 @@ export async function resolveCli(options: ResolveCliOptions = {}): Promise<CliRe
           launch,
           status: {
             source: 'config',
-            path: launch.cliEntry ?? launch.shimPath ?? launch.program,
+            path: launchPath(launch),
             version,
             expectedRange: EXPECTED_RANGE,
             supported,
@@ -298,8 +293,7 @@ export async function resolveCli(options: ResolveCliOptions = {}): Promise<CliRe
    * A hit on PATH is a *candidate*, never an install: it must prove it is home-hosted by answering
    * `--version` with a parseable version. `hh` is the reason — it is a legitimate alias of the CLI,
    * and on Windows `where hh` answers `C:\Windows\hh.exe`, the HTML Help viewer, which exits
-   * non-zero and prints nothing. A null version there used to read as "supported" and could become
-   * a boot entry that starts the help viewer.
+   * non-zero and prints nothing.
    *
    * Several hits are tried in the order the OS gives them, each skipped first when it sits in the
    * Windows system directory, which a package manager never installs into and which may flash a
@@ -327,11 +321,11 @@ export async function resolveCli(options: ResolveCliOptions = {}): Promise<CliRe
       }
       const version = await readVersion(launch)
       if (version === null) {
-        rejected.push({ path: launch.cliEntry ?? launch.shimPath ?? launch.program, reason: 'not-identified' })
+        rejected.push({ path: launchPath(launch), reason: 'not-identified' })
         continue
       }
       global = {
-        candidate: { source: 'path', path: launch.cliEntry ?? launch.shimPath ?? launch.program, version },
+        candidate: { source: 'path', path: launchPath(launch), version },
         launch,
       }
       break
@@ -383,16 +377,8 @@ export async function resolveCli(options: ResolveCliOptions = {}): Promise<CliRe
   }
 
   const version = chosen.candidate.version
-  /**
-   * A null version here is a deliberate, narrow allowance, not the old bug.
-   *
-   * `source: 'path'` can no longer be null — the loop above rejects any PATH hit that does not
-   * identify — and `source: 'config'` is the same rule since the override refuses one too. What
-   * remains is the **pinned dependency**, whose version comes from its own `package.json`: a
-   * manifest that declares none is still the copy this plugin shipped and was tested against, so
-   * it is accepted and shown as "unknown version". It is reported by `detail`, never presented as
-   * a version that was checked.
-   */
+  // Only the pinned dependency can lack a version here (its `package.json` declares none). It is
+  // still the copy this plugin shipped, so it is accepted and shown as "unknown version".
   const pinned = chosen.candidate.source === 'dependency'
   const supported = version === null ? pinned : compareVersions(version, MIN_SUPPORTED_VERSION) >= 0
   return {

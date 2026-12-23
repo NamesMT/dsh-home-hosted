@@ -8,6 +8,7 @@
  */
 import type { FreePortResult, ServerEntry, ServerEntryPatch, ServerEntryView } from '../shared/contracts.js'
 import { isRecord } from '../shared/contracts.js'
+import { errorMessage } from '../util/error.js'
 
 /**
  * What `GET /api/servers*` answers with: a live *view*, which nests the entry
@@ -21,10 +22,7 @@ interface ApiServerView extends Omit<ServerEntryView, 'workspace'> {
  * What `POST` and `PATCH /api/servers/:id` answer with: the stored entry itself,
  * flat — no `config` wrapper, no `workspaceId`, no live status.
  *
- * The two shapes are not one shape with a missing field; they are different
- * objects, and treating a flat config as a view yields `config: undefined` and a
- * status that never existed. `create`/`update` therefore build the view
- * themselves from the echoed entry.
+ * Treating it as a view yields `config: undefined`, so `written` builds the view from it.
  */
 type ApiServerConfig = ServerEntry & { workspaceId?: string }
 
@@ -70,11 +68,6 @@ export class PanelClient {
   }
 
   /**
-   * A server path for one workspace. Server ids are only unique inside a
-   * workspace, so `?workspace=` is what selects which one is meant; omitting it
-   * on a panel that predates workspaces changes nothing.
-   */
-  /**
    * The panel names a server's workspace `workspaceId`; the plugin's view calls it
    * `workspace`. One mapping, so a caller never has to know both spellings.
    */
@@ -84,16 +77,10 @@ export class PanelClient {
   }
 
   /**
-   * A `POST`/`PATCH` answer.
+   * A `POST`/`PATCH` answer: a view when it carries a `config` object, else the flat entry.
    *
-   * The real panel answers the stored entry *flat* here — no `config` wrapper, no
-   * `workspaceId`, no live status — while `GET` answers a view. Both are accepted:
-   * a body that already carries a `config` object is a view, and anything else is
-   * the entry itself. Reading a flat entry as a view is what made `created.config`
-   * `undefined`, so the shape is decided here rather than assumed.
-   *
-   * A flat entry carries no live status, so it is reported as `unknown`: the panel
-   * has not said. Callers that need one re-read the list.
+   * A flat entry has no live status, so it is reported as `unknown`; a caller that needs one
+   * re-reads the list.
    */
   private written(raw: ApiServerView | ApiServerConfig, workspace?: string | null): ServerEntryView {
     const record = raw as Record<string, unknown>
@@ -111,6 +98,7 @@ export class PanelClient {
     }
   }
 
+  /** A path for one workspace: server ids are only unique inside one. */
   private ws(path: string, workspace?: string | null): string {
     const id = workspace ?? this.workspace
     if (id === null || id === undefined || id.length === 0)
@@ -137,7 +125,7 @@ export class PanelClient {
     }
     catch (error) {
       throw new PanelError(
-        error instanceof Error ? error.message : String(error),
+        errorMessage(error),
         'PANEL_UNREACHABLE',
       )
     }
@@ -204,16 +192,8 @@ export class PanelClient {
     await this.request('DELETE', this.ws(`/api/servers/${encodeURIComponent(id)}`, workspace))
   }
 
-  async startServer(id: string, workspace?: string): Promise<void> {
-    await this.request('POST', this.ws(`/api/servers/${encodeURIComponent(id)}/start`, workspace))
-  }
-
-  async stopServer(id: string, workspace?: string): Promise<void> {
-    await this.request('POST', this.ws(`/api/servers/${encodeURIComponent(id)}/stop`, workspace))
-  }
-
-  async restartServer(id: string, workspace?: string): Promise<void> {
-    await this.request('POST', this.ws(`/api/servers/${encodeURIComponent(id)}/restart`, workspace))
+  async lifecycle(id: string, action: 'start' | 'stop' | 'restart', workspace?: string): Promise<void> {
+    await this.request('POST', this.ws(`/api/servers/${encodeURIComponent(id)}/${action}`, workspace))
   }
 
   /** The workspaces this panel serves, as its registry reports them. */
@@ -227,12 +207,7 @@ export class PanelClient {
     return await this.request<{ control?: Record<string, unknown> }>('GET', '/api/settings')
   }
 
-  /**
-   * Re-list the port's listeners and stop what is not the panel's own tree.
-   *
-   * The page reads `free`, `port` and `skipped`; `stopped` is what the panel
-   * answers today. Declared as the shared contract so both halves agree on it.
-   */
+  /** Re-list the port's listeners and stop what is not the panel's own tree. */
   async freePort(id: string, workspace?: string): Promise<FreePortResult> {
     return await this.request<FreePortResult>('POST', this.ws(`/api/servers/${encodeURIComponent(id)}/free-port`, workspace))
   }

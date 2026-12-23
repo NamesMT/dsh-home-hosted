@@ -2,15 +2,11 @@
  * The config schema the pinned panel reads and writes.
  *
  * This plugin writes workspace config files directly whenever the panel does not answer, and a
- * file it **creates** has to carry a `meta.schema` stamp. Getting that number wrong is not
- * cosmetic: the panel refuses to boot a file stamped above what it understands, and — since
- * home-hosted 0.9.0 — also one carrying no stamp at all ("config schema 1 needs 1 migration"),
- * because an absent stamp reads as the *oldest* shape.
+ * file it **creates** has to carry a `meta.schema` stamp. The panel refuses to boot a file stamped
+ * above what it understands, and one with no stamp, which reads as the *oldest* shape.
  *
- * Read from the pinned release's own shipped source rather than hand-copied, for the reason a
- * copied constant is always wrong eventually: 0.8.0 and 0.9.0 both call it `CONFIG_SCHEMA`, and
- * only one of them means 2. This is a **read**, not a reimplementation — nothing here lifts a
- * config, which stays the panel's own `migrate`.
+ * The number is read from the pinned release's own shipped source, since a copied constant goes
+ * stale at the next bump. Nothing here lifts a config: that stays the panel's own `migrate`.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -62,15 +58,9 @@ export function readConfigSchemaFrom(manifestPath: string | null): number | null
 /**
  * Every sourcemap the pinned release publishes, `dist/cli.js.map` first.
  *
- * **Not one hard-coded path.** home-hosted 0.13.0 code-splits its CLI, so `CONFIG_SCHEMA` moved
- * out of `dist/cli.js.map` into `dist/chunks/parse-<hash>.js.map` — and the hash is not knowable
- * in advance. A fixed path therefore returned null, which this module treats as "unknown" and
- * refuses to stamp on, so every config file the plugin creates would have been written without a
- * stamp: the panel reads that as the *oldest* schema and refuses to boot it. Silent, and the
- * wrong direction to fail in.
- *
- * The entry bundle is read first so a chunk cannot win by directory order, and the caller stops
- * at the first declaration, so one answer is returned exactly as before.
+ * Not one hard-coded path: the CLI is code-split, so `CONFIG_SCHEMA` lives in
+ * `dist/chunks/parse-<hash>.js.map`, and a missed read would leave created files unstamped. The
+ * entry bundle comes first so a chunk cannot win by directory order.
  */
 function publishedSourcemaps(packageRoot: string): string[] {
   const dist = path.join(packageRoot, 'dist')

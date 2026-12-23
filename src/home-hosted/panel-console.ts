@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { errorMessage } from '../util/error.js'
 import { hhDir } from './layout.js'
 
 /** Where a panel under `home` writes its console. */
@@ -67,11 +68,8 @@ export function readPanelConsole(home: string, options: { lines?: number } = {})
 /**
  * The two files' lines as concatenating them would join them.
  *
- * `.1`'s last line is unterminated whenever the panel was killed mid-write, and
- * concatenating the files makes that line and the current file's first line **one**
- * line. Joining the arrays instead keeps them apart and invents a line break the log
- * never had — measured against the real panel's own `logs`, which joins the text and
- * returns `rot2-partiallive1` where the array join returned two lines.
+ * `.1`'s last line is unterminated whenever the panel was killed mid-write, and it and the current
+ * file's first line are then **one** line, as the panel's own `logs` shows it.
  */
 function joinRotation(rotated: ReadResult, current: string[]): string[] {
   if (!rotated.unterminated || rotated.lines.length === 0 || current.length === 0)
@@ -93,37 +91,21 @@ function readWhole(file: string): ReadResult {
   if (!fs.existsSync(file))
     return { lines: [], newlines: 0, unterminated: false, error: null }
   try {
-    // Read the bytes, count the separators on them, and decode once — the same order the block
-    // reader uses, so the two agree on the count and neither can split a character.
     const bytes = fs.readFileSync(file)
     const text = bytes.toString('utf8')
     return { lines: splitLines(text), newlines: countNewlines(bytes), unterminated: text.length > 0 && !text.endsWith('\n'), error: null }
   }
   catch (error) {
-    return { lines: [], newlines: 0, unterminated: false, error: message(error) }
+    return { lines: [], newlines: 0, unterminated: false, error: errorMessage(error) }
   }
 }
 
-/**
- * One backward read's size, fixed.
- *
- * The comment here used to say it "grows only when a request needs more lines than it held",
- * which was never true of this constant — it is a `const`, assigned once, and read only inside
- * the loop's `Math.max`. What grows is the **loop**: it keeps taking another block backwards
- * until it has `limit + 1` separators or reaches byte 0, so a request for more lines than one
- * block holds still succeeds. Measured: a 3-line request over an 8 MB, three-newline console
- * returns 3 lines, having read back to the start.
- */
+/** One backward read's size; `readTail` takes as many blocks as the request needs. */
 const TAIL_BLOCK_BYTES = 64 * 1024
 
-/** Line separators in one block, counted in place rather than by splitting it. */
 /**
- * `0x0A` bytes in a block.
- *
- * Counted on the bytes, not on decoded text: a newline cannot occur inside a multi-byte UTF-8
- * sequence, so the answer is identical — and it lets the caller count a block **without**
- * decoding it, which is what keeps a character split across two blocks from being decoded as
- * two replacement characters.
+ * `0x0A` bytes in a block. A newline cannot occur inside a multi-byte UTF-8 sequence, so a block
+ * can be counted without decoding it, which could split a character at its edge.
  */
 function countNewlines(block: Uint8Array): number {
   let count = 0
@@ -137,18 +119,8 @@ function countNewlines(block: Uint8Array): number {
 /**
  * The last `limit` lines, read backwards from the end of the file.
  *
- * The window **grows** rather than being sized once from `limit`: a line's length is
- * unbounded — a stack trace, a JSON dump or a verbose error is one line and can be
- * kilobytes — so "one block per requested line" silently returns fewer lines than
- * asked for. Measured against the previous implementation, on 500 lines of ~2 KB,
- * `lines: 100` returned 50.
- *
- * The loop stops as soon as `limit` complete lines are present or the file start is
- * reached, so a bounded request never reads an unbounded file. Home-hosted's own
- * `readTail` (`src/helpers/daemon-log.ts`) grows for the same reason.
- *
- * `lines <= 0` means the whole log: `readWhole` handles that, and this is only
- * reached with a positive limit.
+ * The window grows until `limit` complete lines are present or the file start is reached, because
+ * a line's length is unbounded. `limit` is positive here; `readWhole` serves the whole log.
  */
 function readTail(file: string, limit: number): ReadResult {
   if (!fs.existsSync(file))
@@ -158,7 +130,7 @@ function readTail(file: string, limit: number): ReadResult {
     fd = fs.openSync(file, 'r')
   }
   catch (error) {
-    return { lines: [], newlines: 0, unterminated: false, error: message(error) }
+    return { lines: [], newlines: 0, unterminated: false, error: errorMessage(error) }
   }
   try {
     const stat = fs.fstatSync(fd)
@@ -169,10 +141,6 @@ function readTail(file: string, limit: number): ReadResult {
       return { lines: [], newlines: 0, unterminated: false, error: null }
 
     let end = size
-    let text = ''
-    // Counted as blocks arrive rather than re-splitting the whole accumulated string on
-    // every pass: that made the loop quadratic in the number of blocks, and a capped
-    // request on a 96 MB console spent most of its time in the condition.
     let newlines = 0
     const blocks: Buffer[] = []
     // `limit + 1` separators, because a file's own trailing newline terminates no line.
@@ -181,21 +149,13 @@ function readTail(file: string, limit: number): ReadResult {
       const length = end - start
       const buffer = Buffer.alloc(length)
       fs.readSync(fd, buffer, 0, length, start)
-      // Counted on the **bytes**: `0x0A` cannot occur inside a multi-byte sequence, so this is
-      // the same number as counting the decoded text — and it avoids a decode per block.
       newlines += countNewlines(buffer)
       blocks.unshift(buffer)
       end = start
     }
 
-    // Decoded **once**, over the assembled bytes. Decoding each block on its own split any
-    // multi-byte character that straddled a boundary into two replacement characters — a
-    // non-ASCII log line became corrupt exactly at every 64 KiB mark. The comment above used to
-    // say a boundary "can land mid-line", which is true and was the only case considered;
-    // mid-character is the other one, and it is silent because `toString` substitutes U+FFFD
-    // rather than throwing. Concatenating costs nothing extra here: the loop already kept the
-    // whole window as a string.
-    text = Buffer.concat(blocks).toString('utf8')
+    // Decoded once, over the assembled bytes: a block boundary can split a character.
+    const text = Buffer.concat(blocks).toString('utf8')
 
     // A block boundary can land mid-line; the loop only exits once `limit + 1`
     // separators are present, so at least `limit` complete lines follow the
@@ -203,7 +163,7 @@ function readTail(file: string, limit: number): ReadResult {
     return { lines: splitLines(text).slice(-limit), newlines, unterminated: false, error: null }
   }
   catch (error) {
-    return { lines: [], newlines: 0, unterminated: false, error: message(error) }
+    return { lines: [], newlines: 0, unterminated: false, error: errorMessage(error) }
   }
   finally {
     fs.closeSync(fd)
@@ -220,8 +180,4 @@ function splitLines(text: string): string[] {
   if (lines.length > 0 && lines[lines.length - 1] === '')
     lines.pop()
   return lines
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

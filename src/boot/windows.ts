@@ -26,7 +26,8 @@ import {
   xmlUnescape,
   vbscriptString,
 } from './escape.js'
-import { bootState, codeOf, errorMessage, existsOf, failed, inspectOwned, localAppData, problem, removeOwned, tempDir, validateSpec, writeOwned } from './common.js'
+import { bootState, codeOf, existsOf, failed, inspectOwned, localAppData, problem, removeOwned, tempDir, validateSpec, writeOwned } from './common.js'
+import { errorMessage } from '../util/error.js'
 
 export const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 export const MARKER_KEY = 'HKCU\\Software\\home-hosted'
@@ -168,11 +169,6 @@ export function hiddenLaunch(ctx: BootProviderContext, spec: BootSpec): HiddenLa
     return { spec, scriptPath: null }
   const scriptPath = hiddenLaunchPath(ctx, spec)
   return { spec: { ...spec, command: wscript, args: ['//B', '//nologo', scriptPath] }, scriptPath }
-}
-
-/** The windowless form of a spec; the spec itself when this machine has no `wscript.exe`. */
-export function windowlessSpec(ctx: BootProviderContext, spec: BootSpec): BootSpec {
-  return hiddenLaunch(ctx, spec).spec
 }
 
 interface RegValue {

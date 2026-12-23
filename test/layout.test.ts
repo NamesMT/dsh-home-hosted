@@ -15,10 +15,6 @@ import {
   secretsFile,
   serversFile,
   workspaceDir,
-  workspaceLogsDir,
-  workspaceSecretsFile,
-  workspaceSettingsFile,
-  workspaceStateDir,
   workspacesFile,
 } from '../src/home-hosted/layout.js'
 import { makeHhHome, makeLegacyHome } from './helpers/hh.js'
@@ -48,10 +44,6 @@ describe('the 0.7 layout', () => {
 
     expect(workspaceDir(root, 'alpha')).toBe(path.join(root, '.hh', 'alpha'))
     expect(serversFile(root, 'alpha')).toBe(path.join(root, '.hh', 'alpha', 'servers.config.json'))
-    expect(workspaceSettingsFile(root, 'alpha')).toBe(path.join(root, '.hh', 'alpha', 'settings.json'))
-    expect(workspaceSecretsFile(root, 'alpha')).toBe(path.join(root, '.hh', 'alpha', '.secrets.json'))
-    expect(workspaceLogsDir(root, 'alpha')).toBe(path.join(root, '.hh', 'alpha', '.logs'))
-    expect(workspaceStateDir(root, 'alpha')).toBe(path.join(root, '.hh', 'alpha', '.state'))
 
     expect(DEFAULT_WORKSPACE).toBe('default')
     expect(serversFile(root, DEFAULT_WORKSPACE)).not.toBe(serversFile(root, 'alpha'))

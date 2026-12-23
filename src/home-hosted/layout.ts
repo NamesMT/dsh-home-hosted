@@ -43,9 +43,7 @@ export function runFile(home: string): string {
 /**
  * The record the panel writes for an installed UI: name, version, repo, tag.
  *
- * Under `.hh`, with every other release's state — the panel owns it via `uiDir`
- * (`helpers/paths.ts`), and `UiService.directory` is `dataRoot/.ui` with `dataRoot` set to
- * `hhDir`. Reading `<root>/.ui` found nothing, so a custom UI reported as the stock one.
+ * The panel owns it (`uiDir` in its `helpers/paths.ts`), under `.hh` and not at the root.
  */
 export function installedUiRecordFile(home: string): string {
   return path.join(hhDir(home), '.ui', 'ui.json')
@@ -54,11 +52,8 @@ export function installedUiRecordFile(home: string): string {
 /**
  * One workspace's directory under the state root.
  *
- * The id is asserted here because this is the **single** place it becomes a path segment, and
- * that is what makes the two entry points agree: `callWorkspace` validates an id arriving over
- * the RPC, while a foreign panel's id arrives from a `workspaces.json` read off disk. Guarding
- * only the first left the second able to name `../../etc`. The panel's own schema is
- * `^[a-z0-9][a-z0-9_-]*$`, so nothing legitimate is refused.
+ * The id is asserted here because this is the **single** place it becomes a path segment: it may
+ * come over the RPC or from a `workspaces.json` read off disk, and neither may name `../../etc`.
  */
 export function workspaceDir(home: string, workspace: string): string {
   if (!isWorkspaceId(workspace))
@@ -70,22 +65,6 @@ export function serversFile(home: string, workspace: string): string {
   return path.join(workspaceDir(home, workspace), 'servers.config.json')
 }
 
-export function workspaceSettingsFile(home: string, workspace: string): string {
-  return path.join(workspaceDir(home, workspace), 'settings.json')
-}
-
-export function workspaceSecretsFile(home: string, workspace: string): string {
-  return path.join(workspaceDir(home, workspace), '.secrets.json')
-}
-
-export function workspaceLogsDir(home: string, workspace: string): string {
-  return path.join(workspaceDir(home, workspace), '.logs')
-}
-
-export function workspaceStateDir(home: string, workspace: string): string {
-  return path.join(workspaceDir(home, workspace), '.state')
-}
-
 export interface WorkspaceEntry {
   id: string
   label: string
@@ -95,7 +74,6 @@ export interface WorkspacesRead {
   workspaces: WorkspaceEntry[]
   error: string | null
 }
-
 
 /** The registry `.hh/workspaces.json` holds; an empty list is "not started yet". */
 export function readWorkspaces(home: string): WorkspacesRead {
@@ -121,10 +99,6 @@ export function readWorkspaces(home: string): WorkspacesRead {
   for (const entry of list) {
     if (!isRecord(entry) || typeof entry.id !== 'string' || entry.id.length === 0)
       return { workspaces: [], error: `${path.relative(home, file)} has an entry without an id` }
-    // An id becomes a **path segment** (`workspaceDir` joins it under `.hh/`), so it has to be
-    // the shape the panel itself writes — a registry is a file on disk, and one edited by hand
-    // or written by something else could otherwise name `../../etc` and send a later write
-    // outside the state root.
     if (!isWorkspaceId(entry.id))
       return { workspaces: [], error: `${path.relative(home, file)} has an id that is not a valid workspace id (${JSON.stringify(entry.id)})` }
     workspaces.push({ id: entry.id, label: typeof entry.label === 'string' && entry.label.length > 0 ? entry.label : entry.id })

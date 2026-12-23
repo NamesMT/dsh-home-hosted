@@ -4,9 +4,8 @@
  * These are the things a person toggles; the Cordis row config stays for
  * operator overrides only, so neither surface can silently overwrite the other.
  */
-import { APPROVAL_CLASSES, DEFAULT_SETTINGS, isOnPortConflict } from './shared/contracts.js'
 import type { ApprovalClass, EntryIntent, PluginSettings, SettingsPatch } from './shared/contracts.js'
-import { isBootMechanismName, isRecord, SETTINGS_VERSION } from './shared/contracts.js'
+import { APPROVAL_CLASSES, DEFAULT_SETTINGS, isBootMechanismName, isOnPortConflict, isRecord, SETTINGS_VERSION } from './shared/contracts.js'
 import { readJson, writeJsonAtomic } from './util/fsx.js'
 import { defaultIntent } from './home-hosted/entries.js'
 
@@ -59,44 +58,25 @@ function isBootMechanism(value: unknown): value is PluginSettings['autostart']['
   return value === 'auto' || isBootMechanismName(value)
 }
 
-/**
- * `lastAttempt` narrowed for the page: a record with the shape it can render.
- *
- * Delegates the "is it an object" half to the shared predicate rather than repeating it —
- * the name and the narrowed type are what this wrapper is for.
- */
-function isBootAttempt(value: unknown): value is NonNullable<PluginSettings['autostart']['lastAttempt']> {
-  return isRecord(value)
-}
-
-
 function normalize(raw: Partial<PluginSettings> | null, fallbackEntryId: string): PluginSettings {
   const entries = Array.isArray(raw?.entries)
     ? raw.entries.map(intent => normalizeIntent(intent, fallbackEntryId))
     : []
-  // `allow` meant "which of the tools exist", and every tool being listed was the *default*, not a
-  // decision. It cannot become `autoApprove` — that would read the old default as "run everything
-  // without asking", which is the opposite of what it said. A file carrying `allow` therefore gets
-  // an empty `autoApprove` and is asked about every change, which is the safe reading of a list the
-  // person never chose.
+  // An older file's `allow` listed which tools exist, every one by default. It must never become
+  // `autoApprove`, which would read that default as "run everything without asking".
   const declaredAuto = Array.isArray(raw?.agentTools?.autoApprove) ? raw.agentTools.autoApprove : null
   const autoApprove = declaredAuto === null
     ? [...DEFAULT_SETTINGS.agentTools.autoApprove]
     : [...new Set(declaredAuto.map(approvalClass).filter(value => value !== null))]
   const legacyFile = (typeof raw?.version === 'number' ? raw.version : 1) < PRE_MERGE_SETTINGS_VERSION
-  // Only a real attempt is kept. `lastAttempt?: BootAttempt` means *absent or an
-  // object*, and spreading anything else through broke that: a file (or an RPC patch)
-  // carrying an explicit `null` — which is what a cleared optional looks like once it
-  // has been written back — reached the page as `null`, and `bootAttemptView` reads
-  // `.ok` off it, so the Boot section crashed on render. A non-object is treated as
-  // "no attempt kept", which is what the field means.
+  // Absent or an object, never `null`: the page reads `.ok` off it.
   const attempt = raw?.autostart?.lastAttempt
   return {
     version: SETTINGS_VERSION,
     autostart: {
       enabled: raw?.autostart?.enabled === true,
       mechanism: isBootMechanism(raw?.autostart?.mechanism) ? raw.autostart.mechanism : 'auto',
-      ...(isBootAttempt(attempt) ? { lastAttempt: attempt } : {}),
+      ...(isRecord(attempt) ? { lastAttempt: attempt } : {}),
     },
     // A pre-0.2.0 file expressed management only by holding an intent for the
     // harness entry; the page's toggle needs the flag it never had.
@@ -116,12 +96,7 @@ function normalize(raw: Partial<PluginSettings> | null, fallbackEntryId: string)
     authNotice: raw?.authNotice === undefined ? DEFAULT_SETTINGS.authNotice : raw.authNotice === true,
     // Absent means on: a plugin that owns one panel should say so by default.
     instancesNotice: raw?.instancesNotice === undefined ? DEFAULT_SETTINGS.instancesNotice : raw.instancesNotice === true,
-    /**
-     * Absent means on, deliberately: an existing file predates this setting, and the
-     * behaviour it enables is what those installs already wanted — a panel they use
-     * through dsh, reachable without clicking Start. Only an explicit `false` turns it
-     * off, so a person who opts out keeps that choice across upgrades.
-     */
+    // Absent means on: only an explicit `false` opts out.
     autostartWithDsh: raw?.autostartWithDsh === undefined ? DEFAULT_SETTINGS.autostartWithDsh : raw.autostartWithDsh === true,
     uiStyle: raw?.uiStyle === 'compact' ? 'compact' : 'detailed',
     agentTools: {

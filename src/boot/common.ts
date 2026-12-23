@@ -10,10 +10,7 @@ import { readText, writeFileAtomic } from '../util/fsx.js'
 import type { BootState } from '../shared/contracts.js'
 import type { BootAccount, BootActionResult, BootProviderContext, BootRunResult, BootSpec, PasswdEntry } from './types.js'
 import { assertAbsolute, assertArg, assertEnvKey, assertLabel, assertMarker, assertUnitName, isUserName } from './escape.js'
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+import { errorMessage } from '../util/error.js'
 
 /** The checks every artifact builder runs on its spec before writing any of it. */
 export function validateSpec(spec: BootSpec): void {

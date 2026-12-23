@@ -97,6 +97,13 @@ function isEntry(file: string): boolean {
   return /\.[cm]?js$/.test(file) && fs.existsSync(file) && !fs.statSync(file).isDirectory()
 }
 
+/** The entry with the highest version, first-found when equal. */
+function newestEntry(entries: string[]): string | null {
+  return entries
+    .map(entry => ({ entry, version: versionOf(entry) ?? '0.0.0' }))
+    .sort((a, b) => compareVersions(b.version, a.version))[0]?.entry ?? null
+}
+
 /** The resolved target behind a shim or symlink; the path itself when that fails. */
 function realPath(file: string): string {
   try {
@@ -151,13 +158,8 @@ function launchedEntry(argv1: string): string | null {
 
 /** The best dsh entry installed under a harness home, flat or pnpm. */
 export function findDshEntry(dshHome: string): string | null {
-  const found: string[] = []
-  found.push(...dshCandidatesUnder(dshHome))
-  for (const name of readdirNames(path.join(dshHome, 'profiles')))
-    found.push(...dshCandidatesUnder(path.join(dshHome, 'profiles', name)))
-  const withVersion = found.map(entry => ({ entry, version: versionOf(entry) }))
-  withVersion.sort((a, b) => compareVersions(b.version ?? '0.0.0', a.version ?? '0.0.0'))
-  return withVersion[0]?.entry ?? null
+  const profiles = readdirNames(path.join(dshHome, 'profiles')).map(name => path.join(dshHome, 'profiles', name))
+  return newestEntry([dshHome, ...profiles].flatMap(root => dshCandidatesUnder(root)))
 }
 
 function readdirNames(dir: string): string[] {
@@ -190,11 +192,9 @@ export function projectDshEntry(dir: string, depth = 4): string | null {
     const shimmed = resolveShimmedCli(shim, process.execPath)
     if (shimmed?.cliEntry != null && isEntry(shimmed.cliEntry))
       return shimmed.cliEntry
-    const found = dshCandidatesUnder(current)
-      .map(entry => ({ entry, version: versionOf(entry) }))
-      .sort((a, b) => compareVersions(b.version ?? '0.0.0', a.version ?? '0.0.0'))
-    if (found[0] !== undefined)
-      return found[0].entry
+    const found = newestEntry(dshCandidatesUnder(current))
+    if (found !== null)
+      return found
     const parent = path.dirname(current)
     if (parent === current)
       break
@@ -328,18 +328,6 @@ function entryScript(config: { command?: string, args?: string[] }): string | nu
 }
 
 /**
- * Re-point an entry at the stable launcher for the pinned image.
- *
- * Qualifying shapes, and only these: the entry runs the script this pattern
- * pins (a local build recorded in an earlier release), reaches that script
- * through a package-manager shim, or names a bare `dsh`/`dsh.cmd` that a later
- * PATH lookup would answer with a different copy. An entry that runs a
- * *different* dsh is somebody's deliberate choice and is never touched.
- *
- * An entry this process was booted through is also left alone: repairing it
- * would point it at itself, since that is already the launcher.
- */
-/**
  * Whether a bare `dsh` in this project reaches the image we mean.
  *
  * home-hosted resolves a bare command through `<cwd>/node_modules/.bin` first
@@ -375,15 +363,8 @@ export function pinnedScriptFor(launch: DshLaunch | null, projectDir?: string | 
 /**
  * Whether a stored command is a bare name PATH decides, not a path we know.
  *
- * The two branches here used to apply **opposite case rules** — `stored === 'dsh'`
- * case-sensitive and the `.cmd`/`.exe` one `/i` — so each platform had one branch using the
- * other's rule. `.cmd` and `.exe` are Windows shim names and stay case-insensitive everywhere,
- * which is what the `/i` was for; the **plain** name is the one that has to follow the platform,
- * because `which` on POSIX and `where.exe` on Windows disagree about it: on Windows `DSH` is the
- * same command and the row went unrepaired, a false negative.
- *
- * A wrong answer is not cosmetic — `needsLauncherRepair` uses it to decide whether to resolve a
- * row at all, and `launcherRepair` uses it to decide which arguments are dropped.
+ * `.cmd` and `.exe` are Windows shim names, case-insensitive everywhere; the plain name follows
+ * the platform, since `DSH` is the same command on Windows only.
  */
 function isBareCommand(stored: string, platform: NodeJS.Platform = process.platform): boolean {
   if (/[/\\]/.test(stored))
@@ -454,6 +435,18 @@ function hasLegacyWebArgs(args: string[]): boolean {
   return generated && legacyWebArgs.every((arg, i) => args[args.length - legacyWebArgs.length + i] === arg)
 }
 
+/**
+ * Re-point an entry at the stable launcher for the pinned image.
+ *
+ * Qualifying shapes, and only these: the entry runs the script this pattern
+ * pins (a local build recorded in an earlier release), reaches that script
+ * through a package-manager shim, or names a bare `dsh`/`dsh.cmd` that a later
+ * PATH lookup would answer with a different copy. An entry that runs a
+ * *different* dsh is somebody's deliberate choice and is never touched.
+ *
+ * An entry this process was booted through is also left alone: repairing it
+ * would point it at itself, since that is already the launcher.
+ */
 export function launcherRepair(
   config: { command?: string, args?: string[] },
   launch: DshLaunch | null,
@@ -499,9 +492,6 @@ function repairExecutable(
     if (target !== launch.cliEntry && target !== pinned)
       return null
   }
-  // A bare stored command carries no script argument, so nothing is dropped: an
-  // absolute app argument (`--home /Users/x/.dsh`) has to survive. Any other
-  // shape loses its inlined script, wherever in the argv it sits.
   const rest = argsWithoutScript(config, storedBare, pinned)
   // A bare command is only local-first with the right cwd, so the row carries
   // the project it was resolved from.
@@ -512,14 +502,14 @@ function repairExecutable(
 
 export function buildDshEntry(facts: DshFacts): ServerEntry {
   const launch = facts.launch
-  const profile = facts.profile === null || facts.profile === undefined ? 'web' : facts.profile
+  const profile = facts.profile ?? 'web'
 
   const appArgs = facts.port === null ? [] : webArgs
   const launcherArgs = profile === 'web' ? ['web'] : ['--profile', profile]
   // A project that declares dsh gets its own copy by name: home-hosted resolves
   // a bare command through the row's cwd and its own project dir before PATH, so
   // there is no absolute path to bake in and nothing to move when the project does.
-  const projectDir = facts.projectDir === undefined || facts.projectDir === null ? process.cwd() : facts.projectDir
+  const projectDir = facts.projectDir ?? process.cwd()
   const local = launch === null ? null : localDshCommand(projectDir, launch.cliEntry)
   const generated = launch === null || local === 'dsh'
     ? { command: 'dsh', entryArgs: [] as string[] }

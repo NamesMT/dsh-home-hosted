@@ -1,10 +1,7 @@
 /**
  * What this plugin decides about a server entry, and how that intent maps onto the entry.
  *
- * Only `autostart`, `onPortConflict`, `persistent` and `stop.killPortHolders` are ever written —
- * named here because that is where the rule lives (`ownedPatch` below). An earlier version named
- * an `OWNED_ENTRY_KEYS` constant instead, which nothing imported: the rule was already enforced
- * by these literals, so the constant only looked like its source.
+ * Only `autostart`, `onPortConflict`, `persistent` and `stop.killPortHolders` are ever written.
  */
 import type { EntryIntent, OnPortConflict, ServerEntry, ServerEntryPatch } from '../shared/contracts.js'
 import { isOnPortConflict } from '../shared/contracts.js'
@@ -58,14 +55,6 @@ export function ownedDrift(live: ServerEntry | null, intent: EntryIntent): strin
 }
 
 /**
- * Only the owned keys, as they were before this plugin touched the entry.
- *
- * A key the entry left out is recorded as the panel's schema default rather than
- * omitted: `{ id }` alone is what marks an entry this plugin created, so an
- * adopted entry with nothing explicit has to be distinguishable from it — or
- * "stop managing" deletes a server the person wrote.
- */
-/**
  * Whether a snapshot marks an entry this plugin created rather than adopted.
  *
  * `{ id }` alone is that marker: a created entry carried nothing else when the
@@ -77,6 +66,14 @@ export function isCreatedEntry(snapshot: ServerEntry | undefined): boolean {
   return Object.keys(snapshot).length === 1 && typeof snapshot.id === 'string'
 }
 
+/**
+ * Only the owned keys, as they were before this plugin touched the entry.
+ *
+ * A key the entry left out is recorded as the panel's schema default rather than
+ * omitted: `{ id }` alone is what marks an entry this plugin created, so an
+ * adopted entry with nothing explicit has to be distinguishable from it — or
+ * "stop managing" deletes a server the person wrote.
+ */
 export function snapshotOwned(live: ServerEntry): ServerEntry {
   const killPortHolders = (live.stop as Record<string, unknown> | undefined)?.killPortHolders
   return {

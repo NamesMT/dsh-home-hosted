@@ -9,7 +9,8 @@ import path from 'node:path'
 import type { BootCandidate } from '../shared/contracts.js'
 import type { BootActionResult, BootProvider, BootProviderContext, BootProviderStatus, BootRetirement, BootSpec } from './types.js'
 import { assertMarker, assertUnitName, desktopExec, desktopValue, desktopValueEscape, shellCommand } from './escape.js'
-import { bootState, configHome, errorMessage, failed, inspectOwned, posixJoin, removeOwned, validateSpec, writeOwned } from './common.js'
+import { bootState, configHome, failed, inspectOwned, posixJoin, removeOwned, validateSpec, writeOwned } from './common.js'
+import { errorMessage } from '../util/error.js'
 
 /**
  * The marker as it appears in the *file*, which is key-file escaped.

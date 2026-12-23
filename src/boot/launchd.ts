@@ -21,7 +21,6 @@ import {
   bootState,
   bootUserName,
   codeOf,
-  errorMessage,
   failed,
   inspectOwned,
   posixJoin,
@@ -32,6 +31,7 @@ import {
   validateSpec,
   writeOwned,
 } from './common.js'
+import { errorMessage } from '../util/error.js'
 
 /** Both scopes label with the same reverse-DNS prefix. */
 const LAUNCHD_LABEL_PREFIX = 'dev.home-hosted.'
