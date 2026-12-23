@@ -160,7 +160,6 @@ export function instancesNoticeText(instances: readonly InstanceView[]): string 
   return [
     `home-hosted: ${instances.length} panels were found on this machine, and this plugin manages only ${describeInstance(managed)}.`,
     `Other panels: ${others.map(describeInstance).join('; ')}.`,
-    'Act on the managed panel unless the user names another; a home_hosted_* call takes "instance" to name one.',
-    'Naming another panel is allowed for methods that can reach it: the plugin asks the user how, then edits that panel\'s config file, runs the CLI against its state root, or — only if they choose it — uses its API as that panel\'s shared agent account, creating it if there is none.',
+    'Act on the managed panel unless the user names another. For another, start home_hosted_cli\'s args with its root, e.g. ["--home","<root>","status"]; a change there always asks the user. home_hosted_api reaches only the managed panel.',
   ].join(' ')
 }

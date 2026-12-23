@@ -5,6 +5,8 @@ import type { InstanceView } from '../src/shared/contracts.js'
 import { registerInstancesNotice } from '../src/home-hosted/instances-notice.js'
 import type { SystemPromptLike } from '../src/home-hosted/instances-notice.js'
 import { canonicalPath, describeInstance, discoverInstances, instancesNoticeText } from '../src/home-hosted/instances.js'
+import { planCli } from '../src/tools.js'
+import { peelDirFlags } from '../src/util/args.js'
 import { makeHhHome } from './helpers/hh.js'
 import { tempDir } from './helpers/temp.js'
 
@@ -168,7 +170,16 @@ describe('instance wording', () => {
     expect(text).toContain('manages only /a (http://127.0.0.1:1)')
     expect(text).toContain('/b (http://127.0.0.1:2, stopped)')
     expect(text).toContain('/c (no runtime)')
-    expect(text).toContain('edits that panel\'s config file, runs the CLI against its state root')
+  })
+
+  it('shows a call the CLI tool accepts for another panel', () => {
+    const text = instancesNoticeText([instance({ home: '/a', managed: true }), instance({ home: '/b' })]) ?? ''
+    const args = JSON.parse(/\[.*?\]/.exec(text)?.[0] ?? '[]') as string[]
+    const plan = planCli(args, { home: '/a', entryId: 'dsh' })
+    expect(plan.verdict).toEqual({ kind: 'read' })
+    expect(peelDirFlags(args).home).toBe('<root>')
+    // Neither tool has an `instance` parameter.
+    expect(text).not.toContain('"instance"')
   })
 
   it('names a panel for a refusal', () => {
