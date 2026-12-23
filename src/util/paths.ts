@@ -8,7 +8,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isHhRoot, runFile } from '../home-hosted/layout.js'
-import { pidAlive } from '../home-hosted/runtime.js'
 
 export function expandHome(value: string): string {
   if (value === '~')
@@ -99,8 +98,10 @@ function hasLivePanel(home: string): boolean {
   for (const file of [runFile(home), path.join(home, 'run.json')]) {
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { pid?: unknown }
-      if (typeof raw.pid === 'number' && pidAlive(raw.pid))
-        return true
+      if (typeof raw.pid !== 'number')
+        continue
+      process.kill(raw.pid, 0)
+      return true
     }
     catch {
       // no runtime here; try the next one

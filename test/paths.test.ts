@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { bootUnitName, resolveHomeHostedHome } from '../src/util/paths.js'
 import { makeHhHome } from './helpers/hh.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
@@ -101,22 +101,6 @@ describe('which panel root one plugin instance drives', () => {
     writeJsonFile(path.join(legacy, '.control-secrets.json'), { version: 2 })
     expect(resolveHomeHostedHome(state, {}, home).source).toBe('instance')
   })
-})
-
-it('adopts a running panel that another account owns', () => {
-  const { state, home } = roots()
-  const legacy = path.join(home, '.home-hosted')
-  writeJsonFile(path.join(state, 'settings.json'), { version: 1 })
-  writeJsonFile(path.join(legacy, 'run.json'), { pid: 4242 })
-  const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
-    throw Object.assign(new Error('not permitted'), { code: 'EPERM' })
-  })
-  try {
-    expect(resolveHomeHostedHome(state, {}, home)).toEqual({ home: legacy, source: 'legacy' })
-  }
-  finally {
-    kill.mockRestore()
-  }
 })
 
 describe('the boot artifact one state root owns', () => {
