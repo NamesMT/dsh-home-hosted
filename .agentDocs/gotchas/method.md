@@ -17,7 +17,7 @@ evidence.
 - **A comment that explains *why* is a claim, usually about a count or an order** an outcome-only test
   cannot see; count launcher preflights directly in `test/service.test.ts`. An unchanged resolution
   preserves its record and timestamp. Do not sleep for a window — `vi.setSystemTime`, and restore real timers.
-- **An invalidation needs its own seam** (`installGlobalCli`, `src/service.ts`); say when a
+- **An invalidation needs its own seam** (`installGlobalCli`, `src/service/cli.ts`); say when a
   neighbouring claim IS pinned rather than assuming an omission.
 - **A comment that promises "never"/"always"/"only"/"must not" is the test to write.** `isBareCommand`
   applied opposite case rules in its two branches, so Windows `DSH` was never repaired; narrow the

@@ -43,8 +43,8 @@ HOME_HOSTED_SMOKE_CLI=<built cli.mjs> pnpm exec vitest run test/panel-smoke.test
 ## Structure
 
 - `src/index.ts` (plugin entry) · `src/config.ts` (the Cordis row config).
-- `src/service.ts` (panel lifecycle, entries, boot, tokens, servers, dispatch) · `src/rpc.ts`
-  (`POST /api/home-hosted`).
+- `src/service.ts` (status and endpoint dispatch) over `src/service/**` (CLI, connection and shared
+  account, managed entries, boot entry, lifecycle, skills, UI) · `src/rpc.ts` (`POST /api/home-hosted`).
 - `src/tools.ts` (the two agent tools) · `src/settings.ts` (the versioned settings file).
 - `src/home-hosted/**` (resolution, launchers, panel API and control, token, config file, the `dsh`
   entry, the 401 notice) · `src/boot/**` (the ladder, one provider per mechanism) · `src/util/**`.

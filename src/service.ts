@@ -7,27 +7,17 @@
  * only when the panel is not answering.
  */
 import { Service, type Context } from '@deepseek-ai/cordis'
-import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import type { BootInstallResult, BootMechanism, BootStatus, EntryIntent, ForeignMechanism, HomeHostedStatus, InstanceView, PanelControlResult, PanelStatus, RpcEndpoint, ServerEntry, ServerEntryPatch, ServerEntryView, UiAction, UiResult, SkillsAction, SkillsResult } from './shared/contracts.js'
 import { BOOT_MECHANISM_NAMES, FOREIGN_MECHANISMS, isBootMechanismName, isWorkspaceId, RPC_ENDPOINT_NAMES } from './shared/contracts.js'
-import type { BootControlResult, BootSpec } from './boot/types.js'
-import type { ActivationPlan } from './home-hosted/panel-control.js'
-import { accountOf, createBootLadder, isInstalledState } from './boot/index.js'
-import type { AccountInput } from './boot/index.js'
-import { nullGroupRefusal, schemaRefusal, setControl, SERVER_MERGE_KEYS } from './home-hosted/config-file.js'
+import { nullGroupRefusal, schemaRefusal, SERVER_MERGE_KEYS } from './home-hosted/config-file.js'
 import { defaultWorkspace, isLegacyRoot } from './home-hosted/layout.js'
 import { canonicalPath, discoverInstances } from './home-hosted/instances.js'
-import { buildHomeHostedBootSpec, LEGACY_BOOT_UNIT_NAME } from './home-hosted/launch.js'
-import { claimPort, portHolders } from './home-hosted/port.js'
-import type { PortHolder } from './home-hosted/port.js'
-import { activationLogPath, spawnActivation, spawnTakeover, startPanel as startPanelProcess, stopPanel as stopPanelProcess } from './home-hosted/panel-control.js'
-import { launchArgv, NO_INTERPRETER_DETAIL } from './home-hosted/node-interpreter.js'
 import { CLIENT_LABEL, PanelClient, PanelError } from './home-hosted/panel.js'
-import { type HealthReads, readRuntime, probePanel } from './home-hosted/runtime.js'
+import { type HealthReads, readRuntime } from './home-hosted/runtime.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
 import { positionals } from './tools.js'
@@ -39,14 +29,16 @@ import type { SettingsStore } from './settings.js'
 import { bootUnitName } from './util/paths.js'
 import type { RunResult } from './util/exec.js'
 import { errorMessage } from './util/error.js'
-import { failureOutput, run } from './util/exec.js'
+import { failureOutput } from './util/exec.js'
 import { suggestName } from './util/suggest.js'
+import { BootEntry } from './service/boot-entry.js'
 import { PanelCli } from './service/cli.js'
 import { PanelConnection } from './service/connection.js'
 import { HomeHostedError } from './service/error.js'
-import { ENTRY_ID_PATTERN, configuredPort, managedWorkspace, selfEntryId, writtenBy } from './service/facts.js'
+import { ENTRY_ID_PATTERN, managedWorkspace, selfEntryId } from './service/facts.js'
+import { PanelLifecycle } from './service/lifecycle.js'
 import { ManagedEntries } from './service/managed-entries.js'
-import type { BootLadderLike, HomeHostedServiceOptions } from './service/options.js'
+import type { HomeHostedServiceOptions } from './service/options.js'
 import { createForeign, deleteForeign, fileServers, listForeign, updateForeign, workspaceSummaries } from './service/panel-files.js'
 import { AgentSkills } from './service/skills.js'
 import { PanelUi } from './service/ui.js'
@@ -64,18 +56,6 @@ const CONSOLE_MAX_LINES = 5000
 /** How long a panel inventory stands before the next read re-scans the disk. */
 const INSTANCES_CACHE_MS = 10_000
 
-/** Ceiling on the `/healthz` poll after an entry start — not the time a start takes. */
-const PANEL_CONTROL_WAIT_MS = 20_000
-/**
- * Shorter: `systemctl stop` already blocked until the unit was down, and the panel
- * clears `run.json` first when shutting down, so this usually returns at once.
- */
-const PANEL_STOP_WAIT_MS = 5_000
-/** Between two `/healthz` probes while waiting. */
-const PANEL_CONTROL_POLL_MS = 250
-/** Twice systemd's 90 s `TimeoutStopUSec`, so the `systemctl` client is not killed mid-stop. */
-const PANEL_CONTROL_STEP_TIMEOUT_MS = 180_000
-
 /** This plugin's own package root, used as a search hint for the pinned CLI. */
 function pluginRoot(): string | null {
   try {
@@ -86,39 +66,17 @@ function pluginRoot(): string | null {
   }
 }
 
-/**
- * Why no boot artifact could be built.
- *
- * `cli` and `node` are different statements about the machine, with different
- * remedies, so they are kept apart: reporting a missing node as "no home-hosted CLI
- * is available" would be false about a machine whose CLI resolved fine.
- */
-interface BootArtifactFailure {
-  reason: 'cli' | 'node'
-  detail: string
-}
-
-/** A spec a provider can write, or the reason there is none. */
-type BootArtifact = { spec: BootSpec } | { failure: BootArtifactFailure }
-
 export class HomeHostedService extends Service {
   /** The last panel inventory, so a model-step assembly never reads the disk. */
   private instanceCache: { at: number, list: InstanceView[] } | null = null
-  /**
-   * Set when the person stops the panel in this session.
-   *
-   * Startup-with-dsh must not resurrect a panel somebody deliberately stopped. In memory only: a
-   * fresh dsh start is a fresh decision.
-   */
-  private panelStoppedByUser = false
-  /** What the last automatic start did, for the page to report without re-running it. */
-  private startupStartDetail: string | null = null
 
   private readonly cli: PanelCli
   private readonly ui: PanelUi
   private readonly skills: AgentSkills
   private readonly connection: PanelConnection
   private readonly entries: ManagedEntries
+  private readonly boot: BootEntry
+  private readonly lifecycle: PanelLifecycle
 
   constructor(ctx: Context, private readonly options: HomeHostedServiceOptions) {
     super(ctx, 'homeHosted')
@@ -127,6 +85,8 @@ export class HomeHostedService extends Service {
     this.skills = new AgentSkills(options, this.cli)
     this.connection = new PanelConnection(options, this.cli)
     this.entries = new ManagedEntries(options, this.cli, this.connection, () => this.webServer())
+    this.boot = new BootEntry(options, this.cli, this.connection)
+    this.lifecycle = new PanelLifecycle(options, this.cli, this.connection, this.boot, this.entries)
   }
 
   // -------------------------------------------------------------------------
@@ -236,7 +196,7 @@ export class HomeHostedService extends Service {
   }
 
   // -------------------------------------------------------------------------
-  // Facts
+  // The harness
   // -------------------------------------------------------------------------
 
   private webServer(): { port: number | null } {
@@ -259,14 +219,6 @@ export class HomeHostedService extends Service {
     return `${url.replace(/\/+$/, '')}/w/${encodeURIComponent(managedWorkspace())}/logs?server=${encodeURIComponent(this.options.defaultEntryId)}`
   }
 
-  /** Write the chosen panel port into the state the panel boots from. */
-  private applyPanelPort(): void {
-    const port = this.options.settings.get().panel.port
-    if (port === null || port === configuredPort(this.options.home))
-      return
-    setControl(this.options.home, { port }, writtenBy(this.options.home))
-  }
-
   /** A start a person asked for, or dsh made, ends with an account to use the panel with. */
   private async thenSharedAccount(start: Promise<PanelControlResult>): Promise<PanelControlResult> {
     const result = await start
@@ -276,7 +228,7 @@ export class HomeHostedService extends Service {
   }
 
   // -------------------------------------------------------------------------
-  // Entries
+  // What an agent tool runs
   // -------------------------------------------------------------------------
 
   /**
@@ -319,657 +271,8 @@ export class HomeHostedService extends Service {
   }
 
   // -------------------------------------------------------------------------
-  // Boot autostart
+  // Repairs at plugin start
   // -------------------------------------------------------------------------
-
-  /** This process's environment, from the test seam when one is supplied. */
-  private processEnv(): Readonly<Record<string, string | undefined>> {
-    return this.options.env ?? process.env
-  }
-
-  /**
-   * Everything account resolution reads.
-   *
-   * The state paths matter: they name the person the panel belongs to, so a root
-   * process launched at boot (a system unit that names no `User=`) can still be
-   * told whose panel it is running.
-   */
-  private accountFacts(): Omit<AccountInput, 'warn'> {
-    return {
-      env: this.processEnv() as Record<string, string | undefined>,
-      uid: this.options.uid,
-      ownerPaths: [this.options.home, this.options.stateDir],
-      passwd: this.options.passwd,
-    }
-  }
-
-  /**
-   * The ladder resolves the account per provider, and the spec below resolves it
-   * for the entry's environment. Both are handed the *same* facts, so the `User=`
-   * line and the `HOME=` line can never describe two different people.
-   */
-  private ladder(): BootLadderLike {
-    if (this.options.createLadder !== undefined)
-      return this.options.createLadder()
-    return createBootLadder(this.accountFacts())
-  }
-
-  /** Everything a boot artifact needs, or why it cannot be built ({@link BootArtifactFailure}). */
-  private async bootArtifact(options: { legacyCommandWhenNoNode?: boolean } = {}): Promise<BootArtifact> {
-    const { resolution, launcher } = await this.cli.resolve()
-    const launch = resolution.launch
-    if (launch === null)
-      return { failure: { reason: 'cli', detail: resolution.status.detail } }
-    const runtime = readRuntime(this.options.home)
-    // The account a system entry hands the panel to, resolved from the login that
-    // elevated (or this process's own), never from `$USER`, which says *root* under
-    // `sudo`. A root answer travels as `root: true` so providers refuse to write it.
-    const account = accountOf(this.accountFacts())
-    const spec = buildHomeHostedBootSpec(
-      {
-        home: this.options.home,
-        projectDir: process.env.HHOSTED_PROJECT ?? runtime?.projectDir ?? null,
-        version: runtime?.version ?? null,
-      },
-      launch,
-      {
-        stateDir: this.options.stateDir,
-        unitName: bootUnitName(this.options.stateDir),
-        // `undefined` when no account was resolved: the entry then runs as this
-        // process (or as root), and this process's own HOME is the right one. A
-        // spec that merely repeats this environment stays byte-identical, so
-        // reconcile does not rewrite the entry on every start.
-        accountHome: account === null ? undefined : account.home,
-        env: this.processEnv(),
-      },
-    )
-
-    // The entry runs the stable launcher, not the pinned node_modules path: that
-    // path carries a version and a peer hash, and moves on the next install. `cli()`
-    // writes it whenever a CLI resolves, so it is present on every path that gets here.
-    if (launcher === null)
-      return { failure: { reason: 'cli', detail: resolution.status.detail } }
-    const cliArgs = spec.args.slice(launch.args.length)
-    if (this.bootPlatform() === 'win32') {
-      // A Windows entry carries no environment and no shebang, so it must name a real
-      // node beside the launcher — while `process.execPath` under Desktop is the
-      // Electron binary, which without `ELECTRON_RUN_AS_NODE=1` starts the app instead
-      // of the panel.
-      const program = await this.cli.nodeSource()()
-      if (program === null) {
-        // Removing an entry must stay possible on a machine whose node has since gone:
-        // an artifact this plugin wrote cannot be left un-removable. The uninstall path
-        // only compares, and the command an earlier release baked in is `process.execPath`.
-        if (options.legacyCommandWhenNoNode !== true)
-          return { failure: { reason: 'node', detail: NO_INTERPRETER_DETAIL } }
-      }
-      else {
-        spec.command = program.path
-      }
-      spec.args = [launcher, ...cliArgs]
-    }
-    else {
-      spec.command = launcher
-      spec.args = cliArgs
-    }
-    return { spec }
-  }
-
-  /** The platform a boot artifact is generated for; `options.bootPlatform` pins it in a test. */
-  private bootPlatform(): NodeJS.Platform {
-    return this.options.bootPlatform ?? process.platform
-  }
-
-  /** Refuse a boot action that cannot produce an artifact, naming the real cause. */
-  private bootUnavailable(failure: BootArtifactFailure): HomeHostedError {
-    return new HomeHostedError(failure.detail, failure.reason === 'cli' ? 'CLI_NOT_FOUND' : 'NODE_NOT_FOUND')
-  }
-
-  async bootStatus(mechanism?: BootMechanism): Promise<BootStatus> {
-    const bootPlatform = this.bootPlatform()
-    const platform = bootPlatform === 'linux' || bootPlatform === 'darwin' || bootPlatform === 'win32' ? bootPlatform : 'other'
-    const artifact = await this.bootArtifact()
-    if ('failure' in artifact) {
-      // A missing node does not hide an entry that is already there: `mechanism: null` would take
-      // the page's uninstall button away and strand it.
-      if (artifact.failure.reason === 'node') {
-        const installed = await this.installedEntryStatus(mechanism)
-        if (installed !== null)
-          return installed
-      }
-      return {
-        platform,
-        mechanism: null,
-        recommended: null,
-        state: 'unsupported',
-        bootCapable: false,
-        privileged: false,
-        unitPath: null,
-        commands: [],
-        detail: artifact.failure.reason === 'cli'
-          ? 'no home-hosted CLI is available, so no boot entry can be generated; install the plugin with its dependencies'
-          : NO_INTERPRETER_DETAIL,
-        candidates: [],
-      }
-    }
-    return await this.ladder().status(artifact.spec, mechanism ?? this.requestedMechanism())
-  }
-
-  /**
-   * The status of an entry that exists, when no new spec can be built.
-   *
-   * Null when nothing is installed, so the caller falls back to `unsupported`: an entry that
-   * is not there is genuinely nothing to report. When one *is*, its own status is returned
-   * with the reason no new one can be written appended, because both facts are true and a
-   * person needs both — the entry to remove, and why the install button will not work.
-   */
-  private async installedEntryStatus(mechanism?: BootMechanism): Promise<BootStatus | null> {
-    const artifact = await this.bootArtifact({ legacyCommandWhenNoNode: true })
-    if ('failure' in artifact)
-      return null
-    try {
-      const status = await this.ladder().status(artifact.spec, mechanism ?? this.requestedMechanism())
-      if (!isInstalledState(status.state))
-        return null
-      return { ...status, detail: `${status.detail} [cannot generate a new entry: ${NO_INTERPRETER_DETAIL}]` }
-    }
-    catch {
-      // An unreadable status is reported by the `unsupported` answer below.
-      return null
-    }
-  }
-
-  /** The mechanism the settings name, or `undefined` for `auto`. */
-  private requestedMechanism(): BootMechanism | undefined {
-    const choice = this.options.settings.get().autostart.mechanism
-    return choice === 'auto' ? undefined : choice
-  }
-
-  async installBoot(mechanism?: BootMechanism): Promise<{ result: BootInstallResult, status: BootStatus }> {
-    const artifact = await this.bootArtifact()
-    if ('failure' in artifact)
-      throw this.bootUnavailable(artifact.failure)
-    const spec = artifact.spec
-
-    // Read what the panel is doing *before* the install: this decides whether the
-    // entry has to be started, and whether that start must stop anything first.
-    const panel = await this.connection.panelStatus()
-    const before = await this.bootStatus(mechanism)
-    const result = await this.ladder().install(spec, mechanism)
-    if (result.ok)
-      await this.retireLegacyBootEntry(spec, mechanism)
-    const installed = mechanism ?? result.mechanism ?? null
-    const handover = result.ok
-      ? await this.bootHandoverPlan(spec, installed ?? undefined, panel, before.mechanism)
-      : { detail: null, plan: null, display: [] }
-
-    const detail = [result.detail, handover.detail].filter((line): line is string => line !== null).join('; ')
-    const { commands } = result
-    const current = this.options.settings.get().autostart
-    this.options.settings.update({
-      autostart: {
-        // The preference follows the outcome for a real install, and the last
-        // attempt is recorded either way so a failure is visible after a reload.
-        enabled: result.ok ? true : current.enabled,
-        mechanism: result.ok
-          ? (mechanism ?? result.mechanism ?? current.mechanism)
-          : current.mechanism,
-        lastAttempt: {
-          ok: result.ok,
-          action: 'install',
-          mechanism: result.mechanism ?? mechanism ?? null,
-          detail,
-          commands,
-          at: Date.now(),
-        },
-      },
-    })
-
-    // Only now, with the intent already on disk: the helper stops the panel, and
-    // this process may not survive to write anything after that.
-    if (handover.plan !== null) {
-      const spawned = await (this.options.spawnActivation ?? spawnActivation)(this.options.stateDir, handover.plan)
-      this.connection.forgetConnection()
-      return {
-        result: {
-          ...result,
-          detail: `${detail}; ${spawned.detail}`,
-          // A helper that never started leaves the panel up, so a person needs the
-          // exact steps to do it by hand.
-          commands: spawned.ok ? commands : [...commands, ...handover.display],
-        },
-        status: await this.bootStatus(mechanism),
-      }
-    }
-
-    return {
-      result: { ...result, detail, commands },
-      status: await this.bootStatus(mechanism),
-    }
-  }
-
-  /**
-   * The hand-over this install needs, if any: the plan for a detached helper, or
-   * just the note explaining why the panel is being left alone.
-   *
-   * An install alone proves nothing: the panel the plugin drove keeps running, so
-   * nothing shows whether the entry would ever start one. Starting it is the only
-   * way to know. Nothing is spawned here — the caller persists the intent first,
-   * because the helper stops the panel and this process may not outlive it.
-   *
-   * When the mechanism cannot start anything (a `Run` value, a `.desktop` file the
-   * session reads at login), nothing is stopped: leaving a working panel up beats
-   * killing it for an entry that would not bring it back.
-   */
-  private async bootHandoverPlan(
-    spec: BootSpec,
-    mechanism: BootMechanism | undefined,
-    panel: PanelStatus,
-    previousMechanism: BootMechanism | null,
-  ): Promise<{ detail: string | null, plan: ActivationPlan | null, display: string[] }> {
-    const leaveAlone = (detail: string | null) => ({ detail, plan: null, display: [] })
-    const activation = await this.ladder().activate(spec, mechanism, previousMechanism)
-    if (activation === null) {
-      return leaveAlone(panel.reachable
-        ? `${mechanism ?? 'this mechanism'} cannot start the panel itself, so it was left running rather than stopped with nothing to bring it back`
-        : null)
-    }
-
-    if (!panel.reachable)
-      return leaveAlone('no panel is answering, so the entry was not started now; it starts the panel at boot or login')
-    // A panel already running under this mechanism is where this is trying to
-    // get to; stopping it would only interrupt a working panel.
-    if (previousMechanism !== null && previousMechanism === mechanism)
-      return leaveAlone(`the panel is already running under ${mechanism}, so it was left alone`)
-
-    const deps = await this.cli.controlDeps()
-    if (deps.launch === null)
-      throw new HomeHostedError((await this.cli.resolve()).resolution.status.detail, 'CLI_NOT_FOUND')
-    // Resolved here, before the helper exists, so a refusal leaves no artifact behind.
-    const stop = await launchArgv(deps.launch, ['down', '--home', deps.home], this.cli.nodeSource())
-    if (stop === null)
-      throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
-
-    const retire = activation.retired.length > 0 ? `; retiring ${activation.retired.join(', ')}` : ''
-    return {
-      detail: `handing the panel to ${mechanism ?? 'the entry'} now; the page shows the panel again when it answers${retire}`,
-      display: [...activation.display, ...activation.retireDisplay],
-      plan: {
-        commands: activation.commands,
-        requires: activation.requires.commands,
-        files: activation.requires.files,
-        // The CLI's own `down`, never the mechanism's `restart`: home-hosted
-        // refuses to start a second panel while `run.json` names a live pid, so
-        // the old one has to be gone first or the entry just fails while the
-        // orphan keeps the port.
-        stop,
-        detach: activation.stop,
-        oldPid: panel.pid,
-        retire: activation.retire,
-        logPath: activationLogPath(deps.stateDir),
-      },
-    }
-  }
-
-  async uninstallBoot(mechanism?: BootMechanism): Promise<{ result: BootInstallResult, status: BootStatus }> {
-    // A missing node never blocks removal: the spec an uninstall needs only names the
-    // artifact and its marker, and leaving an entry nobody can delete is worse than the
-    // command it carries while it is being deleted.
-    const artifact = await this.bootArtifact({ legacyCommandWhenNoNode: true })
-    if ('failure' in artifact)
-      throw this.bootUnavailable(artifact.failure)
-    const spec = artifact.spec
-    const result = await this.ladder().uninstall(spec, mechanism)
-    if (result.ok)
-      await this.retireLegacyBootEntry(spec, mechanism)
-    const current = this.options.settings.get().autostart
-    this.options.settings.update({
-      autostart: {
-        ...current,
-        enabled: result.ok ? false : current.enabled,
-        lastAttempt: {
-          ok: result.ok,
-          action: 'uninstall',
-          mechanism: result.mechanism ?? mechanism ?? null,
-          detail: result.detail,
-          commands: result.commands,
-          at: Date.now(),
-        },
-      },
-    })
-    return { result, status: await this.bootStatus(mechanism) }
-  }
-
-  /**
-   * Remove the pre-per-instance artifact once this state root has its own.
-   *
-   * Earlier releases wrote `home-hosted` where this one writes `home-hosted-<hash>`; with both,
-   * the machine autostarts the panel twice. Only an artifact carrying this plugin's marker is
-   * touched, so somebody else's unit survives.
-   */
-  private async retireLegacyBootEntry(spec: BootSpec, mechanism?: BootMechanism): Promise<void> {
-    if (spec.unitName === LEGACY_BOOT_UNIT_NAME)
-      return
-    const legacy = { ...spec, unitName: LEGACY_BOOT_UNIT_NAME }
-    try {
-      const status = await this.ladder().status(legacy, mechanism)
-      if (status.unitPath === null || status.state === 'not-installed' || status.state === 'unsupported')
-        return
-      // Only a real file path is checkable: a Windows provider reports a registry
-      // key (`HKCU\…`, not absolute) or `null`, so requiring `existsSync` would
-      // always bail there and the legacy entry would never retire. A provider that
-      // reports a path already proved ownership in `status()`.
-      if (path.isAbsolute(status.unitPath) && !fs.existsSync(status.unitPath))
-        return
-      await this.ladder().uninstall(legacy, status.mechanism ?? mechanism)
-    }
-    catch {
-      // A legacy entry we cannot retire is reported by the boot status the page
-      // reads; failing the install over it would be worse.
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // Panel lifecycle
-  // -------------------------------------------------------------------------
-
-  /**
-   * The installed entry's own start or stop; null when nothing installed can do it.
-   *
-   * Whoever supervises the panel may change its state; the reason the CLI is wrong
-   * in both directions is in `.agentDocs/gotchas/boot-platforms.md`.
-   */
-  private async bootControl(action: 'start' | 'stop'): Promise<BootControlResult | null> {
-    const artifact = await this.bootArtifact()
-    if ('failure' in artifact)
-      return null
-    const spec = artifact.spec
-    try {
-      // The configured mechanism, so the entry that acts is the one the page names;
-      // `control()` reads the status once and reports which entry it used.
-      return await this.ladder().control(spec, action, this.requestedMechanism())
-    }
-    catch {
-      return null
-    }
-  }
-
-  /** Run an entry's steps in order (a daemon's `bootstrap` must precede its `kickstart`). */
-  private async runControl(control: BootControlResult, action: 'start' | 'stop'): Promise<PanelControlResult | null> {
-    if (control.commands.length === 0)
-      return { ok: false, detail: `${control.mechanism} produced no command to ${action} the panel` }
-    for (const step of control.commands) {
-      const [program, ...args] = step
-      if (program === undefined)
-        return { ok: false, detail: `${control.mechanism} produced an empty ${action} command` }
-      const result = this.options.execControl !== undefined
-        ? await this.options.execControl(step)
-        : await run(program, args, { timeoutMs: PANEL_CONTROL_STEP_TIMEOUT_MS })
-      if (result.code !== 0) {
-        const reason = failureOutput(result) ?? `${program} exited ${String(result.code)}`
-        return {
-          ok: false,
-          detail: `${control.mechanism} could not ${action} the panel: ${reason}; run \`${control.display.join(' && ')}\` by hand to see why`,
-        }
-      }
-    }
-    return null
-  }
-
-  private controlWaitMs(): number {
-    return this.options.controlWaitMs ?? PANEL_CONTROL_WAIT_MS
-  }
-
-  /** Wait for the panel to answer, up to the deadline; null means it never did. */
-  private async awaitPanelAnswer(deadlineMs = this.controlWaitMs()): Promise<{ url: string, version: string | null } | null> {
-    const until = Date.now() + deadlineMs
-    for (;;) {
-      const runtime = readRuntime(this.options.home)
-      if (runtime !== null && await probePanel(runtime.url))
-        return { url: runtime.url, version: runtime.version }
-      if (Date.now() >= until)
-        return null
-      await new Promise(resolve => setTimeout(resolve, PANEL_CONTROL_POLL_MS))
-    }
-  }
-
-  /** Wait for the panel to stop answering; false means it still answers. */
-  private async awaitPanelSilent(deadlineMs = this.options.controlWaitMs ?? PANEL_STOP_WAIT_MS): Promise<boolean> {
-    const until = Date.now() + deadlineMs
-    for (;;) {
-      const runtime = readRuntime(this.options.home)
-      if (runtime === null || !await probePanel(runtime.url))
-        return true
-      if (Date.now() >= until)
-        return false
-      await new Promise(resolve => setTimeout(resolve, PANEL_CONTROL_POLL_MS))
-    }
-  }
-
-  /**
-   * The port a port-conflict action should act on: the one the caller named, else the one the
-   * panel will try to bind — the configured port, falling back to the plugin's own preferred port
-   * setting. Never the wildcard `0`: an unknown port is reported, not guessed.
-   */
-  private portArg(requested: unknown): number {
-    if (typeof requested === 'number' && Number.isInteger(requested) && requested >= 1 && requested <= 65535)
-      return requested
-    const port = configuredPort(this.options.home) ?? this.options.settings.get().panel.port
-    if (port === null)
-      throw new HomeHostedError('no panel port is configured, so there is no port to inspect', 'NO_PANEL_PORT')
-    return port
-  }
-
-  /**
-   * Pids a port action must never stop: this process, and whatever answers as the panel right now.
-   *
-   * The first is the dsh hosting this page — killing it would end the session the person is
-   * clicking in. The second is the panel itself, which is a thing to stop through `down` so its
-   * supervised servers are handled, not through a raw process kill.
-   */
-  private protectedPids(): number[] {
-    const pids = [process.pid]
-    const runtime = readRuntime(this.options.home)
-    if (runtime !== null && typeof runtime.pid === 'number')
-      pids.push(runtime.pid)
-    return pids
-  }
-
-  /** Who holds the panel's port, so the page can offer to free it. Read-only. */
-  async portHoldersNow(requested?: number): Promise<{ port: number, holders: PortHolder[], failure: string | null }> {
-    const port = this.portArg(requested)
-    const lookup = await portHolders(port)
-    return {
-      port,
-      // A protected pid is still listed — the page must show *what* is there — but flagged, so the
-      // offer to kill it is never made for something this plugin would refuse anyway.
-      holders: lookup.holders.map(holder => ({ ...holder, protected: this.protectedPids().includes(holder.pid) })),
-      failure: lookup.failure,
-    }
-  }
-
-  /** Stop whatever holds the panel's port, then confirm it is actually free. */
-  async claimPortNow(requested?: number): Promise<PanelControlResult & { port: number }> {
-    const port = this.portArg(requested)
-    const result = await claimPort({ port, protect: this.protectedPids() })
-    this.connection.forgetConnection()
-    return { ok: result.ok, detail: result.detail, port }
-  }
-
-  /**
-   * Start the panel: through its autostart entry when one supervises it, else
-   * through the preferred CLI's `up`, which detaches itself.
-   *
-   * `applyPanelPort` runs either way: the port lives in the panel's own settings,
-   * and the entry's `up --foreground` reads the same state root.
-   */
-  async startPanelNow(): Promise<PanelControlResult> {
-    // A start, however it was asked for, undoes an earlier stop — otherwise the automatic start
-    // would stay suppressed for the rest of the session after one manual restart.
-    this.panelStoppedByUser = false
-    const { resolution } = await this.cli.resolve()
-    const deps = await this.cli.controlDeps()
-    if (deps.launch === null)
-      throw new HomeHostedError(resolution.status.detail, 'CLI_NOT_FOUND')
-    const runtime = readRuntime(this.options.home)
-    if (runtime !== null && await probePanel(runtime.url)) {
-      return { ok: true, detail: 'a panel is already answering', url: runtime.url, version: runtime.version }
-    }
-    this.applyPanelPort()
-
-    const control = await this.bootControl('start')
-    if (control !== null) {
-      const refused = await this.runControl(control, 'start')
-      if (refused !== null)
-        return refused
-      const answered = await this.awaitPanelAnswer()
-      this.connection.forgetClient()
-      return answered !== null
-        ? { ok: true, detail: `the panel was started by its ${control.mechanism} entry`, url: answered.url, version: answered.version }
-        : { ok: false, detail: `${control.mechanism} was told to start the panel, but it did not answer within ${this.controlWaitMs() / 1000}s; check the entry's own output` }
-    }
-
-    const result = await startPanelProcess(deps)
-    this.connection.forgetClient()
-    return result
-  }
-
-  /**
-   * Stop the panel the plugin drives, and the non-persistent servers it supervises.
-   *
-   * Through the installed entry when there is one ({@link bootControl}), else the
-   * CLI's `down`. A persistent entry survives the panel, so this usually answers
-   * normally; if this process *is* a non-persistent one of those servers the answer
-   * may never arrive, and the page treats a dropped call as "the panel is stopping"
-   * rather than a failure.
-   */
-  async stopPanelNow(): Promise<PanelControlResult> {
-    const { resolution } = await this.cli.resolve()
-    const runtime = readRuntime(this.options.home)
-    if (runtime === null || !await probePanel(runtime.url)) {
-      return { ok: true, detail: 'no panel is answering, so there was nothing to stop' }
-    }
-    const deps = await this.cli.controlDeps()
-    if (deps.launch === null)
-      throw new HomeHostedError(resolution.status.detail, 'CLI_NOT_FOUND')
-
-    const control = await this.bootControl('stop')
-    if (control !== null) {
-      const refused = await this.runControl(control, 'stop')
-      if (refused !== null)
-        return refused
-      if (await this.awaitPanelSilent()) {
-        this.connection.forgetConnection()
-        return { ok: true, detail: `the panel was stopped by its ${control.mechanism} entry; the servers it supervised stopped with it` }
-      }
-      // The entry was stopped but the panel still answers: it is not the panel that
-      // entry supervises (started by the CLI earlier), so the CLI stops it.
-    }
-
-    const result = await stopPanelProcess(deps)
-    this.connection.forgetConnection()
-    return result
-  }
-
-  /**
-   * Replace an answering panel with the preferred copy.
-   *
-   * Two questions have to be answered, and they are not the same one:
-   *
-   * *Does a panel come back?* Only an `autostart` entry starts one, and the entry that does it
-   * is the managed one. *Does this session survive?* `down` stops every non-persistent server,
-   * so a session the panel spawned without `persistent` would not be there to see it.
-   *
-   * The work goes to a detached helper that outlives this process, and it stops and starts the
-   * panel **through the installed entry** when one supervises it — see `spawnTakeover`.
-   */
-  async takeoverPanel(force = false): Promise<PanelControlResult> {
-    const { resolution } = await this.cli.resolve()
-    const deps = await this.cli.controlDeps()
-    if (deps.launch === null)
-      throw new HomeHostedError(resolution.status.detail, 'CLI_NOT_FOUND')
-
-    const runtime = readRuntime(this.options.home)
-    if (runtime === null || !(await probePanel(runtime.url)))
-      return await this.startPanelNow()
-
-    if (runtime.version !== null && resolution.status.version !== null && runtime.version === resolution.status.version) {
-      return { ok: true, detail: `the answering panel is already ${runtime.version}`, url: runtime.url, version: runtime.version }
-    }
-
-    const live = await this.entries.liveEntries()
-    // Asked of the **managed** entry, never of `selfEntryId()`: the answering panel may have been
-    // started by a hand-run `up` or another supervisor, and is still replaceable.
-    const managed = live.get(this.options.defaultEntryId) ?? null
-    const managedStartsAtBoot = managed !== null && managed.config.autostart === true
-
-    if (!force) {
-      if (!managedStartsAtBoot) {
-        throw new HomeHostedError(
-          `replacing the panel stops it, and only an autostart entry starts one again: adopt the "${this.options.defaultEntryId}" entry with autostart first, or pass force`,
-          'TAKEOVER_UNSAFE',
-        )
-      }
-      // Only a fact when the panel really spawned us: then `down` is the command that decides
-      // whether this session outlives the swap.
-      const selfId = selfEntryId()
-      const self = selfId === null ? null : live.get(selfId) ?? null
-      if (selfId !== null && (self?.config.persistent ?? false) !== true) {
-        throw new HomeHostedError(
-          `this session runs as the panel's "${selfId}" server and is not persistent, so replacing the panel would stop it: make that entry persistent first, or pass force`,
-          'TAKEOVER_UNSAFE',
-        )
-      }
-    }
-
-    // An installed entry is the only thing that may change the panel's state: `Restart=always`
-    // turns the CLI's `down` into a restart, and a CLI `up` beside an installed entry leaves the
-    // unit reporting `enabled-failing` while a panel answers. Both halves come from the entry
-    // when it offers them, so the helper never races its own mechanism.
-    const stop = await this.bootControl('stop')
-    const start = await this.bootControl('start')
-    const control = stop !== null && start !== null
-      ? { mechanism: stop.mechanism, stop: stop.commands, start: start.commands }
-      : null
-    const result = await spawnTakeover(deps, runtime.pid, { control })
-    this.connection.forgetConnection()
-    return result
-  }
-
-  /**
-   * Start the panel because dsh started, when the setting is on and it is not already up.
-   *
-   * Through {@link startPanelNow}, which probes before spawning, defers to an installed boot entry
-   * and applies the configured port. It never installs a boot entry: that stays the explicit
-   * Autostart toggle.
-   *
-   * Returns the detail for the page, and never throws — a startup that cannot reach a CLI is a
-   * sentence on the status card, not a failed dsh start.
-   */
-  async startPanelWithDsh(): Promise<PanelControlResult> {
-    const off = (detail: string): PanelControlResult => {
-      this.startupStartDetail = detail
-      return { ok: false, detail }
-    }
-    if (!this.options.settings.get().autostartWithDsh)
-      return off('the panel is not started with dsh; that setting is off')
-    if (this.panelStoppedByUser)
-      return off('the panel was stopped in this session, so it is left down until dsh starts again')
-    // `startPanelNow` already answers a running panel without spawning anything.
-    try {
-      const result = await this.startPanelNow()
-      this.startupStartDetail = result.detail
-      return result
-    }
-    catch (error) {
-      return off(`the panel could not be started: ${errorMessage(error)}`)
-    }
-  }
-
-  /** What the last automatic start did, so the page can report it without doing it again. */
-  startupStart(): string | null {
-    return this.startupStartDetail
-  }
 
   /**
    * Re-assert an entry that is already installed: a node or CLI upgrade moves the
@@ -983,8 +286,8 @@ export class HomeHostedService extends Service {
     // Desktop boots its own profile, so there is no harness entry to put back or
     // re-point. The panel's own autostart is a separate thing and still applies.
     if (this.options.surface === 'desktop') {
-      await this.repairBootEntry()
-      await this.migrateBootEntryName()
+      await this.boot.repairBootEntry()
+      await this.boot.migrateBootEntryName()
       return
     }
     // A managed entry that someone deleted (by mistake, from the panel or by hand)
@@ -992,62 +295,8 @@ export class HomeHostedService extends Service {
     // page reports as a missing entry. Recreate it — the toggle is the intent.
     await this.entries.ensureManagedEntry()
     await this.entries.repairManagedCommand()
-    await this.repairBootEntry()
-    await this.migrateBootEntryName()
-  }
-
-  /**
-   * An upgrade from a release that named every artifact `home-hosted` leaves
-   * that one behind while this state root now writes its own name. Once our own
-   * artifact is in place, the old one is retired — otherwise the machine
-   * autostarts the panel twice, or from an entry the page no longer reports.
-   */
-  private async migrateBootEntryName(): Promise<void> {
-    if (!this.options.settings.get().autostart.enabled)
-      return
-    const artifact = await this.bootArtifact()
-    if ('failure' in artifact || artifact.spec.unitName === LEGACY_BOOT_UNIT_NAME)
-      return
-    const spec = artifact.spec
-    try {
-      const own = await this.bootStatus()
-      if (!isInstalledState(own.state))
-        return
-      await this.retireLegacyBootEntry(spec, own.mechanism ?? undefined)
-    }
-    catch {
-      // reported by the boot status the page reads
-    }
-  }
-
-  /** Re-assert the boot entry when the OS still has it but it stopped working. */
-  private async repairBootEntry(): Promise<void> {
-    if (!this.options.settings.get().autostart.enabled)
-      return
-    const status = await this.bootStatus()
-    if (status.state !== 'enabled-failing' && status.state !== 'installed-disabled')
-      return
-    // Belt on top of the probe: a file-backed entry is only repaired when the file
-    // is actually there, so a reporting slip can never turn startup into an install.
-    const fileBacked = status.mechanism === 'systemd-user'
-      || status.mechanism === 'systemd-system'
-      || status.mechanism === 'xdg-autostart'
-      || status.mechanism === 'launchd-agent'
-      || status.mechanism === 'launchd-daemon'
-    if (fileBacked && (status.unitPath === null || !fs.existsSync(status.unitPath)))
-      return
-    // `enabled-failing` is exactly what a system unit that runs the panel as root
-    // looks like once a server refuses to run as root, so this repair rewrites it
-    // with the resolved account. A *working* entry is deliberately not
-    // touched: re-installing stops the panel and hands it to the entry, which is a
-    // person's decision, not a startup side effect — and the status detail names
-    // the wrong account so the page's install button is an informed choice.
-    try {
-      await this.installBoot()
-    }
-    catch {
-      // a failed repair is reported by the status the page reads
-    }
+    await this.boot.repairBootEntry()
+    await this.boot.migrateBootEntryName()
   }
 
   // -------------------------------------------------------------------------
@@ -1113,7 +362,7 @@ export class HomeHostedService extends Service {
     return {
       defaultEntryId: this.options.defaultEntryId,
       // Reported, never re-run: a status read must not be able to start anything.
-      ...(this.startupStartDetail === null ? {} : { startupStart: this.startupStartDetail }),
+      ...(this.lifecycle.startupStart() === null ? {} : { startupStart: this.lifecycle.startupStart() }),
       lanAddress: detectLanAddress(),
       surface: this.options.surface ?? 'web',
       workspace: managedWorkspace(),
@@ -1124,7 +373,7 @@ export class HomeHostedService extends Service {
       panelRootSource: this.options.panelHomeSource ?? 'instance',
       bootUnitName: bootUnitName(this.options.stateDir),
       instances: await this.instances(refresh),
-      boot: await this.bootStatus(),
+      boot: await this.boot.bootStatus(),
       entries: this.entries.describeEntries(new Map(servers.map(view => [view.id, { view, config: view.config }]))),
       servers,
       settings: this.options.settings.get(),
@@ -1164,6 +413,38 @@ export class HomeHostedService extends Service {
   async reclaimPanelToken(): Promise<HomeHostedStatus> {
     await this.connection.reclaimPanelToken()
     return await this.status()
+  }
+
+  bootStatus(mechanism?: BootMechanism): Promise<BootStatus> {
+    return this.boot.bootStatus(mechanism)
+  }
+
+  installBoot(mechanism?: BootMechanism): Promise<{ result: BootInstallResult, status: BootStatus }> {
+    return this.boot.installBoot(mechanism)
+  }
+
+  uninstallBoot(mechanism?: BootMechanism): Promise<{ result: BootInstallResult, status: BootStatus }> {
+    return this.boot.uninstallBoot(mechanism)
+  }
+
+  startPanelNow(): Promise<PanelControlResult> {
+    return this.lifecycle.startPanelNow()
+  }
+
+  stopPanelNow(): Promise<PanelControlResult> {
+    return this.lifecycle.stopPanelNow()
+  }
+
+  startPanelWithDsh(): Promise<PanelControlResult> {
+    return this.lifecycle.startPanelWithDsh()
+  }
+
+  takeoverPanel(force = false): Promise<PanelControlResult> {
+    return this.lifecycle.takeoverPanel(force)
+  }
+
+  startupStart(): string | null {
+    return this.lifecycle.startupStart()
   }
 
   // -------------------------------------------------------------------------
@@ -1366,31 +647,28 @@ export class HomeHostedService extends Service {
       }
 
       case 'boot.install':
-        return await this.installBoot(this.mechanismArg(input.mechanism))
+        return await this.boot.installBoot(this.mechanismArg(input.mechanism))
 
       case 'boot.uninstall':
-        return await this.uninstallBoot(this.mechanismArg(input.mechanism))
+        return await this.boot.uninstallBoot(this.mechanismArg(input.mechanism))
 
       case 'boot.verify':
-        return await this.bootStatus()
+        return await this.boot.bootStatus()
 
       case 'panel.start':
-        return await this.thenSharedAccount(this.startPanelNow())
+        return await this.thenSharedAccount(this.lifecycle.startPanelNow())
 
       case 'panel.stop':
-        // Recorded before the attempt: the automatic start must not bring back a panel whose stop
-        // half-worked. An explicit Start clears it again (see `startPanelNow`).
-        this.panelStoppedByUser = true
-        return await this.stopPanelNow()
+        return await this.lifecycle.stopPanelForUser()
 
       case 'panel.takeover':
-        return await this.thenSharedAccount(this.takeoverPanel(input.force === true))
+        return await this.thenSharedAccount(this.lifecycle.takeoverPanel(input.force === true))
 
       case 'panel.portHolders':
-        return await this.portHoldersNow(typeof input.port === 'number' ? input.port : undefined)
+        return await this.lifecycle.portHoldersNow(typeof input.port === 'number' ? input.port : undefined)
 
       case 'panel.claimPort':
-        return await this.claimPortNow(typeof input.port === 'number' ? input.port : undefined)
+        return await this.lifecycle.claimPortNow(typeof input.port === 'number' ? input.port : undefined)
 
       case 'panel.reclaimToken':
         return await this.reclaimPanelToken()

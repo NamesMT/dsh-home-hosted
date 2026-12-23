@@ -26,6 +26,20 @@ API write never triggers its file watcher. A direct file write does — and the 
 added entry. So the two-phase add exists: write the entry with `autostart: false`, then flip it. See
 [`../docs/ENTRIES.md`](../docs/ENTRIES.md).
 
+## The service and its parts
+
+`src/service.ts` assembles the status and dispatches endpoints; the work is in `src/service/`. The parts
+depend one way: `cli` ← `connection` ← `managed-entries`, `boot-entry` ← `lifecycle`. Each takes a `Pick`
+of the options and of the parts it calls, so its constructor says what it can reach; never hand one the
+service. State has one owner: a part that must reset another's calls a method named for the reason
+(`forgetClient`, `askRefusedAgain`).
+
+Status and dispatch stay together in `service.ts`: both need every part, so a module for either would
+take the whole service as its argument.
+
+A refresh's `/healthz` answers (`HealthReads`) travel as an argument for the same reason: stored on a
+part, an action or an overlapping refresh would act on them.
+
 ## The boot ladder
 
 `src/boot/` is one provider per mechanism behind a shared ladder. `detect()` reports candidates;
