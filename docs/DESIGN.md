@@ -43,19 +43,14 @@ Desktop *app*, but never silently in the background and never with a stable URL 
 not what "the panel keeps it alive" means. Rather than ship that half-behaviour, the harness entry
 stays out of Desktop's panel entirely.
 
-## Config compatibility was dropped, deliberately
+## Older panels
 
-`onPortConflict: kill` (0.6.0), `persistent` (0.6.3), `restart <id>` (0.7.13) and the nullable-`label`
-patch (0.7.21) all predate the release this plugin pins. The plugin used to consult the answering
-panel's version and refuse or drop those keys (`KILL_UNSUPPORTED`), and later to retry a `restart` as a
-stop-then-start pair. Both are gone: the plugin requires `home-hosted@^0.21.0` — for its pinned
-dependency and for a global copy on PATH alike — and refuses an older panel outright, so neither
-check could ever fire again.
+The plugin needs home-hosted `0.22.3` or newer, for its pinned dependency and for a global copy on PATH
+alike, and refuses an older one outright. It carries no per-feature version checks.
 
 An old state root is upgraded by running the latest 0.7.x **once, before installing 0.8** — its first
-run moves the state into `.hh/`. A root a 0.8-era panel left on config schema 1 is lifted
-automatically: a failed start makes the plugin run the panel's own `migrate` and retry, at boot and from
-the page alike. See [PANEL](PANEL.md#upgrading-an-existing-state-root).
+run moves the state into `.hh/`. A root on an older config schema is lifted automatically: see
+[PANEL](PANEL.md#upgrading-an-existing-state-root).
 
 ## Tests
 

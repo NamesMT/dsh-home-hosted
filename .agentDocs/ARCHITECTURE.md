@@ -5,34 +5,15 @@ you can judge a change instead of guessing at it. User-facing behaviour lives in
 
 ## One package, two halves
 
-The host is `src/**` and the browser half is `src/client/**`. `cordis.patch.yml` declares both
-through `dsh.bundle` and `dsh.client`. They share exactly one wire contract,
-`src/shared/contracts.ts`.
+`cordis.patch.yml` declares the host and the browser half through `dsh.bundle` and `dsh.client`.
 
-**Both bundles are committed** (`lib/index.js`, `lib/client.js`), so a change to either half must be
-followed by its build. CI builds too, but a stale `lib/` in a commit is what users install. That is
-what makes a non-registry install work at all: pnpm resolves a local path to `link:` and runs no
-`prepare`, and a git-hosted `prepare` is refused until the user allowlists it in the profile's
-`pnpm-workspace.yaml` — so never move the build behind a `prepare` script. Sourcemaps and `lib/types/`
-are gitignored; `prepack` rebuilds both into the published tarball.
+**Both bundles are committed** because that is what makes a non-registry install work: pnpm resolves a
+local path to `link:` and runs no `prepare`, and a git-hosted `prepare` is refused until the user
+allowlists it. Sourcemaps and `lib/types/` are gitignored; `prepack` rebuilds everything into the
+published tarball.
 
-**The client bundle is CJS with only `react`, `react-dom` and `react/jsx-runtime` external.** Never
-import `@deepseek-ai/*` into it — the host may, the browser half may not.
-
-**`src/shared/` must stay importable by both halves.** It has no imports at all today, which is what
-makes it safe: both esbuild entries inline it and neither pulls in a node builtin. `src/util/*` is the
-host-only one — it uses `node:` APIs and the client never touches it. Adding a node import to
-`src/shared/` would break the client build, so put host-only helpers in `src/util/`.
-
-## The two documentation sets
-
-- `docs/*.md` — **user-facing**, published, split by topic: `DESIGN.md` (index), `BOOT.md`,
-  `PANEL.md`, `ENTRIES.md`, `WORKSPACES.md`, `AGENT-TOOLS.md`. Concise, with depth in `<details>`
-  spoilers. Keep them current in the same commit as the change.
-- `.agentDocs/*.md` — **agent-facing**, not published. The traps and the reasoning behind the rules:
-  this file, `GOTCHAS.md` (an index plus `gotchas/`) and `COMPATIBILITY.md`.
-
-A fact that a user needs goes in `docs/`. A fact that only prevents a future defect goes here.
+**`src/shared/` has no imports**, so both esbuild entries can inline it. A helper that needs `node:` goes
+in `src/util/`; the client imports only `src/util/error.ts` from there, which must stay free of `node:`.
 
 ## Writing to the panel: API first, then file
 
@@ -59,10 +40,9 @@ builders are pure and snapshot-pinned.
 
 ## Agent tools and the page
 
-The page and the tools are two consumers of one `service.call` dispatch, which is why a refusal is
-`ok: false` **inside a successful envelope**: read the payload, not just `envelope.ok`.
+The page calls `service.call`, whose refusals are `ok: false` **inside a successful envelope**: read the
+payload, not just `envelope.ok`.
 
-Tools are declared in `src/tools.ts` against `AgentToolName` and gated by the session's sandbox.
-`src/home-hosted/account-limits.ts` reads what the shared account may do, and refuses a CLI call beyond it. The
-declared parameter list is the *only* thing a model can see, so a field the panel accepts but the tool
-never names is a capability with no way to reach it.
+The tools take a CLI argv or an API method and path, so a new panel feature reaches the model through the
+home-hosted skill, not through a parameter here. `src/tools.ts` classifies the call and asks;
+`src/home-hosted/account-limits.ts` refuses a CLI call beyond what the shared account may do.

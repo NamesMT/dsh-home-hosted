@@ -15,18 +15,9 @@ The plugin resolves the active profile's skills directory and passes it to `skil
 `skills uninstall --dir`. The panel tracks custom directories and refreshes the portable skill.
 Keep harness-specific tools and session lifecycle guidance in this plugin.
 
-The floor first moved *with* the pin at 0.20, and the reason was the credential model rather than the
-config schema.
-
-**0.20.0 removed both CLI commands this plugin used to manage credentials.** `set-token` and
-`HHOSTED_TOKEN` — how every release from 0.9 to 0.19 enrolled the plugin's own API credential — are
-gone, as are `set-password` and `HHOSTED_PASSWORD`. In their place `token create` mints a named,
-scoped API token and prints it once, `account` manages a person's credentials, and a bearer value is
-`<id>:<secret>` split on the first colon. There is no single enrolment path that satisfies both sides
-of that line: a credential enrolled the 0.13 way is a value 0.20 refuses, so this is not a
-lesser-supported copy of an old panel but a panel this plugin cannot authenticate against at all.
-The config schema did **not** move — `CONFIG_SCHEMA` is still 2 — so the older 0.9.0 reasoning below
-still holds, it is simply no longer the binding constraint.
+**The floor is at least 0.20 because of credentials.** 0.20.0 replaced `set-token`/`HHOSTED_TOKEN` and
+`set-password`/`HHOSTED_PASSWORD` with accounts, and a bearer value became `<id>:<secret>`, so this plugin
+cannot authenticate against anything older. The config schema is still 2 (`CONFIG_SCHEMA`).
 
 **`--home` after `--`:** releases up to 0.24.9 take it as the CLI's own, so the tool refuses it
 (`peelDirFlags`). Drop that refusal once the floor passes them.
@@ -41,82 +32,17 @@ release that has it before releasing this plugin, or a new install cannot use th
 installed release, because an updated plugin keeps any older panel the range still admits. Add a command there
 when the plugin comes to need one.
 
-The 0.9.0 reasoning, kept because it explains why the schema gate cannot be relaxed: 0.9.0 raised the
-config schema to 2 **and** made an unstamped file read as schema 1, so a config this plugin created
-without a stamp is refused by 0.9 ("config schema 1 needs 1 migration") while a schema-2 stamp is
-refused by 0.8 as a newer release's file. No stamp satisfies both gates.
-
-The pin tracks the 0.10 line without the floor moving. 0.10.0 is a semver **minor** because it changes
-two things outside the config — two `/api/metrics` series are renamed, and clearing the password,
-switching auth off or restoring `global:secrets` now needs a session rather than a token — and this
-plugin publishes neither: it scrapes no metrics and drives no auth operation over `/api`. Every later
-0.10.x is additive and read as a value, never as a key being present (0.10.3 adds one optional field to
-a WSL-temperature schema this plugin never reads). See
-[PANEL](../docs/PANEL.md#which-home-hosted-runs) for the surfaces checked.
-
-**0.11.0 is a minor with one breaking change, and it does not reach this plugin.** `entries` and
-`files` left the state frame, the SSE frames and `GET`/`PATCH /api/settings` for a separate
-`GET /api/backups`. This plugin reads four things from the panel — `GET /api/servers`,
-`GET /api/workspaces`, `GET /api/settings` (its `control` block only) and the entry writes — and none
-of them carried those fields. The config schema did not move, so for this plugin it is a
-patch-shaped bump; for anyone who built a client against the frame it is a read-the-notes upgrade.
-
-**0.13.1 is a patch with no reach into this plugin.** It only passes `windowsHide: true` to the four
-Windows helper spawns that lacked it, so the panel stops flashing a console window on every resource
-sample (the supervisor ticks each second and samples every five). No schema movement, no API change,
-no new file layout — for this plugin it is the same shape as 0.13.0, which is why the pin moved
-without a floor change.
-
-**0.12.0 and 0.13.0 are both minors, and the one that reaches this plugin is 0.13.0's build layout.**
-0.12.0's breaking changes are all about *inbound* API use, which this plugin does not do: a
-workspace-scoped route now rejects a query key it does not declare (400 rather than a silent drop),
-a public `Host` must be listed in `control.allowedHosts` (421 otherwise), `trustProxy` defaults to
-`loopback`, and `include: ["secrets"]` on a restore needs a session. This plugin sends only the
-`workspace` key, reaches the panel on loopback, and drives no restore — checked by reading
-`ws()` in `panel.ts`, which appends exactly one declared parameter.
-
-0.12.0 also answers **`409 CONFIG_CHANGED_ON_DISK`** where it used to answer 400, when a save would
-overwrite an edit the panel has not read. That cannot reach this plugin: it writes a config file
-directly only on the path where the panel did **not** answer (`service.ts` `applyIntents` and the
-boot-intent helpers), so there is no panel-held baseline to conflict with. It also matters that
-0.13.0 *watches* the file and reloads a hand edit, which is what makes the plugin's own out-of-band
-writes visible to a later panel save rather than silently overwritten.
-
-**0.13.0 code-splits its CLI, and that is what this plugin had to change for.** `CONFIG_SCHEMA` and
-every schema the parity guards read used to live in `dist/cli.js.map`; they now live in
-content-hashed chunks (`dist/chunks/parse-<hash>.js.map`, `dist/chunks/contracts-<hash>.js.map`,
-`dist/chunks/migrate-<hash>.js.map`). Two readers hard-coded the single map path and therefore
-returned nothing:
-
-- `panel-schema.ts` `readConfigSchemaFrom` returned `null`, which this module treats as "unknown"
-  and refuses to stamp on — so every config file the plugin *creates* would have been written
-  without a `meta.schema`, and the panel reads an absent stamp as the **oldest** schema and refuses
-  to boot it. Silent, and in the worst direction.
-- The parity guards read the same map, so `panelEntryFields`, `panelPortConflictPolicies`,
-  `panelNullablePatchFields` and `panelMergeKeys` all threw "not found".
-
-Both now **discover** the published maps and read the first that declares what they want. The
-declarations themselves also changed shape in 0.13.0 — schemas are built on first use
-(`lazy(() => type({…}))`), and `editableFields` became a function — so each reader accepts both
-spellings rather than anchoring on one. `CONFIG_SCHEMA` is still **2**, with the same single 1→2
-step, so no state root needs migrating and `MIN_SUPPORTED_VERSION` does not move.
-
-**One pin bump here is a fix, not a formality: 0.9.10 stopped a bare Windows command resolving to a
-POSIX shim.** `providers/process.ts` tried the extension-less `foo` first, then `.cmd`/`.exe`/… — and
-in `node_modules/.bin` the extension-less `foo` is the `#!/bin/sh` script npm and pnpm write. Node
-cannot spawn it, so the entry started nothing and the panel blamed a missing program. That is
-exactly how this plugin writes its headline entry: a bare `dsh` with `cwd` set so the panel resolves
-it through the project's `node_modules/.bin` (AGENTS.md, *the `dsh` entry stays a bare `dsh`*). On
-Windows, 0.9.0–0.9.9 therefore could not start that entry at all. From 0.9.10 the shim list is
-`['.exe', '.cmd', '.bat', '.ps1']` with the bare name dropped. The floor does not move — Linux and
-macOS were never affected, and a floor is about what this plugin cannot drive at all — but a Windows
-operator on 0.9.x should be told to update rather than left to read a spurious ENOENT.
+**The panel's build layout is a dependency too.** The CLI is code-split, so `CONFIG_SCHEMA` and the
+schemas the parity guards read live in content-hashed chunks. `panel-schema.ts` and
+`test/helpers/panel-schema.ts` therefore **discover** the published sourcemaps and accept both the lazy
+and the eager declaration spelling; the traps are in
+[versions-and-deps](gotchas/versions-and-deps.md).
 
 ### The schema stamp
 
 **A file this plugin creates carries `meta.schema`, read from the pinned release** (`panel-schema.ts`
-reads `CONFIG_SCHEMA` from the dependency's shipped sourcemap). Hard-coding the number is the defect
-this replaced: `2` would be wrong at the next bump, from the other side, and nothing would say so.
+reads `CONFIG_SCHEMA` from the dependency's shipped sourcemap). A hard-coded number would be wrong at the
+next bump, and nothing would say so.
 
 **A write refuses a file whose stamp is not the pinned schema — either direction, or absent.** Below it
 needs `home-hosted migrate`; above it was written by a newer release than this plugin pins. Writing
@@ -135,9 +61,8 @@ the only one that exists after a reboot, when no page can be open. The rule itse
 policy, never the steps.
 
 **The decision is the panel's answer, not its failure text.** `migrate --dry-run` prints
-``migrating <label>: config schema A → B`` at column 0 per file; `^migrating ` is the discriminator,
-and it is byte-identical from 0.9.0 through 0.13.0. Branching on `refusing to start: config schema 1
-needs 1 migration` instead would be a branch on wording, and the exit code cannot stand in for it:
+``migrating <label>: config schema A → B`` at column 0 per file; `^migrating ` is the discriminator.
+Branching on `refusing to start: config schema 1 needs 1 migration` instead would be a branch on wording, and the exit code cannot stand in for it:
 pending-with-`--dry-run` and nothing-to-do both exit 0. `test/panel-migrate` reads the pinned release's
 own `migrate` module from the sourcemap and fails if that line's shape moves — an unanchored match
 silently turns the repair off, which reads as "the start failed for another reason" and is reported
@@ -169,8 +94,7 @@ what the file says; only acting on it is refused.
 A bump is the two constants plus the version-coupled tests — *unless* the release moved something this
 plugin names: a path under `.hh`, `serverSchema`, `/api/settings`, or a CLI subcommand. **Check by use,
 not by filename**: a change that reaches this plugin can live in a function body, and filenames
-disagree as soon as a comment lands in a schema file. `docs/PANEL.md` records which surfaces were
-checked. **Measure a schema question against the real panel, not `--print-config`** — it does not
+disagree as soon as a comment lands in a schema file. **Measure a schema question against the real panel, not `--print-config`** — it does not
 validate the servers file, so a probe built on it reports every case as safe; use `/api/workspaces`
 `configError` or a PATCH status.
 
@@ -189,27 +113,19 @@ expands to `>=0.2.0-rc.1 <0.3.0-0`, so it excludes `0.3.0-rc.2` as well as `0.3.
 caret is never the edit; adding the clause is.
 
 **The devDependency pin is the line compiled and tested against; the peer ranges are the lines
-claimed.** 0.3.0-rc.2 moved two of those pins — `@deepseek-ai/cordis` `~4.0.5` → `~4.2.0` and every
-`@deepseek-ai/dsh-*` package to `0.3.0-rc.2` — and `engines.node` to dsh's own
-`^24.22.3 || >=26.13.1`, since that is the runtime the harness now demands.
+claimed.** `engines.node` follows dsh's own requirement.
 
-**0.3.0's breaking changes do not reach this plugin's code, and that was checked by use.** They are
-the `agent-loop`/declarative-`agents` removal, the Session split, the tool-executor Native/PTC
-registries, and the client `ui-slots`/`ui-primitives`/`ui-dockkit`/`ui-react` packages with
-per-package isolation. This plugin registers through `ctx.tools.register` — the documented path,
-unchanged from 0.2.3-alpha.2 — reads `approval`, `sandboxPolicy`, `userQuestions`, `systemPrompt`,
-`connection`, `profileContext` and `webServer` structurally through `ctx.get`/`ctx.inject` and treats
-an absent one as absent, and registers `settings.section` with `settings.section.icon`, both of which
-dsh 0.3.0 still declares. `exec.agent` is still the runtime Agent that owns `session`
-(`@deepseek-ai/dsh-agent`'s root export, which is *not* `dsh-agent/types`' `{ id }` identity), so the
-sandbox-mode read and `approval.request` still see a session. The generated `dsh` entry
-(`dsh web --port … --host … --no-open --trusted-host …`) is still what the 0.3.0 CLI parses.
+**What this plugin uses of dsh**, to re-check on a bump: `ctx.tools.register`; `approval`,
+`sandboxPolicy`, `systemPrompt`, `connection`, `profileContext` and `webServer`, read
+structurally through `ctx.get`/`ctx.inject` with an absent one treated as absent; the
+`settings.section` and `settings.section.icon` slots; `exec.agent.session`; and the argv of the
+generated entry (`dsh web --port … --host … --no-open --trusted-host …`).
 
 **Re-check a dsh bump with the harness's own verdict, and revert the range to prove the check
 bites.** `evaluatePluginCompatibility(manifest, {}, runtimeVersion)` is importable from a local dsh
 install; run it over the new release *and* over the range being replaced. The mutation is the point:
-this failure is invisible from inside the repo — `typecheck`, all 1119 tests and the build are green
-against 0.3.0-rc.2 packages while `engines.dsh` still refuses that very release, and only the
+this failure is invisible from inside the repo — `typecheck`, the suite and the build are green
+against a release's packages while `engines.dsh` still refuses that very release, and only the
 harness's own verdict (or `dsh plugin add`, which answers *installation rejected: … incompatible*)
 says so.
 
@@ -222,11 +138,9 @@ too, or the panel refuses to boot the file it wrote. The null-group refusal is o
 read by `src/service.ts` **and** `patchEntry`/`patchControl` for the same reason.
 
 **`null` clears a key; `''` stores a blank one, and only a schema that admits `null` may carry it.**
-Clearing a label must send `null` — the panel stores `''`, so every `label ?? id` display then shows a
-blank label and nothing reports a failure. Read the nullable set from the pinned release, never
-hand-list it: `panelNullablePatchFields()` (`test/helpers/panel-schema.ts`) reads `editableFields` from
-the shipped sourcemap and asserts it against the tool layer (`test/tools.test.ts`), so a newly nullable
-field fails the parity guard instead of arriving as a bug.
+Clearing a label must send `null`: the panel stores `''`, so every `label ?? id` display then shows a
+blank label and nothing reports a failure. No test compares the nullable set with the pinned release, so
+check `editableFields` there on a bump.
 
 **A pid is not an identity, and the plugin must never signal on one.** Pids are recycled and a zombie
 answers signal 0. Only the CLI's own `down` may signal, because it alone can prove identity from
@@ -251,9 +165,7 @@ delivery**, never by "is it still alive".
   available" into "run all of these without asking" — an upgrade would silently stop prompting before
   it changed a server. A file carrying `allow` starts with an empty `autoApprove` and must be
   re-ticked by hand; that cost is the point.
-- Every tool always registers; 0.12 replaced the six named tools with `home_hosted_cli` and
-  `home_hosted_api`, so a script that named an old tool must move. `manageDsh` is the only field
-  still bound to `PRE_MERGE_SETTINGS_VERSION`.
+- `manageDsh` is the only field still bound to `PRE_MERGE_SETTINGS_VERSION`.
 
 ## The page
 
@@ -269,58 +181,6 @@ editing `scripts/build-client.mjs` deliberately.
 
 The CLI owns `/_hh`. Never read its local control token into the plugin or expose a route
 around panel authentication. See [The panel](../docs/PANEL.md) for the two channels.
-
-## What an older panel can no longer be
-
-`onPortConflict: kill` (0.6.0), `persistent` (0.6.3), `restart <id>` (0.7.13), the nullable-`label`
-patch (0.7.21) and the relocating pre-workspace root (0.8.0) all predate the floor, so none needs a
-version check; the version probes and the stop-then-start `restart` retry are gone with them.
-`writeConfig` keeps the panel's `meta` and stamps `meta.schema` on a file it creates, read from the
-pinned release: an absent schema reads as the **oldest** shape, while a stamp above what the panel
-understands stops it booting.
-
-## 0.20.0: what moved, and what did not
-
-The jump from 0.13.1 is 579 commits over 832 files with several breaking changes. Each surface was
-checked against the release itself rather than inferred from the changelog; the ones that mattered
-are below, and the ones that did not are recorded so nobody re-derives them.
-
-**Reaches this plugin (all migrated):**
-
-- **Credentials.** `set-token`/`HHOSTED_TOKEN` removed; a bearer value is `<id>:<secret>`. The
-  plugin uses `account create --json` and sends the `<id>:<secret>` pair.
-- **`set-password`/`HHOSTED_PASSWORD` removed.** `account reset <id>` with `HHOSTED_SECRET` replaces
-  it, and the account must be named: an unnamed reset targets `recoveryTarget`, the highest-ranked
-  enabled all-workspaces `admin` — which is the account earlier releases of this plugin made.
-- **The first-run credential moved.** It is now `accounts[{ id, isDefault, initial }]` rather than a
-  top-level `password` object, and `writeAccounts` nulls the legacy fields on every write. A reader
-  looking only at `password` would report `unknown` for every 0.20 home.
-- **`auth.apiTokenSet` now aliases `anyAccountEnabled`.** Enrolment detection reads `accounts[]`;
-  the legacy `apiToken`/`password` are still counted only because an unread pre-0.20 file holds them.
-- **Two entry fields the panel grew.** `deploy` (ordered steps, then a restart) and `secretEnv`
-  (secret env names, values never returned). Neither was advertised to the model before, which meant
-  a capability that existed with no tool to reach it; both are now in `ENTRY_FIELDS` and declared out
-  of scope in the editor, where a half-rendered group would be worse than none.
-- **`migrate` gained a jobs step.** It prints `migrating workspace <id> jobs: …` above the
-  `config schema A → B` line. The plugin's `MIGRATION_STEP_ANCHOR` already required the transition
-  text, so it is unaffected; only the test that located the line by its first `migrating ` needed to
-  search by content.
-
-**Does not reach this plugin (checked, no change):**
-
-- **The jobs split.** `kind`/`schedule` left a server entry for `jobs.config.json`. This plugin
-  never wrote either field, so no entry it manages can be refused for carrying one.
-- **`CONFIG_SCHEMA` is still 2**, and the plugin's recursive chunk-sourcemap walker still resolves
-  it — verified by unpacking the real 0.20.2 tarball, where it lives in
-  `dist/chunks/parse-<hash>.js.map`. The entry maps now cover only 8 sources, so a walker that read
-  `cli.js.map` alone would silently return null.
-- **The secrets path is unchanged** (`.hh/.control-secrets.json`), and accounts are global-only;
-  a workspace `.secrets.json` carries `serverEnv`/`jobEnv`, never a credential.
-- **`/healthz` is still public**, and the plugin reads only `version` from the runtime record — not
-  the credential or status shape, which changed.
-- **Query-flag strictness, lifecycle codes, the OpenAPI restructure, `201` from `POST /api/backups`,
-  and `applyError`** are all client-side concerns; this plugin drives `up`/`down`/`migrate`/`token`
-  and four GETs, and parses none of those payloads.
 
 ## How to test
 

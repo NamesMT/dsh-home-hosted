@@ -156,7 +156,7 @@ asks the panel what servers exist and what state they are in, instead of redisco
 |---|---|---|
 | Linux | `systemd-user`, `systemd-system`, XDG autostart | login, or boot with a system unit / `loginctl enable-linger` |
 | macOS | `launchd-agent`, `launchd-daemon` | login, or boot with the daemon (one-time `sudo`) |
-| Windows | Run key, Task Scheduler | login |
+| Windows | Run key, Task Scheduler | login, or boot as `SYSTEM` with the opt-in `windows-boot` |
 
 When the process cannot elevate, the page prints the exact commands instead — including the
 `launchd-daemon` that starts a Mac **before** login.
@@ -220,8 +220,7 @@ Topic docs, one per area — written for whoever has to touch it next:
 
 One entry (`dsh`), one toggle: the panel keeps it alive, restarts it and reclaims its port. A
 detached restart is recognised on macOS and Linux (`follow`); Windows cannot prove identity through
-a `.cmd` shim, so it uses `onPortConflict: kill`. The plugin pins home-hosted 0.20+, so every key it
-writes is one that panel parses.
+a `.cmd` shim, so it uses `onPortConflict: kill`.
 <sub>Web only — see **dsh Desktop** above.</sub>
 
 </details>

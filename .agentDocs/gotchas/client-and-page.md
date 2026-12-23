@@ -35,21 +35,12 @@ Read before touching the settings page's state, or a sentence the host sends the
   way. The artwork itself is upstream's `docs/branding/logo-mark.svg` — the 16px mark, not the 512
   grid one: at the 30–36px slot the page renders, the full mark's three rack units and nine vent
   slots fall below a pixel and smear.
-- **A host that grows the seat you were working around turns the workaround into a second icon.**
-  dsh before 0.2.2 picked settings-nav glyphs from a closed list of section ids and fell back to its
-  own gear, and `settings.section` projects only `id`/`order`/`label` — so this plugin claimed its own
-  nav row and masked the gear with a house (`settings-nav-icon.ts`). dsh 0.2.2 added a
-  `settings.section.icon` list, scoped by the same id, rendered over that gear as a *fallback* — and
-  moved the gear **inside** a `.navIcon` span, so the stand-in's `button > svg` selector stopped
-  hiding anything. The row then showed the host's gear **beside** our house: the duplicated icon a
-  user reports. Two rules follow. Look for the seat before keeping a workaround, because the host's
-  own contract says it plainly ("register an icon component with the same `id` as its
-  `settings.section` contribution … the component receives `size` in pixels and `active` … without a
-  matching icon registration the shell renders its default glyph"); and treat the **slot's presence
-  as the detection**, stopping the stand-in when it arrives, because the settings shell can mount
-  after the plugin's effect — registering into the seat while the stand-in is still up paints the
-  same duplicate from the other side. A workaround that fakes host UI must be able to *stop*, so the
-  installer returns a stopper (`src/client/index.tsx`, `test/client/index.test.ts`).
+- **A host that grows the seat you were working around turns the workaround into a second icon.** Before
+  dsh 0.2.2 every third-party section wore the shell's gear, so `settings-nav-icon.ts` marks our nav row
+  and masks the gear with a house. Later hosts take the glyph from a `settings.section.icon` list. The
+  **slot's presence is the detection**, and it can arrive after the plugin's effect, so the installer
+  returns a stopper (`src/client/index.tsx`, `test/client/index.test.ts`). The stand-in matches the row's
+  exact **text**, never the shell's hashed class, and an empty label matches nothing.
 - **A host that prints a secret once is a host whose secret you must go and read.** home-hosted
   generates a random first-run password and prints it **once**, on the machine that started the
   panel, deliberately never over its API (`GET /api/auth/session` answers
@@ -60,14 +51,11 @@ Read before touching the settings page's state, or a sentence the host sends the
   (`.hh/.control-secrets.json`, `password.initial` while `isDefault` is true) and show it —
   `src/home-hosted/first-run-password.ts`. Two things to keep straight: a restored `global:secrets`
   keeps the hash but **not always the text**, and an empty box there would read as "your password is
-  blank"; and `isDefault: false` means the stored text is history, not the current password. Two
-  corrections this cost, both worth not repeating: the reader must mirror the panel's `initialPassword`
-  getter **including its legacy branch** (a pre-0.12 home stores only a hash of the shared `hh`, so a
-  text-only reader calls a perfectly recoverable password unrecoverable), and the advice for the truly
-  lost case must be something the person can *do* — telling a Desktop user to run a CLI command was
-  wrong twice over, since this plugin starts the panel (no terminal in front of them) and the command
-  named did not exist in the release pinned at the time (`set-password` was the one). The page offers
-  a button that runs it; `src/home-hosted/panel-password.ts`. **Never let `account reset` choose its
+  blank"; and `isDefault: false` means the stored text is history, not the current password. The
+  reader must mirror the panel's `initialPassword` getter **including its legacy branch**: a pre-0.12
+  home stores only a hash of the shared `hh`. For the truly lost case the page offers a button
+  (`src/home-hosted/panel-password.ts`), since a Desktop user has no terminal in front of
+  them. **Never let `account reset` choose its
   own target:** with no id it picks `recoveryTarget`, the highest-ranked enabled all-workspaces `admin`
   — which is the account earlier releases of this plugin made — so a bare reset replaces the plugin's credential, reports
   success, and leaves both the person and the plugin locked out. The account is always named.

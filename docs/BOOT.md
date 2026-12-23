@@ -308,23 +308,10 @@ unit that died that way reading as merely "disabled" is how someone stops lookin
 
 ## The page says what a mechanism name means
 
-The picker's values are the identifiers the setting stores — `systemd-system`, `systemd-user`,
-`xdg-autostart`, `launchd-agent` — and they are not self-explanatory, so the page prints the host's own
-one-line reason for the chosen one ("systemd is not the init system here (no /run/systemd/system)", "a
-LaunchAgent loads at login, not at boot", "this needs root here, so the plugin stages the plist and
-shows the sudo commands"). Those sentences come from `BootCandidate.reason`, which the host already
-computed for every mechanism, available or not.
-
-Because `auto` is not a mechanism but "let the host decide", the page also names what that decision
-would be: `BootStatus.recommended` is the host's own `recommend()` answer, and `install()` falls through
-to it when nothing is installed (`pickOf(mechanism ?? before.mechanism ?? before.recommended)`). So
-"Automatic" says which mechanism the next install would use, instead of leaving a person to install it
-and read the result. The sentence is only shown while nothing is installed under that mechanism, and it
-is absent — never "undefined" — when a response omits the field.
-
-The `Details` block describes the mechanism that is actually **installed**, which is a different one
-while a switch is pending, so both it and the picker read one shared lookup rather than each formatting
-the name their own way.
+Beside each mechanism name (`systemd-system`, `xdg-autostart`, …) the page prints the host's own reason
+for it on this machine, such as "a LaunchAgent loads at login, not at boot". "Automatic"
+also names the mechanism the next install would use, unless that one is already installed. `Details` describes the mechanism that is
+actually **installed**, which differs while a switch is pending.
 
 ## Privilege
 

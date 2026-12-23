@@ -10,10 +10,8 @@ The panel starts `dsh web` from a server row, so a boot entry never runs dsh its
 at a second generated launcher (`bin/dsh.mjs`), and the launcher has to answer "which dsh" without the
 plugin running.
 
-A local build is the case that broke: a user ran a source checkout while sharing the global `~/.dsh`,
-and the panel started a *different* global dsh on the same data directory, which crashed on the
-version mismatch. Choosing by highest version, with the recorded path only as a tie-breaker, is what
-allowed that. So the record (`bin/dsh-resolved.json`) carries `pinned` — the image this plugin was
+Choosing by highest version alone could start a *different* dsh on the same data directory, which
+crashes on the version mismatch. So the record (`bin/dsh-resolved.json`) carries `pinned` — the image this plugin was
 installed on — and the launcher checks it before any version sort. A pin is carried, never guessed:
 only a caller that *is* the running image adopts a new one (`repin`), so an upgrade that lands
 elsewhere is adopted but a copy found on PATH never displaces the pin. A build whose path is gone
@@ -66,36 +64,18 @@ adopted or customized arguments.
 
 ## The page's editor covers the common fields on purpose
 
-`src/client/entry-editor.tsx` renders eight entry fields — id, command, args, working directory,
-label, port, autostart and port-conflict policy — and the panel's `serverSchema` has 23. The other
-fifteen (`enabled`, `bind`, `persistent`, `env`, `dataEnvs`, `envFile`, `bootstrap`, `dependsOn`,
-`resources`, `backupPaths`, `logBufferLines`, `backupIgnoreGenerated`, `health`, `restart`, `stop`)
-are **deliberately out of scope**, not forgotten.
+The page edits eight fields: id, command, args, working directory, label, port, autostart and
+port-conflict policy. The panel's own editor, which the page links to, sets every field.
 
-The page says so where it happens: *"Entries are managed in the home-hosted panel:"* followed by a
-link to that panel, whose own editor sets every field. So the dsh page is a convenience for the
-common ones, and the panel remains the place a full config is written.
-
-Two properties make that safe, and both are deliberate:
-
-- **A minimal diff cannot destroy what it does not render.** An edit sends only the fields that
-  differ from the stored entry, so `bootstrap`, `envFile` or a `restart` policy is left exactly as it
-  was — the editor cannot silently reset a key it does not show.
-- **The scope is a recorded decision, not an accident.** `EDITOR_FIELDS` and `OUT_OF_SCOPE_FIELDS`
-  are exported, and `test/client/entry-editor` reads the panel's own schema and fails if any field is
-  neither rendered nor declared. A field the panel grows therefore cannot become reachable there and
-  silently absent here — it fails until somebody decides which it is.
-
-The same file asserts the *rendered* labels, not just the list: a field can be declared and never
-drawn, which is the exact shape this guards against.
+An edit sends only the fields that differ from the stored entry, so a `bootstrap`, `envFile` or
+`restart` policy the page does not show is left exactly as it was.
 
 ## Persistence keeps dsh alive across a panel restart
 
 A managed entry asks for `persistent: true`: home-hosted then runs it under its nanny, which owns the
 child and outlives `stopAll()`/`dispose()` — so restarting or stopping the *panel* no longer ends a
 prompt mid-flight. Staying up across a panel stop is the point, not a side effect: the panel's stop
-copy says as much, and 0.7.2 gives the reverse-proxy engine the same treatment ("`down` leaves it
-serving"). A `systemctl stop` still takes both with it unless the unit carries `KillMode=process`,
+copy says as much. A `systemctl stop` still takes both with it unless the unit carries `KillMode=process`,
 which is why that belongs on every unit this plugin writes.
 
 ## Two writes, and why the API comes first
@@ -119,7 +99,7 @@ cannot fall behind it.
 
 ## What the plugin owns
 
-Exactly `autostart`, `onPortConflict`, `persistent` and `stop.killPortHolders` (`OWNED_ENTRY_KEYS`).
+Exactly `autostart`, `onPortConflict`, `persistent` and `stop.killPortHolders`.
 Everything else — command, args, env, health, restart, labels — is the person's, and a patch never
 touches it.
 

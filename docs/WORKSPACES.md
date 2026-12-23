@@ -11,26 +11,11 @@ settings, secrets, logs and nanny state under `.hh/<workspace>/`, while the list
 vitals, backups, UI and `run.json` stay at `.hh/`. A server id is therefore only unique *inside* a
 workspace, and every call has to say which one it means.
 
-The same rule reaches the page. The servers section is not remounted when the viewed workspace
-changes, so anything it holds about a server has to carry the workspace it was made in. Otherwise an
-editor or a confirmation opened on workspace A's `web` stays live under workspace B, and re-binds to
-*B's* `web`. The displayed list is replaced on switch, so the ids simply stop matching. The plugin's
-own in-flight keys (`busyKey`) already included the workspace, and the section's local selections now
-do too.
-
-The scoping is verified by driving the section under `happy-dom` and clicking it — open the editor,
-switch workspace, read the screen — not only by calling the resolver, so the wiring for all three
-selections is exercised. A control case re-renders in the *same* workspace and asserts the editor
-stays open, so the failure cannot be mistaken for "it closed for some other reason".
-
-The same lesson applies to the boot section's own stored state: `bootAttemptView` used to drop the
-mechanism, so its note could only be gated on `state` and a persisted refusal survived a change of
-preference — with the *old* mechanism's copy-pasteable commands. The view carries it now, and both
-the fresh and persisted paths compare it.
+The same rule reaches the page: an editor or a confirmation opened on workspace A's `web` belongs to A,
+and is dropped when you view workspace B.
 
 The plugin manages exactly one workspace — **the panel's `default`**, fixed — because its intent (the
-`dsh` entry, snapshots, reconcile) is a promise about one entry in one place. Making that a setting
-bought nothing but a way to write into the wrong workspace, so it is a constant. Only `default` is
+`dsh` entry, snapshots, reconcile) is a promise about one entry in one place. Only `default` is
 *reconciled*; another workspace is managed the way a person would manage it.
 
 The page and the agent tools are not limited to it. They list every workspace the panel serves
@@ -38,10 +23,7 @@ The page and the agent tools are not limited to it. They list every workspace th
 not), and act on any of them by naming it: `workspace` on the payload, `?workspace=` on the API,
 `.hh/<workspace>/…` on disk.
 
-Every server-shaped tool call therefore carries an explicit `workspace`, required in the JSON: it is
-one argument instead of a paragraph, and it keeps the same call from meaning different things on two
-machines. The RPC endpoint still defaults an absent value (the page always sends one, and a hand-written
-call should not break), but a model is never left to guess.
+An RPC call or CLI command that names no workspace means `default`.
 
 A pre-0.7 root is not read or written at all. It is recognised (`legacyRoot` on the status), refused on
 every write, and the refusal names the one remedy: run the latest 0.7.x once — its first run moves the
@@ -50,8 +32,7 @@ state into `.hh/` — before installing 0.8. Nothing is changed or deleted by th
 ## Several panels on one machine
 
 `home-hosted` can be installed per project, and one install can run several panels from different
-`--home` roots. This plugin drives exactly one — the state root it resolved — so a person with two
-panels used to be indistinguishable from a person with one.
+`--home` roots. This plugin drives exactly one — the state root it resolved.
 
 Discovery is bounded, never a scan of the disk: the managed root (always listed, even before its first
 start), `$HHOSTED_HOME`, the operator's `instanceRoots`, and the `~/.home-hosted*` siblings. Another
@@ -97,7 +78,3 @@ Machine-wide and self-referential endpoints are the exception: `status` describe
 this plugin manages (its payload already lists the others), and the OS boot entry is one entry for that
 same panel. Those refuse a `home` rather than ignoring it, so a caller is never left believing it aimed
 a boot entry at a panel it did not.
-
-The settings stamp moved to 3 for `instancesNotice`, while the tool-name migration stays bound to the
-release that merged the tools: a stamp bump must never re-read a current file's explicit two-tool
-allowlist as "nobody chose".

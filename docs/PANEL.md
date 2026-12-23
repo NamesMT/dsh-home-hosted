@@ -11,26 +11,9 @@ while polling and leaves unchanged launcher records on disk.
 ## Which home-hosted runs
 
 The plugin depends on `home-hosted` at a pinned range and prefers it by default, so the panel is the
-version the plugin was built against. A global install is a supported choice (Options → which
-home-hosted to run), and the page shows both candidates with their versions and can install the pin
+version the plugin was built against. A global install is a supported choice (the **Panel** section),
+and the page shows both candidates with their versions and can install the pin
 globally. An operator's `homeHostedCommand` always wins — that is an instruction, not a preference.
-
-The range is stated twice and both must agree: `dependencies['home-hosted']` in `package.json` and
-`EXPECTED_RANGE` in `resolve.ts` (what the page offers to install, and warns about when a global copy
-is older). Bumping one alone makes the page recommend a range the plugin is not built against.
-`test/resolve` **enforces** that agreement: changing the manifest alone fails, with the constant
-named. The same file asserts `MIN_SUPPORTED_VERSION` lies inside the advertised range, since a floor
-above it would advertise a copy the plugin then refuses.
-
-A bump is therefore those two plus the version-coupled tests — *unless* the release moved something
-this plugin names: a path under `.hh`, `CONFIG_SCHEMA`, `serverSchema`, `/api/settings`, or a CLI
-subcommand. Check that by **use**, not by filename: a file appearing in a diff cannot show that a
-change reaches us, and the two disagree as soon as a comment lands in a schema file.
-
-Two surfaces here are copies of the panel's own semantics, and a bump can silently split them: the
-`applyPatch` fallback and the nullable-`patch` set. Both are read from the pinned release rather than
-hand-listed, so a divergence fails a test instead of arriving as a bug. The reasoning is in
-`COMPATIBILITY.md` under "Copies of the panel's own semantics", in the repo's `.agentDocs/`.
 
 **Upgrading from 0.7 or earlier? Run the latest 0.7.x once first** — that release moves the state into
 `.hh/` — then install 0.8 or later, which refuses an old root rather than reading it as an empty panel.
@@ -43,7 +26,7 @@ the file is readable, it is only un-bootable.
 
 ### Upgrading an existing state root
 
-A root a 0.8-era panel wrote is on config schema 1, and 0.9 refuses to boot it.
+home-hosted refuses to boot a root on an older config schema, such as one a 0.8-era panel wrote.
 
 **This plugin lifts the panel it manages for you.** Both start paths — the page's Start button and the
 generated launcher a boot entry runs — ask the panel's own `migrate --dry-run` after a failed start, and
@@ -66,11 +49,6 @@ it, exactly as above. The same applies when the panel refuses for a reason `migr
 from a *newer* release, an unreadable config): the start's own error is what you get, with the migration's
 refusal appended.
 
-**A pin bump is checked by use, not by filename.** A release can move something this plugin names
-without any file in its diff saying so, so each bump re-derives the surfaces from the published
-sourcemap: `serverSchema` and `editableFields`, the merge keys, the patch schemas, the view
-schemas, and every CLI subcommand and flag driven here.
-
 Two panel behaviours are visible on this page, so they are worth naming:
 
 - **A crashed server answers `/healthz` with 503**, not only an `autostart` one. `probePanel` asks
@@ -92,8 +70,7 @@ the way the unit invokes it and shows the version it answers.
 ## One panel root per state root
 
 Two dsh installs share `~/.dsh` far more often than they should, and each one installing this plugin
-used to mean two plugins editing one panel's state and one autostart unit under one ownership marker —
-so the second install quietly replaced the first's boot entry.
+would otherwise mean two plugins editing one panel's state and one autostart unit.
 
 A panel root is derived per instance: an explicit `$HHOSTED_HOME` wins, and a panel already living at
 `~/.home-hosted` is adopted rather than abandoned (an upgrade must never make every server look like
@@ -130,9 +107,8 @@ none of those are available.
 
 **The account id is shown beside it, because a password alone is not a way in.** The panel signs
 in with `{ id, secret }`, and one home holds several credentials at once — the shared `agents` account,
-or the `dsh-home-hosted` one an earlier release of this plugin made — so a page showing only `hh` leaves a person to guess
-the id, and the nearest guess is a program's account, which refuses that password. Measured on
-a live 0.20.2 panel: `default:hh` → **200**, `dsh-home-hosted:hh` → **401**. The id comes from the
+or the `dsh-home-hosted` one an earlier release of this plugin made — so a password alone leaves a person to
+guess the id. The id comes from the
 credential record itself (`accounts[].id`), falling back to `default` for the pre-0.15 top-level
 `password` shape that carries no id, since `migrateLegacyAccounts` files that one under `default`
 too. The id is not a secret — `account ls` prints it — so it is shown to the user *and* survives
@@ -150,10 +126,8 @@ Two states, because the advice differs and only one is a password:
   text. Nothing can read it back, so the page offers a **button** — see below — rather than stating
   a fact and leaving the person stuck.
 
-**A lockout gets a button, not a command.** The first version told the reader to run
-`home-hosted account reset`. That was wrong twice: this plugin starts the panel, so a Desktop user
-has no terminal in front of them, and that command did not exist in the release pinned at the time —
-the one was `set-password`. So `panel.resetPassword` runs the CLI for them: it generates the secret
+**A lockout gets a button, not a command**, because a Desktop user has no terminal in front of them.
+So `panel.resetPassword` runs the CLI for them: it generates the secret
 with the panel's own alphabet, passes it through `HHOSTED_SECRET` (never argv, which is visible in a
 process list), and returns it once for the page to show with a copy button. The panel's own output
 says a running panel picks a new secret up immediately and signs every browser session out, so no
@@ -172,7 +146,7 @@ non-loopback panel unable to bind.
 
 **An agent never receives the text.** The page and the model are different audiences with different
 blast radii: the person's own machine and own panel, versus something that may summarise a payload
-into a transcript, a log or another tool call. the `status` endpoint answers the whole status object,
+into a transcript, a log or another tool call. The `status` endpoint answers the whole status object,
 so its result is passed through `redactForAgent`, which drops `firstRunPassword.password` and keeps
 `state` — an agent advising a locked-out user still has to tell "the page shows it" apart from "the
 page offers a reset". This is the same posture as the panel's API token, which every status surface
@@ -187,9 +161,7 @@ and `test/client/panel-first-run-password.test.ts` pins what the page does with 
 ### Starting it because dsh started
 
 `PluginSettings.autostartWithDsh` (Plugin settings → "Start the panel when dsh starts", **on by
-default**) starts the panel when dsh launches and the panel is not already answering. Before it,
-the everyday case — someone opens dsh to drive their servers and the panel is down — meant either
-clicking Start, or configuring machine-level autostart for a panel they only ever reach through dsh.
+default**) starts the panel when dsh launches and the panel is not already answering.
 
 It is **not** the Autostart toggle, and the two are deliberately separate. Autostart installs a
 machine-level boot entry: it can need elevation, it changes what the machine does outside dsh, and it
@@ -200,8 +172,7 @@ rule that path already has: it probes before spawning, defers to an installed en
 configured port. Three properties it adds:
 
 - **Non-blocking.** The startup effect fires 2.5 s after dsh starts and is never awaited, so a cold
-  CLI cannot delay a dsh launch. The outcome is recorded on the service and reported as
-  `HomeHostedStatus.startupStart`; reading status never starts anything.
+  CLI cannot delay a dsh launch. Reading status never starts anything.
 - **It never installs a boot entry.** Autostart stays an explicit act.
 - **A stop wins.** `panel.stop` records the person's intent in memory for the session, and the
   automatic start refuses while it is set; `panel.start` clears it again. A panel that reappears
@@ -251,12 +222,6 @@ recovering it.
 Mechanisms that start the panel from outside their own control — a `.desktop` file, a `Run` value, a
 container restart policy — have no stop to offer at all.
 
-**An installed entry can still be supervising nothing.** If the panel was started by something else (a
-hand-run `up`, a distro unit, another supervisor), the entry's stop returns 0 having stopped nothing,
-because there is nothing it started. The helper waits for the recorded pid to go and falls back to the
-CLI's `down` when it does not; starting over a live panel is what leaves the entry failed while the old
-process keeps the port.
-
 </details>
 
 `panel.takeover` replaces an answering panel with the preferred copy. Stopping the old panel also stops
@@ -266,9 +231,7 @@ A detached helper does the work and logs to `bin/panel-takeover.log`.
 
 **The guard has two questions, and they are not the same one.** *Would a panel come back?* Only an
 `autostart` entry starts one, and the entry that does it is the **managed** one — so that is what is
-asked. It used to ask `selfEntryId()` instead, i.e. whether the *answering* panel had spawned this
-process, which refused every replacement of a panel started by anything else (a hand-run `up`, a
-distro unit, another supervisor) — the exact case the button exists for. *Would this session survive?*
+asked. *Would this session survive?*
 `down` stops every non-persistent server, so a session the panel spawned without `persistent` would
 not be there to see the new panel; that is only a fact when the panel really spawned us, which is
 where `selfEntryId()` belongs.
@@ -314,11 +277,7 @@ invents a line break the log never had, and then "the last 2 lines" is one short
 therefore counted in **separators** (`limit + 1`), the same test `logs` makes — counting lines stops
 one early for exactly that reason.
 
-A missing log is an empty one, not an error: a panel that has just started has nothing to say, and
-reporting that as a failure would make the one diagnostic that always works look broken. The new tool
-is **not** added to an existing settings file's allow-list — a tool that did not exist when that file
-was written could not have been deselected, but granting it silently would expand a deliberate
-selection, so the page's checkbox is how it is chosen.
+A missing log is an empty one, not an error: a panel that has just started has nothing to say.
 
 ## What `/_hh` does not offer, deliberately
 
@@ -332,22 +291,9 @@ For other panels, see [Workspaces and several panels](WORKSPACES.md).
 
 ## Two RPC endpoints have no caller, and that is fine
 
-`servers.get` and `entries.restore` are handled by the service, typed in `RpcEndpoint`, and tested —
-but no client or agent tool invokes either, which is the shape worth checking rather than assuming.
-
-Both are **redundant surface, not unreachable capability**:
-
-- `entries.restore`'s job is reached through `entries.remove`, which restores an entry this plugin
-  merely adopted instead of deleting it (`removeManagedEntry` → the `adopted` branch). That is proven
-  behaviourally, not by reading: `test/service` removes an adopted entry and asserts the panel got no
-  `DELETE` and the entry's own `onPortConflict` came back.
-- `servers.get` returns one entry's view, and `servers.list` — which every consumer uses — returns
-  every entry's view for the workspace.
-
-They are left in place rather than deleted: they are a coherent RPC surface for a caller that wants
-one entry, deleting them is a wire change for no user-visible gain, and the capability each names is
-already reachable. Recorded here so the next reader does not have to re-derive whether it was an
-oversight.
+Neither the page nor an agent tool calls `servers.get` or `entries.restore`. Both are redundant rather
+than missing capability: `servers.list` returns the same view for every entry, and `entries.remove`
+restores an entry this plugin only adopted. They stay, because removing one is a wire change for no gain.
 
 ## Credentials
 

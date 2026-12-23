@@ -24,7 +24,7 @@ evidence.
   condition, do not delete the fallback (`src/home-hosted/dsh-entry.ts`). A case fold is right only on
   user-typed text, never on identities.
 - **A refusal that denies a capability the caller mistyped is worse than one naming the mistake** —
-  `boot.install` now names the accepted set from `BOOT_MECHANISM_NAMES` (`src/tools.ts`). Prevent a
+  `boot.install` now names the accepted set from `BOOT_MECHANISM_NAMES` (`src/service.ts`). Prevent a
   mistake where you can, explain it where you cannot, and check the path is one actually hit.
 - **When a comment promises something the runtime provides, drive the real thing and assert it** —
   the cross-origin redirect token strip (`test/panel.test.ts`), `shell: false`

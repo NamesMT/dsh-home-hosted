@@ -14,17 +14,13 @@ still let a member vanish.
   fixture are no guard (`test/service.test.ts`).
 - **The list is the source and the type is derived** (`type X = (typeof LIST)[number]`); a
   hand-written union beside an annotated array leaves **presence** unchecked.
-- **Mutate one side and read the error count; do not judge by looking** — `AgentToolName` looked
-  guarded yet removing a list name gave 0 errors; it and `OnPortConflict` are derived now.
 - **The harm decides whether it matters** — an omission is a defect only where the list *validates*
-  or *explains* (`AGENT_TOOL_NAMES`, `ON_PORT_CONFLICT_POLICIES`).
+  or *explains* (`ON_PORT_CONFLICT_POLICIES`).
 - **A `Record<X, …>` or exhaustive switch is already compiler-checked** (`ForeignMechanism`,
   `TokenState`, `CliSource`, `BootState`); a union with no parallel list cannot have this bug.
-- **A deliberate subset is not a parallel list** (`MUTATING_AGENT_TOOLS`, `INSTALLED_STATES`,
+- **A deliberate subset is not a parallel list** (`INSTALLED_STATES`,
   `BOOT_MECHANISM_NAMES` omitting `auto`), and `FOREIGN_MECHANISMS`' omissions mean "cannot be aimed
   at another panel".
-- **A constant nothing imports enforces nothing** — `OWNED_ENTRY_KEYS` named a rule only
-  `ownedPatch`'s literals enforce (`src/home-hosted/entries.ts`).
 - **A ratio bound tuned for long words is wrong for short ones**; the distance must also be small in
   **absolute** terms, and suffix scoring breaks the other half (`src/util/suggest.ts`).
 - **An input that is already valid has no typo**, and for a suggestion the wrong hint is worse than

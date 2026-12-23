@@ -170,7 +170,7 @@ write the artifact.
 - **The same shape hid in every direct CLI call.** `cliExec`, `uiManage`'s `runUi` and the preflight
   each did `run(launch.program, …)`; under Desktop that is the Electron binary, so every direct CLI
   command and UI subcommand would have opened the app. Anything that spawns the CLI goes through
-  `launchProgram`/`launchArgv`. What remains legitimately using `process.execPath` is the *inside* of a
+  `launchArgv`. What remains legitimately using `process.execPath` is the *inside* of a
   generated launcher (`launcher.ts`, already running under a real node) and `dsh-entry.ts`'s row, which
   Desktop refuses anyway.
 - **`schtasks /End` is not a stop, and not reliably a kill either — measured.** On Windows 11 through
@@ -204,6 +204,5 @@ write the artifact.
 
 ## Generated scripts
 
-- **Two copies of one algorithm inside separate generated scripts are real duplication; two copies in
-  normal modules are not always.** `src/home-hosted/launcher.ts` shares seven helpers, none
-  byte-identical; the one that was became `COMPARE_VERSIONS_SOURCE` (`test/launcher.test.ts`).
+- **The two generated launchers share code only through source strings** interpolated into both, such as
+  `COMPARE_VERSIONS_SOURCE`, which must also stay in step with `compareVersions` in `resolve.ts`.
