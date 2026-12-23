@@ -3,11 +3,10 @@
  * Nothing here invokes a real systemctl/launchctl/schtasks/reg.exe.
  */
 import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import type { BootProviderContext, BootRunResult, BootSpec } from '../../src/boot/types.js'
 import { parsePasswd } from '../../src/boot/common.js'
 import type { PasswdEntry } from '../../src/boot/types.js'
+import { scratchDir } from '../helpers/temp.js'
 
 export interface RunCall {
   command: string
@@ -51,7 +50,7 @@ export function fakeRun(handler: FakeHandler = () => ({ code: 0 })): FakeRunner 
 }
 
 export function tempHome(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'hh-boot-'))
+  return scratchDir('hh-boot-')
 }
 
 export function cleanup(dir: string): void {

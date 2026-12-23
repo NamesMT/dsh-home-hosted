@@ -1,20 +1,34 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { expect } from 'vitest'
+import { afterAll, expect } from 'vitest'
 
 export interface TempDir {
   path: string
   cleanup: () => void
 }
 
-/** A scratch directory outside the repo, removed when the test finishes. */
+const created: string[] = []
+
+// Registered on import, so it runs after the test file's own teardown has closed its servers.
+afterAll(() => {
+  for (const dir of created.splice(0))
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+})
+
+/** A scratch directory outside the repo, removed at the latest when its test file ends. */
+export function scratchDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  created.push(dir)
+  return dir
+}
+
+/** {@link scratchDir}, for a test that wants to remove it earlier. */
 export function tempDir(prefix = 'dsh-home-hosted-'): TempDir {
-  const created = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   // Canonicalised: on macOS `os.tmpdir()` is reached as `/var/...` while the
   // product resolves it to `/private/var/...`, and a test comparing the two
   // would fail on a path that is really the same file.
-  const dir = fs.realpathSync.native(created)
+  const dir = fs.realpathSync.native(scratchDir(prefix))
   return {
     path: dir,
     cleanup: () => {
