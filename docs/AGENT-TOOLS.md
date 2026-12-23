@@ -24,7 +24,7 @@ Each call is classified before it runs:
 | **read** — never asks | `status`, `ls` (`--all` and `--port` too), `show`, `usage`, `logs`, `job ls/runs/log`, `workspace ls`, `secret ls`, `backup list`, `skills status`, `--help`, a `--dry-run` (after the command's own words or `--json`) | every JSON `GET` |
 | **lifecycle** | `start`, `stop`, `restart <id>`, `free-port`, `deploy`, `job run/stop`, `up`, `down`, `restart` | `POST …/start\|stop\|restart\|free-port\|deploy\|clear-logs`, `POST /api/jobs/<id>/run\|stop` |
 | **config** | `add`, `edit`, `rm`, `import`, `migrate`, `secret set/unset`, `job add/edit/rm/enable/disable`, `workspace add/rename/rm` | writes under `/api/servers`, `/api/jobs`, `/api/workspaces`, DDNS, notifications |
-| **maintenance** | `backup`, `skills`, `account` (a bare `account shared` is a read), `token`, `ui-*`, `setup-temp` | everything else (settings, auth, backups, proxy, TLS) |
+| **maintenance** | `backup`, `skills`, `account` (a bare `account shared` is a read), `ui-*`, `setup-temp` | everything else (settings, auth, backups, proxy, TLS) |
 
 A change asks the approval service unless its class is in `agentTools.autoApprove` — or the session
 is already `danger-full-access`, which granted exactly what the prompt would ask (asking anyway fails
@@ -48,7 +48,7 @@ A refused or missing credential is reported, never repaired by a tool: the agent
 select **Set up shared account** on the Panel page.
 
 Refused outright, with what to do instead: `account shared` with anything but `--json` (no agent creates,
-replaces or prints the shared credential, even under Full access), an `account` or `token` change that names `agents`, a
+replaces or prints the shared credential, even under Full access), an `account` change that names `agents`, a
 workspace written any way but one `--workspace <id>` or `-w <id>`, joined short flags (`-yw`) and
 `--no-…=…`, which the CLI reads another way, a flag whose value is `--` or `--no-…`, a `--home` after `--`, removing the harness entry (`rm` or the API), `--follow` and
 `up --foreground` (they never return), `mcp`, `init`, `service install/uninstall` (the boot entry is
@@ -70,7 +70,7 @@ agent with a shell can run the CLI itself.
 | `logs` | `logs`, `job log` |
 | `lifecycle` | `start`, `stop`, `restart`, `deploy`, `free-port`, `job run/stop`, `up`, `down` |
 | `config` | every other change |
-| `admin` | `account`, `token`, `ui-*`, and `backup restore`, since an archive can replace the accounts |
+| `admin` | `account`, `ui-*`, and `backup restore`, since an archive can replace the accounts |
 
 No command needs `proxy`. `lifecycle` and `config` include `read` and `logs`; `admin` includes everything.
 

@@ -404,10 +404,9 @@ describe('the agent tools', () => {
     expect(planCli(['skills'], FACTS).verdict.kind).toBe('maintenance')
   })
 
-  it('still manages API tokens', () => {
-    expect(planCli(['token', 'ls'], FACTS).verdict.kind).toBe('read')
-    expect(planCli(['token', 'create', '--name', 'monitor'], FACTS).verdict.kind).toBe('maintenance')
-    expect(planCli(['token', 'revoke', 'agents'], FACTS).verdict.kind).toBe('refuse')
+  it('refuses the old token commands: accounts replaced them', () => {
+    for (const args of [['token', 'ls'], ['token', 'create', '--name', 'monitor']])
+      expect(planCli(args, FACTS).verdict.kind).toBe('refuse')
   })
 
   it('never changes the shared account through the ordinary account commands', () => {

@@ -81,7 +81,7 @@ describe('limitRefusal', () => {
       expect(planCli(args, FACTS), args.join(' ')).toEqual({ verdict: { kind: 'read' } })
     expect(planCli(['add', 'x', '--', 'node', '-v'], FACTS).verdict.kind).toBe('config')
     expect(refusal(['edit', 'web', '--set', 'port=1'], limits({ scopes: ['lifecycle'] }))).toContain('config')
-    for (const args of [['token', 'create', '--name', 'x'], ['account', 'ls'], ['account', 'create', 'bot'], ['ui-update', '--yes'], ['backup', 'restore', 'x.zip', '--all', '--confirm']]) {
+    for (const args of [['account', 'ls'], ['account', 'create', 'bot'], ['ui-update', '--yes'], ['backup', 'restore', 'x.zip', '--all', '--confirm']]) {
       expect(refusal(args, limits()), args.join(' ')).toContain('admin')
       expect(refusal(args, limits({ scopes: ['admin'] })), args.join(' ')).toBeNull()
     }

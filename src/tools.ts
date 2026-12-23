@@ -119,7 +119,7 @@ function entryRef(word: string): { id: string, workspace?: string } | null {
 }
 
 /** Commands whose next word names what they do. */
-const SUBCOMMAND_GROUPS = new Set(['job', 'workspace', 'secret', 'backup', 'skills', 'account', 'token', 'service'])
+const SUBCOMMAND_GROUPS = new Set(['job', 'workspace', 'secret', 'backup', 'skills', 'account', 'service'])
 
 const HARNESS_WARNING = (id: string): string => `"${id}" is the dsh harness running this session: stopping or restarting it ends the session`
 
@@ -171,7 +171,7 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   const workspaceAt = flags.findIndex(word => word === '-w' || word === '--workspace' || word.startsWith('--workspace='))
   const workspace = workspaceAt < 0 ? undefined : flagValue(flags.slice(workspaceAt), flags[workspaceAt]!.split('=', 1)[0]!) ?? ''
   if (flags.some((word, at) => at !== workspaceAt && /^(?:--(?:no-)?w(?:orkspace)?(?:=|$)|-w$)/.test(word))
-    || (workspace !== undefined && command !== 'account' && command !== 'token' && !/^[^\s-]\S*$/.test(workspace)))
+    || (workspace !== undefined && command !== 'account' && !/^[^\s-]\S*$/.test(workspace)))
     return refuse('name one workspace, once, as --workspace <id>')
   // A blank id is an unset variable, and `restart ""` restarts the whole panel. An unchecked one is a path
   // to releases up to 0.24: `logs ../../x`.
@@ -277,10 +277,9 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'skills':
       return second === 'status' || (second === 'export' && rest[2] === '-') ? read : change('maintenance')
     case 'account':
-    case 'token':
       // Every other form makes, replaces or prints the credential all agents here share: a person's act,
       // whatever this session is allowed to do.
-      if (command === 'account' && second === 'shared') {
+      if (second === 'shared') {
         return rest.slice(2).every(word => word === '--json')
           ? read
           : refuse('only the user sets up or replaces the shared agent account. Ask them to select "Set up shared account" on the plugin\'s Panel page, or to run this command in their own terminal')
