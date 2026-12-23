@@ -38,13 +38,15 @@ import { activationLogPath, installGlobal, spawnActivation, spawnDetached, spawn
 import { launchArgv, NO_INTERPRETER_DETAIL, nodeInterpreter } from './home-hosted/node-interpreter.js'
 import { readSkillTarget, skillTargets } from './home-hosted/agent-skill-state.js'
 import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
-import { PanelClient, PanelError, probeToken, verifyToken } from './home-hosted/panel.js'
-import { type PanelRuntime, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
+import { PanelClient, PanelError, probeToken } from './home-hosted/panel.js'
+import type { TokenProbe } from './home-hosted/panel.js'
+import { answersForHome, credentialOrigin, type PanelRuntime, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
 import { firstRunPassword } from './home-hosted/first-run-password.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
-import { flagValue } from './util/args.js'
-import { credentialEnrolled, credentialInTheWay, ensureToken, MANAGED_TOKEN_NAME, readStoredToken, reclaimToken, tokenSlot } from './home-hosted/token.js'
+import { peelDirFlags } from './util/args.js'
+import type { SharedAccountResult } from './home-hosted/token.js'
+import { accountStamp, forgetStoredToken, heldTokens, mayCreateUnasked, mayWriteEntries, PROGRAM_ACCOUNT_IDS, rememberShared, setUpSharedAccount, sharedAccount, tokenSlot } from './home-hosted/token.js'
 import type { SettingsStore } from './settings.js'
 import { bootUnitName, dshHome } from './util/paths.js'
 import type { RunResult } from './util/exec.js'
@@ -208,6 +210,7 @@ interface LiveEntry {
 export class HomeHostedService extends Service {
   private clientCache: CachedClient | null = null
   /** The last token this service proved against a panel, so a poll does not re-probe it. */
+  private readonly refusals = new Map<string, { runtime: PanelRuntime, stamp: string, times: number, until: number }>()
   private tokenProof: { runtime: PanelRuntime, token: string, until: number } | null = null
   private tokenDetail = ''
   /** When a missing managed entry was last put back, so a poll cannot become a write loop. */
@@ -351,39 +354,88 @@ export class HomeHostedService extends Service {
     )
   }
 
-  /** An automatic read may use a stored token but must never mint or replace one. */
-  private storedForeignClient(home: string): PanelClient | null {
+  /**
+   * The first credential held for a panel that it accepts. It never makes one: a poll reaches this.
+   * `probe` is what the panel said when none was accepted, or `null` when none is held.
+   */
+  private async acceptedToken(home: string, runtime: PanelRuntime, slot?: string, timeoutMs = 5000): Promise<{ token: string | null, probe: TokenProbe | null }> {
+    rememberShared(home, this.options.stateDir)
+    const held = heldTokens(home, this.options.stateDir, slot)
+    if (held.length === 0)
+      return { token: null, probe: null }
+    if (!(await answersForHome(home, runtime)))
+      return { token: null, probe: 'unreachable' }
+    let refused = false
+    let probe: TokenProbe | null = null
+    for (const token of held) {
+      const proven = this.tokenProven(runtime, token)
+      const answer = proven
+        ? 'ok'
+        : this.tokenRefused(home, runtime, token) ? 'refused' : await probeToken(credentialOrigin(runtime), token, timeoutMs)
+      if (answer === 'ok') {
+        // The shared account took over from the one an earlier release minted.
+        if (refused)
+          forgetStoredToken(this.options.stateDir, slot)
+        // Only the panel's own answer counts as proof, or a poll would extend an old one for ever.
+        if (!proven)
+          this.proveToken(runtime, token)
+        return { token, probe: answer }
+      }
+      if (answer === 'refused') {
+        refused = true
+        this.refuseToken(home, runtime, token)
+      }
+      // One that could not be asked leaves the answer open, whatever another was told.
+      probe = probe === 'unreachable' ? probe : answer
+    }
+    return { token: null, probe }
+  }
+
+  /** A client that reports a refusal back, so the proof and the cached client go with it. */
+  private clientFor(home: string, runtime: PanelRuntime, token: string, options: { workspace?: string, timeoutMs?: number } = {}): PanelClient {
+    return new PanelClient({
+      baseUrl: credentialOrigin(runtime),
+      token,
+      ...options,
+      onRefused: () => this.refuseToken(home, runtime, token),
+    })
+  }
+
+  /** An automatic read uses a credential already held for that panel, and never makes one. */
+  private async storedForeignClient(home: string): Promise<PanelClient | null> {
     const runtime = readRuntime(home)
     if (!runtime?.url)
       return null
-    const token = readStoredToken(this.options.stateDir, tokenSlot(home))
-    return token === null ? null : new PanelClient({ baseUrl: runtime.url, token, timeoutMs: 5000 })
+    const slot = tokenSlot(home)
+    const held = heldTokens(home, this.options.stateDir, slot)
+    // One credential needs no separate proof: the read itself is one.
+    const only = held.length === 1 && !this.tokenRefused(home, runtime, held[0]!) && await answersForHome(home, runtime) ? held[0]! : null
+    const token = held.length > 1 ? (await this.acceptedToken(home, runtime, slot)).token : only
+    return token === null ? null : this.clientFor(home, runtime, token, { timeoutMs: 5000 })
   }
 
   /**
-   * A client for another panel: the plugin's own credential for that state root,
-   * minted and enrolled the first time it is needed, proved against the panel,
-   * and replaced when the panel no longer accepts it.
-   *
-   * home-hosted keeps only a hash, so an existing token this plugin does not hold
-   * can only be replaced — which is what choosing this mechanism means.
+   * A client for another panel, because the caller chose its API: that panel's shared account, created
+   * when there is none. One that exists with a secret nobody here holds is left alone, since replacing
+   * it would cut off whatever does.
    */
   private async foreignClient(home: string): Promise<PanelClient> {
     const runtime = readRuntime(home)
-    if (runtime === null || runtime.url.length === 0)
+    if (runtime === null || runtime.url.length === 0 || !(await answersForHome(home, runtime)))
       throw new HomeHostedError(`no panel is running at ${home}, so its API cannot be used`, 'PANEL_UNAVAILABLE')
-    const slot = tokenSlot(home)
-    const exec = async (args: string[], env: Record<string, string | undefined>) => await this.cliExec(args, env)
-    const stored = readStoredToken(this.options.stateDir, slot)
-    if (stored !== null && await verifyToken(runtime.url, stored))
-      return new PanelClient({ baseUrl: runtime.url, token: stored, workspace: this.managedWorkspace() })
-
-    const enrolled = stored !== null || credentialEnrolled(home)
-      ? await reclaimToken({ home, stateDir: this.options.stateDir, exec, slot })
-      : await ensureToken({ home, stateDir: this.options.stateDir, exec, slot })
-    if (enrolled.token === null)
-      throw new HomeHostedError(enrolled.detail, 'TOKEN_UNAVAILABLE')
-    return new PanelClient({ baseUrl: runtime.url, token: enrolled.token, workspace: this.managedWorkspace() })
+    const accepted = await this.acceptedToken(home, runtime, tokenSlot(home))
+    if (accepted.probe === 'unreachable')
+      throw new HomeHostedError(`the panel at ${home} did not say whether it accepts this credential`, 'PANEL_UNAVAILABLE')
+    let { token } = accepted
+    if (token === null) {
+      const shared = await this.setUpShared(home, false)
+      if (shared.token === null)
+        throw new HomeHostedError(shared.detail, 'TOKEN_UNAVAILABLE')
+      if (this.tokenRefused(home, runtime, shared.token))
+        throw new HomeHostedError(`the panel at ${home} refuses its shared account's credential; try again in a few minutes`, 'TOKEN_UNAVAILABLE')
+      token = shared.token
+    }
+    return this.clientFor(home, runtime, token, { workspace: this.managedWorkspace() })
   }
 
   /**
@@ -618,49 +670,64 @@ export class HomeHostedService extends Service {
       && samePanel(this.tokenProof.runtime, runtime) && this.tokenProof.token === token
   }
 
+  /**
+   * Whether this panel refused this token and nothing about its account changed since. Every refusal
+   * counts towards the panel's lockout for this address, which a person on this machine shares, so it
+   * is asked again ever more rarely. Not never: the panel also refuses a good one while locked out.
+   */
+  private tokenRefused(home: string, runtime: PanelRuntime, token: string): boolean {
+    const known = this.refusals.get(token)
+    return known !== undefined && known.until > Date.now() && samePanel(known.runtime, runtime)
+      && known.stamp === accountStamp(home, token)
+  }
+
+  private refuseToken(home: string, runtime: PanelRuntime, token: string): void {
+    if (this.tokenProof?.token === token)
+      this.tokenProof = null
+    if (this.clientCache?.token === token)
+      this.clientCache = null
+    if (this.tokenRefused(home, runtime, token))
+      return
+    const stamp = accountStamp(home, token)
+    const known = this.refusals.get(token)
+    const times = known !== undefined && known.stamp === stamp && samePanel(known.runtime, runtime) ? known.times + 1 : 0
+    this.refusals.set(token, { runtime, stamp, times, until: Date.now() + Math.min(60_000 * 2 ** times, 3_600_000) })
+  }
+
   private proveToken(runtime: PanelRuntime, token: string): void {
+    this.refusals.delete(token)
     this.tokenProof = { runtime, token, until: Date.now() + 30_000 }
   }
 
   async panelStatus(): Promise<PanelStatus> {
     const runtime = this.runtime()
-    const stored = readStoredToken(this.options.stateDir)
     // The panel is judged by whether it *answers*, never by whether its pid exists: the OS
     // recycles pids, so a live one is not an identity (home-hosted 0.7.20 fixes the same class).
     // A dead pid is only ever a fallback for something too wedged to answer, and the page
     // reports that separately as `reachable: false` with the token state measured below.
     const answered = runtime !== null && await probePanel(runtime.url)
 
-    // The token state is measured, not assumed: when the panel answers, the
-    // plugin's own token is proved against it. A refusal is `stale`; a panel
-    // that would not answer the API call leaves the state `unknown` rather than
-    // claiming a measurement that was never taken.
+    // The token state is measured, not assumed: when the panel answers, every credential held for it
+    // is proved against it. A refusal is `stale`; a panel that would not answer the API call leaves
+    // the state `unknown` rather than claiming a measurement that was never taken.
     let token: PanelStatus['token'] = 'unknown'
     let tokenVerified = false
+    let mayWrite = false
+    const shared = sharedAccount(this.options.home)
     if (answered) {
-      if (stored === null) {
-        token = credentialInTheWay(this.options.home) ? 'present' : 'absent'
+      const accepted = await this.acceptedToken(this.options.home, runtime, undefined, TOKEN_PROBE_TIMEOUT_MS)
+      if (accepted.probe === null) {
+        token = shared === null ? 'absent' : 'present'
       }
-      else if (this.tokenProven(runtime, stored)) {
-        token = 'enrolled'
+      else if (accepted.probe !== 'unreachable') {
+        token = accepted.token === null ? 'stale' : 'enrolled'
         tokenVerified = true
       }
-      else {
-        const probe = await probeToken(runtime.url, stored, TOKEN_PROBE_TIMEOUT_MS)
-        if (probe === 'ok') {
-          token = 'enrolled'
-          tokenVerified = true
-          this.proveToken(runtime, stored)
-        }
-        else if (probe === 'refused') {
-          token = 'stale'
-          tokenVerified = true
-        }
-      }
+      mayWrite = accepted.token !== null && mayWriteEntries(this.options.home, accepted.token, this.managedWorkspace())
     }
 
-    // A token the panel refuses is not a write path, however present it is on disk.
-    const writeVia: PanelStatus['writeVia'] = token === 'enrolled' ? 'api' : 'file'
+    // Neither a refused token nor one the person did not grant `config` is a write path.
+    const writeVia: PanelStatus['writeVia'] = mayWrite ? 'api' : 'file'
 
     /**
      * The first-run password, when the panel is still using it.
@@ -686,6 +753,7 @@ export class HomeHostedService extends Service {
       writeVia,
       token,
       tokenVerified,
+      ...(token !== 'enrolled' && shared?.scopes ? { sharedScopes: shared.scopes } : {}),
       ...(password.state === 'recorded' || password.state === 'unrecorded'
         ? { firstRunPassword: password.state === 'recorded' ? { state: 'recorded' as const, account: password.account, password: password.password } : { state: 'unrecorded' as const } }
         : {}),
@@ -693,14 +761,18 @@ export class HomeHostedService extends Service {
       ...(this.startupStartDetail === null ? {} : { startupStart: this.startupStartDetail }),
       detail: answered
         ? (token === 'enrolled'
-            ? (this.tokenDetail || 'the panel is answering and this plugin holds a token')
+            ? (mayWrite
+                ? (this.tokenDetail || 'the panel is answering and accepts this plugin\'s credential')
+                : 'the shared agent account may not change servers here, so entry changes go to the workspace config file; grant it `config` in the panel\'s Accounts to use the API')
             : token === 'stale'
-              ? 'the panel refused this plugin\'s API token, so writes go straight to the workspace config file; regenerate the token'
+              ? 'the panel refused this plugin\'s credential, so writes go straight to the workspace config file until the shared agent account is set up again'
               : token === 'present'
-                ? 'the panel is answering, but home-hosted already holds an API token this plugin does not have'
+                ? shared?.enabled === false
+                  ? 'the shared agent account is disabled; enable it in the panel\'s Accounts to use it'
+                  : 'the panel is answering, but the shared agent account\'s secret is not kept on this machine'
                 : token === 'absent'
-                  ? 'the panel is answering but no API token is enrolled for it yet; writes go to the workspace config file until one is'
-                  : 'the panel answered, but the plugin\'s token could not be checked')
+                  ? 'the panel is answering but there is no shared agent account yet; writes go to the workspace config file until one is created'
+                  : 'the panel answered, but this plugin\'s credential could not be checked')
         : (runtime === null
             ? 'no .hh/run.json: the panel is not running, so entries are written straight to the workspace config file'
             : token === 'present' || token === 'stale'
@@ -710,32 +782,23 @@ export class HomeHostedService extends Service {
   }
 
   /**
-   * Replace the panel's API token with a fresh one and prove it.
+   * Make the machine's shared agent account usable and prove it: create it, or replace a secret this
+   * machine no longer holds. Only the page's button calls this.
    *
-   * home-hosted keeps only a hash, so a token this plugin does not hold cannot
-   * be recovered: a new token replaces the old hash in one CLI write, and it is
-   * proved against the answering panel before being reported.
-   *
-   * The panel is not required to be *answering*: a missing or refused token is a
-   * common reason it cannot be reached at all, and refusing the repair for that
-   * reason would leave no way out from the page. Only a panel that was never
-   * started is refused — there is nothing to enrol a token against yet.
+   * The panel is not required to be *answering*: a refused credential is a common reason it cannot be
+   * reached. Only a panel that was never started is refused.
    */
   async reclaimPanelToken(): Promise<HomeHostedStatus> {
     const runtime = this.runtime()
     if (runtime === null) {
       throw new HomeHostedError(
-        'the panel has not been started, so there is nothing to enrol a token against; start it first',
+        'the panel has not been started, so it has no accounts yet; start it first',
         'PANEL_UNAVAILABLE',
       )
     }
     const answering = await probePanel(runtime.url)
 
-    const result = await reclaimToken({
-      home: this.options.home,
-      stateDir: this.options.stateDir,
-      exec: (args, env) => this.cliExec(args, env),
-    })
+    const result = await this.setUpShared(this.options.home, true)
     // Whatever happened, nothing cached was built from the token in play now.
     this.clientCache = null
     this.tokenProof = null
@@ -744,57 +807,100 @@ export class HomeHostedService extends Service {
       throw new HomeHostedError(result.detail, 'TOKEN_RECLAIM_FAILED')
 
     if (!answering) {
-      // Enrolled, but there is nothing to hand it to yet. The page says so
+      // Ready, but there is nothing to hand it to yet. The page says so
       // instead of claiming a verification it could not take.
       this.tokenDetail = `${result.detail}; the panel is not answering, so it could not be proved yet`
       return await this.status()
     }
 
-    const probe = await probeToken(runtime.url, result.token, TOKEN_PROBE_TIMEOUT_MS)
+    const probe = await answersForHome(this.options.home, runtime)
+      ? await probeToken(credentialOrigin(runtime), result.token, TOKEN_PROBE_TIMEOUT_MS)
+      : 'unreachable'
     if (probe !== 'ok') {
       throw new HomeHostedError(
         probe === 'refused'
-          ? 'a fresh token was enrolled, but the panel refused it; check the panel log before trying again'
-          : 'a fresh token was enrolled, but the panel stopped answering before it could be verified',
+          ? 'the shared account is ready, but the panel refused it; check the panel log before trying again'
+          : 'the shared account is ready, but the panel stopped answering before it could be verified',
         'TOKEN_RECLAIM_UNVERIFIED',
       )
     }
+    // An earlier release's own credential would still be tried first.
+    forgetStoredToken(this.options.stateDir)
     this.proveToken(runtime, result.token)
     return await this.status()
+  }
+
+  /** Every way to the account passes here, so its removal is known for what it is, whoever made it. */
+  private async setUpShared(home: string, rotate: boolean): Promise<SharedAccountResult> {
+    const result = await setUpSharedAccount({ home, rotate, exec: (args, env) => this.cliExec(args, env) })
+    rememberShared(home, this.options.stateDir)
+    return result
+  }
+
+  /**
+   * Make this panel's shared account the first time it runs here, so an install works without a visit to
+   * the page. Only when there never was one: a person who removed or disabled it meant to. Never throws;
+   * the page says what is missing, and its button says why.
+   */
+  async ensureSharedAccount(): Promise<void> {
+    const { home, stateDir } = this.options
+    try {
+      const runtime = this.runtime()
+      // The panel's first start makes the person's own account, and this must not come before it.
+      if (runtime === null || !(await answersForHome(home, runtime)) || !mayCreateUnasked(home, stateDir))
+        return
+      const result = await this.setUpShared(home, false)
+      if (result.token === null)
+        return
+      this.clientCache = null
+      this.tokenDetail = result.detail
+    }
+    catch {
+      // Left for the page's button.
+    }
+  }
+
+  /** A start a person asked for, or dsh made, ends with an account to use the panel with. */
+  private async thenSharedAccount(start: Promise<PanelControlResult>): Promise<PanelControlResult> {
+    const result = await start
+    if (result.ok)
+      await this.ensureSharedAccount()
+    return result
   }
 
   private async tryClient(): Promise<PanelClient | null> {
     const runtime = this.runtime()
     const cached = this.clientCache
-    if (runtime && cached && cached.until > Date.now() && samePanel(cached.runtime, runtime)
-      && cached.token === readStoredToken(this.options.stateDir))
+    if (runtime && cached && cached.until > Date.now() && pidAlive(runtime.pid) && samePanel(cached.runtime, runtime)
+      && heldTokens(this.options.home, this.options.stateDir).includes(cached.token))
       return cached.client
     this.clientCache = null
     if (runtime === null || !(await probePanel(runtime.url)))
       return null
 
-    const ensured = await ensureToken({
-      home: this.options.home,
-      stateDir: this.options.stateDir,
-      exec: (args, env) => this.cliExec(args, env),
-    })
-    this.tokenDetail = ensured.detail
-    if (ensured.token === null)
+    const { token } = await this.acceptedToken(this.options.home, runtime)
+    if (token === null)
       return null
-    if (!(await verifyToken(runtime.url, ensured.token)))
-      return null
-
-    const client = new PanelClient({ baseUrl: runtime.url, token: ensured.token, workspace: this.managedWorkspace() })
-    this.clientCache = { client, runtime, token: ensured.token, until: Date.now() + 30_000 }
-    this.proveToken(runtime, ensured.token)
+    const client = this.clientFor(this.options.home, runtime, token, { workspace: this.managedWorkspace() })
+    this.clientCache = { client, runtime, token, until: Date.now() + 30_000 }
     return client
+  }
+
+  /** A client that may change entries; `null` means the caller writes the config file instead. */
+  private async writeClient(): Promise<PanelClient | null> {
+    const client = await this.tryClient()
+    const token = this.clientCache?.token
+    return client !== null && token !== undefined && mayWriteEntries(this.options.home, token, this.managedWorkspace()) ? client : null
   }
 
   private async requireClient(): Promise<PanelClient> {
     const client = await this.tryClient()
     if (client === null) {
       const status = await this.panelStatus()
-      throw new HomeHostedError(status.detail, 'PANEL_UNAVAILABLE')
+      const repair = status.token === 'absent' || status.token === 'present' || status.token === 'stale'
+        ? '. Ask the user to select "Set up shared account" on the plugin\'s Panel page'
+        : ''
+      throw new HomeHostedError(`${status.detail}${repair}`, 'PANEL_UNAVAILABLE')
     }
     return client
   }
@@ -894,7 +1000,7 @@ export class HomeHostedService extends Service {
 
     const patch = ownedPatch(intent, live?.config ?? null)
     const repair = intent.id === this.options.defaultEntryId ? await this.dshCommandRepair(live?.config ?? null) : null
-    const client = await this.tryClient()
+    const client = await this.writeClient()
     if (client !== null) {
       if (live !== null) {
         await client.updateServer(intent.id, { ...patch, ...(repair ?? {}) })
@@ -1037,7 +1143,7 @@ export class HomeHostedService extends Service {
     if (id === this.selfEntryId())
       return await this.pauseManagedEntry(id)
 
-    const client = await this.tryClient()
+    const client = await this.writeClient()
     if (client !== null) {
       try {
         await client.deleteServer(id)
@@ -1195,7 +1301,7 @@ export class HomeHostedService extends Service {
   async runCli(args: readonly string[], stdin?: string): Promise<RunResult> {
     const home = this.options.home
     // Only a `--home` of the CLI's own counts, in either spelling; one after `--` is the server's.
-    const named = flagValue(args, '--home') !== undefined
+    const named = peelDirFlags(args).home !== undefined
     // First, as a global flag: after a `--` it would become the declared server's own argument.
     const words = named ? [...args] : ['--home', home, ...args]
     return await this.cliExec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }) }, 150_000, stdin)
@@ -1211,7 +1317,7 @@ export class HomeHostedService extends Service {
     return this.options.defaultEntryId
   }
 
-  /** One call on the managed panel's `/api`, with this plugin's token. */
+  /** One call on the managed panel's `/api`, with the credential this plugin holds. */
   async apiRequest(method: string, apiPath: string, body?: unknown): Promise<unknown> {
     return await (await this.requireClient()).raw(method, apiPath, body)
   }
@@ -1296,7 +1402,7 @@ export class HomeHostedService extends Service {
     if (snapshots[id] === undefined)
       throw new HomeHostedError(`"${id}" was never adopted by this plugin, so there is nothing to restore; adopt it first`, 'NOT_ADOPTED')
     const patch = restorePatch(live.config, snapshots[id] ?? null)
-    const client = await this.tryClient()
+    const client = await this.writeClient()
     if (client !== null)
       await client.updateServer(id, patch)
     else {
@@ -2279,7 +2385,10 @@ export class HomeHostedService extends Service {
   // -------------------------------------------------------------------------
 
   async status(refresh = false): Promise<HomeHostedStatus> {
-    // Resolve the client first: enrolling a token changes which write path is
+    // A person pressing Refresh wants the panel asked now, not what it said a while ago.
+    if (refresh)
+      this.refusals.clear()
+    // Resolve the client first: the credential it proves decides which write path is
     // available, and the page should see the state after that, not before. A
     // failure here is not a failed read — the page polls this, and a mistyped
     // `homeHostedCommand` must degrade to the config file rather than blank it.
@@ -2420,7 +2529,7 @@ export class HomeHostedService extends Service {
         const target = await this.targetHome(input.home)
         if (target.foreign) {
           this.mechanismFor(endpoint, input.via)
-          return await this.workspaceSummaries(target.home, input.via === 'file' ? null : this.storedForeignClient(target.home))
+          return await this.workspaceSummaries(target.home, input.via === 'file' ? null : await this.storedForeignClient(target.home))
         }
         return await this.workspaceSummaries(target.home, await this.tryClient().catch(() => null))
       }
@@ -2439,7 +2548,7 @@ export class HomeHostedService extends Service {
         // for that panel, and otherwise reads the config file it can always read.
         if (via === 'api')
           return await (await this.foreignClient(target.home)).listServers(workspace)
-        const client = input.via === undefined ? this.storedForeignClient(target.home) : null
+        const client = input.via === undefined ? await this.storedForeignClient(target.home) : null
         if (client !== null) {
           // The requested GET proves the token. Preserve diagnostics for an invalid workspace.
           try {
@@ -2596,7 +2705,7 @@ export class HomeHostedService extends Service {
         return await this.bootStatus()
 
       case 'panel.start':
-        return await this.startPanelNow()
+        return await this.thenSharedAccount(this.startPanelNow())
 
       case 'panel.stop':
         /**
@@ -2609,7 +2718,7 @@ export class HomeHostedService extends Service {
         return await this.stopPanelNow()
 
       case 'panel.takeover':
-        return await this.takeoverPanel(input.force === true)
+        return await this.thenSharedAccount(this.takeoverPanel(input.force === true))
 
       case 'panel.portHolders':
         return await this.portHoldersNow(typeof input.port === 'number' ? input.port : undefined)
@@ -2625,15 +2734,15 @@ export class HomeHostedService extends Service {
        * sign in does not also need a terminal. Returns the new secret once.
        *
        * The account is named explicitly and never left to the CLI's `recoveryTarget`. That
-       * target picks the highest-ranked `admin` account, and this plugin's own API token is
-       * exactly that shape — enabled, admin, all workspaces — so a bare `account reset` would
-       * replace the plugin's credential instead of the person's and report success while locking
+       * target picks the highest-ranked `admin` account, and the one an earlier release of this
+       * plugin minted is exactly that shape — enabled, admin, all workspaces — so a bare
+       * `account reset` would replace the plugin's credential instead of the person's and report success while locking
        * the plugin out of the panel it manages.
        */
       case 'panel.resetPassword': {
         const reset = await resetPanelPassword({
           home: this.options.home,
-          accountId: defaultAccountId(this.options.home, MANAGED_TOKEN_NAME),
+          accountId: defaultAccountId(this.options.home, PROGRAM_ACCOUNT_IDS),
           exec: async (args, env) => await this.cliExec(args, env),
         })
         if (!reset.ok)

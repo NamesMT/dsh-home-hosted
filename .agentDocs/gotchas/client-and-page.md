@@ -69,7 +69,7 @@ Read before touching the settings page's state, or a sentence the host sends the
   named did not exist in the release pinned at the time (`set-password` was the one). The page offers
   a button that runs it; `src/home-hosted/panel-password.ts`. **Never let `account reset` choose its
   own target:** with no id it picks `recoveryTarget`, the highest-ranked enabled all-workspaces `admin`
-  — which is this plugin's own API token — so a bare reset replaces the plugin's credential, reports
+  — which is the account earlier releases of this plugin made — so a bare reset replaces the plugin's credential, reports
   success, and leaves both the person and the plugin locked out. The account is always named.
 - **A secret shown on the page is a secret you just widened the audience for.** The first-run
   password is read from disk for the panel section (`PanelStatus.firstRunPassword`), and

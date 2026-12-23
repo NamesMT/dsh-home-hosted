@@ -30,6 +30,11 @@ export function secretsFile(home: string): string {
   return path.join(hhDir(home), '.control-secrets.json')
 }
 
+/** The shared account's `<id>:<secret>`, which `account shared` writes 0600. */
+export function sharedCredentialFile(home: string): string {
+  return path.join(hhDir(home), '.shared-credential')
+}
+
 /** The live daemon's identity: pid, url, token. */
 export function runFile(home: string): string {
   return path.join(hhDir(home), 'run.json')

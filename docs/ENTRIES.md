@@ -104,9 +104,9 @@ home-hosted's config store compares the bytes it last wrote, so a write through 
 triggers its file watcher. A write to a workspace's `servers.config.json` does — and the watcher
 *starts* a newly added entry with `autostart: true`. So:
 
-- panel answering + this plugin holds a token → API write, nothing is started or stopped by surprise;
+- panel answering + its credential may change entries → API write, nothing is started or stopped by surprise;
 - panel not answering → direct file write (nobody is watching the file);
-- panel answering but no token available → file write with the two-phase add: write the entry with
+- panel answering but no such credential → file write with the two-phase add: write the entry with
   `autostart: false`, then flip `autostart`. A later write to an existing entry is a *changed
   definition*, which only takes effect at that entry's next start.
 

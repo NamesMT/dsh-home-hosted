@@ -114,8 +114,6 @@ function normalize(raw: Partial<PluginSettings> | null, fallbackEntryId: string)
     // Absent means on: dsh sessions should know the panel this plugin installs.
     dshSkill: raw?.dshSkill === undefined ? DEFAULT_SETTINGS.dshSkill : raw.dshSkill === true,
     authNotice: raw?.authNotice === undefined ? DEFAULT_SETTINGS.authNotice : raw.authNotice === true,
-    // Absent means on: a stale token is a fault to repair, not a setting to opt into.
-    reclaimToken: raw?.reclaimToken === undefined ? DEFAULT_SETTINGS.reclaimToken : raw.reclaimToken === true,
     // Absent means on: a plugin that owns one panel should say so by default.
     instancesNotice: raw?.instancesNotice === undefined ? DEFAULT_SETTINGS.instancesNotice : raw.instancesNotice === true,
     /**
@@ -170,7 +168,6 @@ export class SettingsStore {
       entries: patch.entries ?? this.current.entries,
       panel: { ...this.current.panel, ...(patch.panel ?? {}) },
       authNotice: patch.authNotice ?? this.current.authNotice,
-      reclaimToken: patch.reclaimToken ?? this.current.reclaimToken,
       dshSkill: patch.dshSkill ?? this.current.dshSkill,
       instancesNotice: patch.instancesNotice ?? this.current.instancesNotice,
       autostartWithDsh: patch.autostartWithDsh ?? this.current.autostartWithDsh,

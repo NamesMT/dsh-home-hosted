@@ -1,7 +1,7 @@
 /**
  * The home-hosted HTTP API client.
  *
- * Every call carries the plugin's own API token; the panel verifies it from its
+ * Every call carries the credential this plugin holds; the panel verifies it from its
  * secrets file on each request. A write through this client is the safe path:
  * the config store records the bytes it wrote, so the panel's own file watcher
  * never treats the change as an external edit.
@@ -48,6 +48,8 @@ export interface PanelClientOptions {
   timeoutMs?: number
   /** The workspace every call acts on unless it names another one. */
   workspace?: string
+  /** Called when the panel refuses this credential, so nothing keeps believing in it. */
+  onRefused?: () => void
 }
 
 export class PanelClient {
@@ -55,12 +57,14 @@ export class PanelClient {
   private readonly token: string
   private readonly timeoutMs: number
   private readonly workspace: string | null
+  private readonly onRefused: (() => void) | undefined
 
   constructor(options: PanelClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.token = options.token
     this.timeoutMs = options.timeoutMs ?? 10_000
     this.workspace = options.workspace ?? null
+    this.onRefused = options.onRefused
   }
 
   /**
@@ -122,6 +126,8 @@ export class PanelClient {
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        // The panel's API never redirects; following one would carry the credential along.
+        redirect: 'error',
         signal: AbortSignal.timeout(this.timeoutMs),
       })
     }
@@ -132,6 +138,8 @@ export class PanelClient {
       )
     }
 
+    if (response.status === 401)
+      this.onRefused?.()
     const text = await response.text()
     let parsed: unknown = null
     try {
@@ -150,10 +158,17 @@ export class PanelClient {
         ? record.message
         : typeof record?.error === 'string' ? record.error : `the panel answered ${response.status}`
       const code = typeof record?.code === 'string' ? record.code : 'PANEL_ERROR'
-      throw new PanelError(message, code, response.status, record?.detail)
+      // What the shared account may do is the owner's choice, so say where it is made.
+      const hint = code === 'TOKEN_SCOPE' ? ' — the panel\'s owner decides what this account may do, under Global settings → Accounts' : ''
+      throw new PanelError(`${message}${hint}`, code, response.status, record?.detail)
     }
 
     return parsed as T
+  }
+
+  /** Who the panel takes this credential for. */
+  async session(): Promise<{ authenticated?: boolean, credential?: { kind?: string } }> {
+    return await this.request('GET', '/api/auth/session')
   }
 
   /** Any `/api` call, answered as the panel's JSON; a refusal throws a `PanelError`. */
@@ -227,23 +242,16 @@ export class PanelClient {
 export type TokenProbe = 'ok' | 'refused' | 'unreachable'
 
 /**
- * Prove a token with a non-mutating `listServers()`, and say whether the panel
- * refused it or merely was not answering. A timeout or connection error must
- * never be reported as a stale token.
+ * Whether the panel signs this token in. Asked of the session route, which needs no scope and says who
+ * is asking: with authentication off, every other route answers this machine whatever it presents.
+ * A timeout or connection error must never be reported as a stale token.
  */
 export async function probeToken(baseUrl: string, token: string, timeoutMs = 5000): Promise<TokenProbe> {
   try {
-    await new PanelClient({ baseUrl, token, timeoutMs }).listServers()
-    return 'ok'
+    const session = await new PanelClient({ baseUrl, token, timeoutMs }).session()
+    return session.authenticated === true && session.credential?.kind === 'token' ? 'ok' : 'refused'
   }
   catch (error) {
-    if (error instanceof PanelError && (error.code === 'AUTH_REQUIRED' || error.status === 401 || error.status === 403))
-      return 'refused'
-    return 'unreachable'
+    return error instanceof PanelError && (error.status === 401 || error.status === 403) ? 'refused' : 'unreachable'
   }
-}
-
-/** Prove a token works, without needing any write permission. */
-export async function verifyToken(baseUrl: string, token: string, timeoutMs = 5000): Promise<boolean> {
-  return await probeToken(baseUrl, token, timeoutMs) === 'ok'
 }

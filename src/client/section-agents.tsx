@@ -34,15 +34,6 @@ export function AgentsSettingsBody({ t, status, updateSettings, busy, uiStyle }:
       />
       <div className="hh-field-block">
         <Switch
-          label={t('reclaimAutoLabel')}
-          checked={status.settings.reclaimToken !== false}
-          disabled={busy === 'settings'}
-          onChange={checked => updateSettings(current => ({ ...current, reclaimToken: checked }))}
-        />
-        <Hint>{t('reclaimAutoHint')}</Hint>
-      </div>
-      <div className="hh-field-block">
-        <Switch
           label={t('instancesNoticeLabel')}
           checked={status.settings.instancesNotice !== false}
           disabled={busy === 'settings'}

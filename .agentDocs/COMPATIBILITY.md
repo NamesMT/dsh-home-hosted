@@ -28,6 +28,16 @@ lesser-supported copy of an old panel but a panel this plugin cannot authenticat
 The config schema did **not** move — `CONFIG_SCHEMA` is still 2 — so the older 0.9.0 reasoning below
 still holds, it is simply no longer the binding constraint.
 
+**`--home` after `--`:** releases up to 0.24.9 take it as the CLI's own, so the tool refuses it
+(`peelDirFlags`). Drop that refusal once the floor passes them.
+
+**A panel up to 0.24 bound to a LAN address alone is recognised by its uptime**, which stops while a Linux
+machine sleeps: after that the plugin uses its CLI until the panel restarts. Later ones name their root.
+
+**`account shared` is newer than the floor.** The plugin asks it for one JSON document and changes
+nothing unless `state` is there, so an older CLI is reported, not guessed at. Raise the pin to the first
+release that has it before releasing this plugin, or a new install cannot use the panel's API.
+
 The 0.9.0 reasoning, kept because it explains why the schema gate cannot be relaxed: 0.9.0 raised the
 config schema to 2 **and** made an unstamped file read as schema 1, so a config this plugin created
 without a stamp is refused by 0.9 ("config schema 1 needs 1 migration") while a schema-2 stamp is
@@ -278,7 +288,7 @@ are below, and the ones that did not are recorded so nobody re-derives them.
   plugin uses `account create --json` and sends the `<id>:<secret>` pair.
 - **`set-password`/`HHOSTED_PASSWORD` removed.** `account reset <id>` with `HHOSTED_SECRET` replaces
   it, and the account must be named: an unnamed reset targets `recoveryTarget`, the highest-ranked
-  enabled all-workspaces `admin` — which is this plugin's own token.
+  enabled all-workspaces `admin` — which is the account earlier releases of this plugin made.
 - **The first-run credential moved.** It is now `accounts[{ id, isDefault, initial }]` rather than a
   top-level `password` object, and `writeAccounts` nulls the legacy fields on every write. A reader
   looking only at `password` would report `unknown` for every 0.20 home.

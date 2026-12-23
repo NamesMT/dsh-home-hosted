@@ -35,6 +35,8 @@ export interface RecordedRequest {
 
 export interface StubPanel {
   url: string
+  /** The state root it answers for on `/healthz`, as a fingerprint. */
+  home: string
   /** The one token the panel accepts; assignable so a test can rotate it. */
   token: string
   servers: StubServerRecord[]
@@ -72,7 +74,7 @@ function stored(record: StubServerRecord) {
 export async function startStubPanel(options: { token?: string, acceptAnyToken?: boolean, failCreate?: boolean, workspaces?: StubWorkspaceRecord[] } = {}): Promise<StubPanel> {
   // A holder, not a local: a test rotates the token on the returned object and
   // the listener starts accepting the new one without a restart.
-  const state = { token: options.token ?? 'stub-panel-token' }
+  const state = { token: options.token ?? 'stub-panel-token', home: '' }
   const acceptAny = options.acceptAnyToken === true
   const servers: StubServerRecord[] = []
   const workspaces: StubWorkspaceRecord[] = options.workspaces ?? []
@@ -122,8 +124,13 @@ export async function startStubPanel(options: { token?: string, acceptAnyToken?:
       }
 
       if (path === '/healthz') {
-        response.writeHead(200, { 'content-type': 'text/plain' })
-        response.end('ok')
+        send(200, { ok: true, home: state.home })
+        return
+      }
+
+      // Public, and it says who is asking.
+      if (path === '/api/auth/session') {
+        send(200, { authenticated: authorized, credential: { kind: authorized ? 'token' : 'local' } })
         return
       }
 
@@ -232,6 +239,8 @@ export async function startStubPanel(options: { token?: string, acceptAnyToken?:
 
   return {
     url: `http://127.0.0.1:${address.port}`,
+    get home() { return state.home },
+    set home(value: string) { state.home = value },
     get token() { return state.token },
     set token(value: string) { state.token = value },
     servers,

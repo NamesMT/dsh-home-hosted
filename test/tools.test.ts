@@ -36,7 +36,8 @@ function harness(options: {
   const tools: RegisteredTool[] = []
   const cli: Array<{ args: string[], stdin?: string }> = []
   const api: Array<{ method: string, path: string }> = []
-  const calls: RpcEndpoint[] = []
+  /** `panel.start` must never be one: the page's start may make the shared account. */
+  const calls: string[] = []
   const approvals: string[] = []
 
   const scoped = {
@@ -74,6 +75,10 @@ function harness(options: {
     apiRequest: async (method: string, path: string, body: unknown) => {
       api.push({ method, path })
       return options.api === undefined ? { ok: true } : await options.api(method, path, body)
+    },
+    startPanelNow: async () => {
+      calls.push('startPanelNow')
+      return { ok: true, detail: 'started' }
     },
     call: async (endpoint: RpcEndpoint) => {
       calls.push(endpoint)
@@ -131,7 +136,8 @@ describe('planCli', () => {
     expect(planCli(['start', 'web', '--home', '/elsewhere'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('/elsewhere') })
     expect(planCli(['start', 'web', '--home', FACTS.home], FACTS).verdict).toEqual({ kind: 'lifecycle' })
     expect(planCli(['start', 'web', '--home=/elsewhere'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('/elsewhere') })
-    expect(planCli(['add', 'gitea', '--', 'gitea', 'web', '--home', '/var/lib/gitea'], FACTS).verdict).toEqual({ kind: 'config' })
+    // Releases up to 0.24 take this one as their own, and would write to a panel at /var/lib/gitea.
+    expect(planCli(['add', 'gitea', '--', 'gitea', 'web', '--home', '/var/lib/gitea'], FACTS).verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('home_hosted_api') })
   })
 
   it('refuses what a tool call cannot finish, saying what to do instead', () => {
@@ -197,7 +203,7 @@ describe('the agent tools', () => {
   it('sends the panel itself through its supervisor, not the CLI', async () => {
     const h = harness({ sandbox: 'danger-full-access' })
     await h.run('cli', { args: ['restart'] })
-    expect(h.calls).toEqual(['panel.stop', 'panel.start'])
+    expect(h.calls).toEqual(['panel.stop', 'startPanelNow'])
     expect(h.cli).toEqual([])
   })
 
@@ -224,24 +230,109 @@ describe('the agent tools', () => {
     expect(redactSecrets('created bot\n  hh_abcdefghijklmnopqrstuvwxyz')).toBe('created bot\n  hh_…(withheld)')
   })
 
-  it('calls the API, repairs a refused token once, and reports a refusal as text', async () => {
-    let first = true
-    const h = harness({
-      autoApprove: ['config'],
-      api: async () => {
-        if (first) {
-          first = false
-          throw new PanelError('authentication required', 'AUTH_REQUIRED', 401)
-        }
-        return { server: { id: 'web' } }
-      },
-    })
-    expect(await h.run('api', { method: 'PATCH', path: '/api/servers/web', body: { port: 8081 } })).toBe('{"server":{"id":"web"}}')
-    expect(h.calls).toContain('panel.reclaimToken')
-    expect(h.api).toHaveLength(2)
+  it('reports a refused credential as text, and never makes or replaces one', async () => {
+    const h = harness({ autoApprove: ['config', 'maintenance'], api: async () => { throw new PanelError('authentication required', 'AUTH_REQUIRED', 401) } })
+    expect(await h.run('api', { method: 'PATCH', path: '/api/servers/web', body: { port: 8081 } })).toBe('failed: authentication required')
+    expect(h.api).toHaveLength(1)
+    expect(h.calls).not.toContain('panel.reclaimToken')
 
     const failing = harness({ api: async () => { throw new PanelError('unknown server "x"', 'UNKNOWN_SERVER', 404) } })
     expect(await failing.run('api', { method: 'GET', path: '/api/servers/x' })).toBe('failed: unknown server "x"')
+  })
+
+  it('never makes, replaces or prints the shared credential, whatever the session may do', async () => {
+    for (const args of [['account', 'shared'], ['account', 'shared', '--json'], ['--home', FACTS.home, 'account', 'shared']])
+      expect(planCli(args, FACTS).verdict).toEqual({ kind: 'read' })
+    const full = harness({ sandbox: 'danger-full-access', autoApprove: ['maintenance'] })
+    for (const args of [
+      ['account', 'shared', '--create', '--yes'],
+      ['account', 'shared', '--create=true', '-y'],
+      ['account', 'shared', '--rotate', '--yes'],
+      ['account', 'shared', '--header', 'http://127.0.0.1:3999'],
+      ['account', 'shared', '--', '--create'],
+      // Words the CLI reads another way than they look.
+      ['account', 'shared', '--create', '--yes', '--project', '--help'],
+      ['account', 'shared', '--create', '--yes', '--home', '--version'],
+      ['account', '-w', 'shared', 'ls', '--create', '--yes'],
+      ['--json', 'account', 'shared'],
+    ])
+      expect(await full.run('cli', { args }), args.join(' ')).toContain('refused')
+    expect(full.cli).toEqual([])
+  })
+
+  it('does not take a cancelled or swallowed --dry-run for a read', () => {
+    for (const command of [['edit', 'web', '--set', 'command=x'], ['job', 'edit', 'n', '--set', 'command=x'], ['import', 'pm2'], ['migrate']]) {
+      for (const flags of [['--dry-run', '--no-dry-run'], ['--no-dry-run', '--dry-run'], ['--dry-run=false'], ['--dry-run', '--dryRun=false'], ['--unset', '--dry-run']])
+        expect(planCli([...command, ...flags], FACTS).verdict.kind, [...command, ...flags].join(' ')).toBe('config')
+      expect(planCli([...command, '--json', '--dry-run'], FACTS).verdict.kind).toBe('read')
+    }
+  })
+
+  it('refuses a workspace named twice or left empty, which the CLI reads another way', () => {
+    for (const flags of [['--workspace', 'x', '--workspace', 'default'], ['-w', 'x', '--workspace=default'], ['--workspace='], ['-w', ''], ['--workspace']])
+      expect(planCli(['stop', 'dsh', ...flags], FACTS).verdict.kind, flags.join(' ')).toBe('refuse')
+  })
+
+  it('sees the harness however the CLI lets its id and workspace be written', () => {
+    for (const words of [[' dsh'], ['--', 'dsh'], ['--id', 'dsh'], ['--lines', '-w', 'dsh'], ['dsh', '--lines', '-w', 'other'], ['dsh', '--lines', '--workspace=other'], ['--zz', 'dsh'], ['dsh', '--', '-w', 'other']]) {
+      for (const command of ['stop', 'restart', 'deploy', 'free-port', 'edit'])
+        expect(planCli([command, ...words], FACTS).verdict, [command, ...words].join(' ')).toHaveProperty('always', expect.stringContaining('harness'))
+      expect(planCli(['rm', 'x', ...words], FACTS).verdict.kind, ['rm', ...words].join(' ')).toBe('refuse')
+    }
+    for (const flags of [['--w', 'default'], ['--w=default'], ['-wdefault'], ['-w=default'], ['-yw', 'default'], ['--no-workspace'], ['--workspace', ' '], ['--workspace', ' default'], ['-w', '--json'], ['-w', 'other', '--w', 'default']])
+      expect(planCli(['stop', 'dsh', ...flags], FACTS).verdict.kind, flags.join(' ')).toBe('refuse')
+    for (const flags of [['-w', 'staging'], ['--workspace=staging'], ['--json', '-w', 'staging']])
+      expect(planCli(['stop', 'dsh', ...flags], FACTS).verdict, flags.join(' ')).toEqual({ kind: 'lifecycle' })
+  })
+
+  it('lets an account be limited to several workspaces, or to none', () => {
+    for (const limit of ['', 'a, b', 'a,b'])
+      expect(planCli(['account', 'edit', 'bot', '-w', limit], FACTS).verdict, limit).toEqual({ kind: 'maintenance' })
+  })
+
+  it('warns before a start that frees the harness port', () => {
+    expect(planCli(['start', 'dsh'], FACTS).verdict).toEqual({ kind: 'lifecycle' })
+    expect(planCli(['start', 'dsh', '--free-port'], FACTS).verdict).toHaveProperty('always')
+  })
+
+  it('takes a group\'s subcommand only right after it', () => {
+    for (const args of [['job', '--json', 'ls'], ['backup', '--', 'restore', 'z'], ['skills', '--dir', 'x', 'status'], ['workspace', '-', 'rm', '--yes', '--', 'x'], ['job', '-', 'rm', '--yes', '--', 'j'], ['job', '-', 'run', '--', 'j']])
+      expect(planCli(args, FACTS).verdict.kind, args.join(' ')).toBe('refuse')
+    for (const args of [['backup'], ['backup', '--json'], ['job', 'ls', '--json'], ['skills', 'export', '-'], ['service']])
+      expect(planCli(args, FACTS).verdict.kind, args.join(' ')).toBe('read')
+    expect(planCli(['skills'], FACTS).verdict.kind).toBe('maintenance')
+  })
+
+  it('still manages API tokens', () => {
+    expect(planCli(['token', 'ls'], FACTS).verdict.kind).toBe('read')
+    expect(planCli(['token', 'create', '--name', 'monitor'], FACTS).verdict.kind).toBe('maintenance')
+    expect(planCli(['token', 'revoke', 'agents'], FACTS).verdict.kind).toBe('refuse')
+  })
+
+  it('never changes the shared account through the ordinary account commands', () => {
+    for (const args of [['reset', 'agents'], ['create', 'agents', '--scope', 'admin'], ['edit', '--scope', 'admin', 'agents'], ['revoke', 'agents'], ['reset', '--', 'agents']])
+      expect(planCli(['account', ...args], FACTS).verdict.kind, args.join(' ')).toBe('refuse')
+    expect(planCli(['account', 'create', 'bot'], FACTS).verdict.kind).toBe('maintenance')
+  })
+
+  it('refuses a leading flag, which the CLI runs as `up`', () => {
+    for (const args of [['--foreground'], ['--no-autostart', 'version'], ['-p', '4000', '--help'], ['--host', '0.0.0.0', 'ls', '-h'], ['--home', FACTS.home, '--open']])
+      expect(planCli(args, FACTS).verdict.kind, args.join(' ')).toBe('refuse')
+    for (const args of [['--help'], ['-h'], ['--version'], ['-v'], ['help', 'up'], ['version']])
+      expect(planCli(args, FACTS).verdict.kind, args.join(' ')).toBe('read')
+  })
+
+  it('reads status as one JSON document, whatever follows it', async () => {
+    const h = harness()
+    await h.run('cli', { args: ['status', '--', '--json'] })
+    await h.run('cli', { args: ['--home', '/elsewhere', 'status'] })
+    expect(h.cli.map(call => call.args)).toEqual([['status', '--json'], ['--home', '/elsewhere', 'status', '--json']])
+  })
+
+  it('asks for a restore and a stop-all in every spelling the panel accepts', () => {
+    for (const path of ['/api/backups/restore?confirm=1', '/api/backups/restore?confirm=0&confirm=true', '/api/servers/stop-all', '/api/servers/stop-all?workspace=default'])
+      expect(planApi('POST', path, FACTS), path).toMatchObject({ always: expect.any(String) })
+    expect(planApi('POST', '/api/servers/stop-all?workspace=staging', FACTS)).toEqual({ kind: 'lifecycle' })
   })
 
   it('refuses malformed arguments before anything runs', async () => {

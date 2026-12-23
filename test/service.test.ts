@@ -6,11 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BootMechanism, BootStatus, HomeHostedStatus, InstanceView, ServerEntryView, WorkspaceSummary } from '../src/shared/contracts.js'
 import { findEntry, readConfig } from '../src/home-hosted/config-file.js'
 import { panelConfigSchema } from '../src/home-hosted/panel-schema.js'
-import { DEFAULT_WORKSPACE, globalSettingsFile, hhDir, installedUiRecordFile, runFile, secretsFile, serversFile } from '../src/home-hosted/layout.js'
-import { MANAGED_TOKEN_NAME, readStoredToken, storeToken, tokenSlot } from '../src/home-hosted/token.js'
+import { DEFAULT_WORKSPACE, globalSettingsFile, hhDir, installedUiRecordFile, runFile, secretsFile, serversFile, sharedCredentialFile } from '../src/home-hosted/layout.js'
+import { mayCreateUnasked, readSharedToken, readStoredToken, storedTokenPath, tokenSlot } from '../src/home-hosted/token.js'
 import { panelConsolePath } from '../src/home-hosted/panel-console.js'
 import { EXPECTED_RANGE, MIN_SUPPORTED_VERSION } from '../src/home-hosted/resolve.js'
 import { launcherPath, readLauncherRecord } from '../src/home-hosted/launcher.js'
+import { homeFingerprint } from '../src/home-hosted/runtime.js'
 import { canonicalPath } from '../src/home-hosted/instances.js'
 import { detectLanAddress, HomeHostedService } from '../src/service.js'
 import type { DshLaunch } from '../src/home-hosted/dsh-entry.js'
@@ -24,6 +25,8 @@ import { SettingsStore } from '../src/settings.js'
 import { bootUnitName } from '../src/util/paths.js'
 import type { RunResult } from '../src/util/exec.js'
 import { makeHhHome } from './helpers/hh.js'
+import { fakeShared } from './helpers/shared-account.js'
+import type { FakeShared } from './helpers/shared-account.js'
 import { startStubPanel } from './helpers/stub-panel.js'
 import type { StubPanel } from './helpers/stub-panel.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
@@ -56,6 +59,21 @@ const ladder: BootLadderLike = {
     control: async () => null,
 }
 
+/** A credential an earlier release minted for itself, as it left it on disk. */
+function storeToken(stateDir: string, token: string, slot?: string): void {
+  const file = storedTokenPath(stateDir, slot)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `${token}\n`, { mode: 0o600 })
+}
+
+/** The `account shared` calls that made or replaced something. */
+const sharedChanges = (calls: Array<{ args: string[] }>): string[] =>
+  calls.flatMap(call => call.args.filter(arg => arg === '--create' || arg === '--rotate'))
+
+/** What a panel was asked with a credential. The identity check on `/healthz` carries none. */
+const apiPaths = (panel: StubPanel): string[] =>
+  panel.requests.map(request => request.path).filter(requested => requested !== '/healthz')
+
 let scratch: TempDir | null = null
 const panels: StubPanel[] = []
 const savedServerId = process.env.HHOSTED_SERVER_ID
@@ -80,15 +98,17 @@ interface Harness {
   service: HomeHostedService
   settings: SettingsStore
   cliCalls: Array<{ args: string[], env: Record<string, string | undefined> }>
+  shared: FakeShared
 }
 
 async function harness(options: {
   panel?: StubPanel
   panelVersion?: string
   cli?: string
-  /** Called with the plaintext `token create --json` prints, as the real CLI would mint it:
-   *  the stub panel then accepts that token. */
+  /** Called with every secret `account shared` makes: the stub panel then accepts it. */
   onEnroll?: (token: string) => void
+  /** Whether a person already created the shared account; by default, whenever a panel runs. */
+  shared?: boolean
   /** Replaces the default CLI seam; `null` runs the resolved CLI for real. */
   execCli?: ((args: string[], env: Record<string, string | undefined>) => Promise<RunResult>) | null
   /** Replaces the running-harness probe, so a clone can be expressed from a test. */
@@ -132,8 +152,10 @@ async function harness(options: {
     fs.writeFileSync(fakeCli, '#!/usr/bin/env node\nconsole.log(\'0.11.0\')\n', 'utf8')
   }
 
-  if (options.panel !== undefined)
+  if (options.panel !== undefined) {
+    options.panel.home = homeFingerprint(home)
     writeJsonFile(runFile(home), { version: options.panelVersion ?? '0.6.1', pid: process.pid, url: options.panel.url, port: 1234 })
+  }
 
   const otherPanels = (options.otherPanels ?? []).map((name) => {
     const dir = path.join(scratch!.path, name)
@@ -145,6 +167,9 @@ async function harness(options: {
   })
 
   const cliCalls: Harness['cliCalls'] = []
+  const shared = fakeShared(options.onEnroll)
+  if (options.shared ?? (options.panel !== undefined && options.execCli === undefined))
+    shared.provision(home)
   const settings = new SettingsStore(path.join(state, 'settings.json'), 'dsh')
   const service = new HomeHostedService(new Context(), {
     home,
@@ -173,32 +198,12 @@ async function harness(options: {
     bootPlatform: options.bootPlatform,
     execCli: options.execCli === null ? undefined : options.execCli ?? (async (args, env): Promise<RunResult> => {
       cliCalls.push({ args, env })
-      // The one CLI shape this fake answers with a credential. Since home-hosted 0.20.0 that is
-      // `account create --json`, returning `{ id, secret }` on stdout. Not `set-token` with the
-      // plaintext in `HHOSTED_TOKEN` — removed — and not `token create`, whose `apiTokens[]` entry
-      // has no account behind it, so bearer auth (which reads `accounts[]` only) always refuses it.
-      const minting = args[0] === 'account' && args[1] === 'create'
-      if (!minting) {
-        writeJsonFile(secretsFile(home), { version: 2 })
-        return { command: fakeCli, args, code: 0, signal: null, stdout: '', stderr: '', timedOut: false, error: null }
-      }
-      const minted = `minted-${cliCalls.length}`
-      writeJsonFile(secretsFile(home), { version: 2, accounts: [{ id: 'dsh-home-hosted', enabled: true }] })
-      options.onEnroll?.(minted)
-      return {
-        command: fakeCli,
-        args,
-        code: 0,
-        signal: null,
-        stdout: JSON.stringify({ id: 'dsh-home-hosted', secret: minted }),
-        stderr: '',
-        timedOut: false,
-        error: null,
-      }
+      return shared.run(args)
+        ?? { command: fakeCli, args, code: 0, signal: null, stdout: '', stderr: '', timedOut: false, error: null }
     }),
   })
 
-  return { home, state, service, settings, cliCalls }
+  return { home, state, service, settings, cliCalls, shared }
 }
 
 async function withPanel(harnessOptions: { acceptAnyToken?: boolean } = {}): Promise<StubPanel> {
@@ -482,23 +487,51 @@ describe('home-hosted service', () => {
     expect(fs.existsSync(configFile(other))).toBe(false)
   })
 
-  it('mints a token and drives another panel through its own API', async () => {
+  it('creates another panel\'s shared account and drives it through its own API', async () => {
     const panel = await withPanel()
     const { service, home, cliCalls } = await harness({ otherPanels: ['other-panel'] })
     const other = path.join(path.dirname(home), 'other-panel')
     // A running panel at that state root: its run.json names the listener.
+    panel.home = homeFingerprint(other)
     writeJsonFile(runFile(other), { version: '0.6.6', pid: process.pid, url: panel.url, port: 1234 })
     panel.servers.push({ id: 'web', status: 'running', pid: 7, config: { id: 'web', command: 'sleep' } })
 
     const listed = await service.call('servers.list', { home: other, via: 'api' }) as ServerEntryView[]
     expect(listed.map(entry => [entry.id, entry.status])).toEqual([['web', 'running']])
-    // The token was enrolled through the CLI against that state root, and kept
-    // under its own slot, not the managed panel's.
-    // Minted through the CLI against that state root (0.20: `account create --json`).
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'create'])
-    expect(cliCalls[0]?.args).toContain(other)
-    expect(readStoredToken(path.join(path.dirname(home), 'state'), tokenSlot(other))).not.toBeNull()
-    expect(fs.existsSync(path.join(path.dirname(home), 'state', 'panel-token'))).toBe(false)
+    // Made by the CLI against that state root, and kept there rather than in this plugin's state.
+    expect(sharedChanges(cliCalls)).toEqual(['--create'])
+    expect(cliCalls.every(call => call.args.includes(other))).toBe(true)
+    expect(readSharedToken(other)).not.toBeNull()
+    expect(readSharedToken(home)).toBeNull()
+    expect(fs.readdirSync(path.join(path.dirname(home), 'state')).filter(name => name.startsWith('panel-token'))).toEqual([])
+  })
+
+  it('never replaces another panel\'s secret that this machine does not hold', async () => {
+    const panel = await withPanel()
+    const { service, home, cliCalls, shared } = await harness({ otherPanels: ['other-panel'] })
+    const other = path.join(path.dirname(home), 'other-panel')
+    panel.home = homeFingerprint(other)
+    writeJsonFile(runFile(other), { version: '0.6.6', pid: process.pid, url: panel.url, port: 1234 })
+    shared.provision(other)
+    fs.rmSync(sharedCredentialFile(other))
+
+    await expect(service.call('servers.list', { home: other, via: 'api' }))
+      .rejects.toMatchObject({ code: 'TOKEN_UNAVAILABLE', message: expect.stringContaining('--rotate') })
+    expect(sharedChanges(cliCalls)).toEqual([])
+  })
+
+  it('reads another panel through its shared account with exactly the request it needs', async () => {
+    const panel = await withPanel()
+    const { service, home, cliCalls, shared } = await harness({ otherPanels: ['other-panel'] })
+    const other = path.join(path.dirname(home), 'other-panel')
+    panel.home = homeFingerprint(other)
+    writeJsonFile(runFile(other), { version: '0.6.6', pid: process.pid, url: panel.url, port: 1234 })
+    shared.provision(other)
+    panel.servers.push({ id: 'web', status: 'running', pid: 7, config: { id: 'web', command: 'sleep' } })
+
+    expect(await service.call('servers.list', { home: other })).toMatchObject([{ id: 'web', status: 'running' }])
+    expect(apiPaths(panel)).toEqual(['/api/servers'])
+    expect(cliCalls).toHaveLength(0)
   })
 
   it('reads another panel through a token it already holds, minting nothing', async () => {
@@ -506,6 +539,7 @@ describe('home-hosted service', () => {
     panels.push(panel)
     const { service, home, cliCalls } = await harness({ otherPanels: ['other-panel'] })
     const other = path.join(path.dirname(home), 'other-panel')
+    panel.home = homeFingerprint(other)
     writeJsonFile(runFile(other), { version: '0.6.6', pid: process.pid, url: panel.url, port: 1234 })
     panel.servers.push({ id: 'web', status: 'running', pid: 7, config: { id: 'web', command: 'sleep' } })
     storeToken(path.join(path.dirname(home), 'state'), 'foreign-stub-token', tokenSlot(other))
@@ -513,13 +547,13 @@ describe('home-hosted service', () => {
     // No mechanism named: a read uses what it holds rather than minting one.
     const listed = await service.call('servers.list', { home: other }) as ServerEntryView[]
     expect(listed.map(entry => [entry.id, entry.status])).toEqual([['web', 'running']])
-    expect(panel.requests.map(request => request.path)).toEqual(['/api/servers'])
+    expect(apiPaths(panel)).toEqual(['/api/servers'])
     panel.requests.length = 0
     expect(await service.call('workspaces.list', { home: other })).toMatchObject([{ source: 'api', running: 1 }])
-    expect(panel.requests.map(request => request.path)).toEqual(['/api/workspaces'])
+    expect(apiPaths(panel)).toEqual(['/api/workspaces'])
     panel.requests.length = 0
     expect(await service.call('workspaces.list', { home: other, via: 'file' })).toMatchObject([{ source: 'file' }])
-    expect(panel.requests).toHaveLength(0)
+    expect(apiPaths(panel)).toEqual([])
     await expect(service.call('workspaces.list', { home: other, via: 'cli' })).rejects.toMatchObject({ code: 'MECHANISM_UNSUPPORTED' })
     await expect(service.call('workspaces.list', { home: path.join(home, 'unknown') })).rejects.toMatchObject({ code: 'INSTANCE_UNKNOWN' })
     panel.token = 'rotated'
@@ -547,7 +581,7 @@ describe('home-hosted service', () => {
     expect(listed).toEqual([{ id: 'web', workspace: 'default', status: 'unknown', pid: null, url: null, config: { id: 'web' } }])
   })
 
-  it('enrols a token through the CLI and adopts an existing entry over the API', async () => {
+  it('adopts an existing entry over the API with the shared account, running no credential command', async () => {
     const panel = await withPanel()
     const { service, settings, cliCalls } = await harness({ panel })
     const state = path.join(scratch!.path, 'state')
@@ -592,10 +626,7 @@ describe('home-hosted service', () => {
     expect(live.command).toBe(process.execPath)
     expect(live.args).toEqual([path.join(state, 'bin', 'dsh.mjs'), 'web'])
 
-    // The token was minted once, through the CLI, and never sent to the browser.
-    expect(cliCalls).toHaveLength(1)
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'create'])
-    expect(cliCalls[0]?.args).toContain(path.join(scratch!.path, 'home'))
+    expect(sharedChanges(cliCalls)).toEqual([])
   })
 
   it('detects drift after someone edits the entry by hand', async () => {
@@ -2030,9 +2061,11 @@ describe('handing the panel to the entry that was just installed', () => {
 
 
 describe('panel token verification', () => {
+  const refusals = (panel: StubPanel): number => panel.requests.filter(request => !request.authorized && request.path.startsWith('/api/')).length
+
   it('measures a token the panel refuses as stale, and says how it was measured', async () => {
     const panel = await withPanel({ acceptAnyToken: false })
-    const { service, state } = await harness({ panel })
+    const { service, state } = await harness({ panel, shared: false })
     storeToken(state, 'not-the-panel-token')
 
     const status = await service.status()
@@ -2042,163 +2075,346 @@ describe('panel token verification', () => {
     // A refused token is not a write path, however present it is on disk.
     expect(status.panel.writeVia).toBe('file')
     expect(status.panel.detail).toContain('refused')
-    // The panel was actually asked, with the token this plugin holds.
-    const attempts = panel.requests.filter(request => request.path === '/api/servers')
-    expect(attempts.length).toBeGreaterThan(0)
-    expect(attempts.every(attempt => !attempt.authorized)).toBe(true)
+    expect(refusals(panel)).toBeGreaterThan(0)
   })
 
-  it('reports absent without claiming a verification when no token exists yet', async () => {
-    const panel = await withPanel()
-    const { service } = await harness({
-      panel,
-      execCli: async (args): Promise<RunResult> => ({
-        command: 'home-hosted', args, code: 1, signal: null, stdout: '', stderr: 'no api token support', timedOut: false, error: null,
-      }),
-    })
+  it('does not repeat a refused token on every poll, and asks again once the accounts change', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service, state, home } = await harness({ panel, shared: false })
+    storeToken(state, 'not-the-panel-token')
+    for (let poll = 0; poll < 4; poll++)
+      expect((await service.status()).panel.token).toBe('stale')
+    expect(refusals(panel)).toBe(1)
 
-    const status = await service.status()
-    expect(status.panel.reachable).toBe(true)
-    expect(status.panel.token).toBe('absent')
-    expect(status.panel.tokenVerified).toBe(false)
-    expect(status.panel.writeVia).toBe('file')
+    panel.token = 'not-the-panel-token'
+    writeJsonFile(secretsFile(home), { version: 2, accounts: [{ id: 'dsh-home-hosted', enabled: true, hash: 'new' }] })
+    expect((await service.status()).panel.token).toBe('enrolled')
   })
 
-  it('reports present, unverified, when home-hosted holds a token this plugin does not have', async () => {
+  it('reports absent, and never creates the account from a read, a write or a tool call', async () => {
     const panel = await withPanel()
-    const { home, service } = await harness({ panel })
-    writeJsonFile(secretsFile(home), { version: 2, apiToken: { hint: 'ffff', hash: 'foreign' } })
+    const { service, home, cliCalls } = await harness({ panel, shared: false })
 
     const status = await service.status()
-    expect(status.panel.reachable).toBe(true)
-    expect(status.panel.token).toBe('present')
-    expect(status.panel.tokenVerified).toBe(false)
+    expect(status.panel).toMatchObject({ reachable: true, token: 'absent', tokenVerified: false, writeVia: 'file' })
+    await service.call('entries.apply', { intents: [{ id: 'dsh', autostart: true, onPortConflict: 'follow', stopKillPortHolders: true }] })
+    expect(findEntry(readConfig(home).raw!, 'dsh')).not.toBeNull()
+    await expect(service.apiRequest('GET', '/api/state')).rejects.toMatchObject({ message: expect.stringContaining('Ask the user') })
+
+    expect(sharedChanges(cliCalls)).toEqual([])
+    expect(readSharedToken(home)).toBeNull()
+  })
+
+  it('reports present, unverified, when the account exists but its secret is not kept here', async () => {
+    const panel = await withPanel()
+    const { home, service, cliCalls } = await harness({ panel })
+    fs.rmSync(sharedCredentialFile(home))
+
+    const status = await service.status()
+    expect(status.panel).toMatchObject({ reachable: true, token: 'present', tokenVerified: false, writeVia: 'file' })
+    expect(sharedChanges(cliCalls)).toEqual([])
+  })
+
+  it('writes entries to the config file when the shared account may not change them', async () => {
+    const panel = await withPanel()
+    const { home, service, shared } = await harness({ panel, shared: false })
+    shared.provision(home, { scopes: ['read', 'logs', 'lifecycle'] })
+
+    const status = await service.status()
+    expect(status.panel).toMatchObject({ token: 'enrolled', tokenVerified: true, writeVia: 'file' })
+    expect(status.panel.detail).toContain('`config`')
+    await service.call('entries.apply', { intents: [{ id: 'dsh', autostart: true, onPortConflict: 'follow', stopKillPortHolders: true }] })
+    expect(findEntry(readConfig(home).raw!, 'dsh')).not.toBeNull()
+    expect(panel.requests.every(request => request.method === 'GET')).toBe(true)
+  })
+
+  it('keeps using an earlier release\'s own credential while the panel accepts it', async () => {
+    const panel = await startStubPanel({ token: 'legacy' })
+    panels.push(panel)
+    const { service, state, cliCalls } = await harness({ panel, shared: false })
+    storeToken(state, 'legacy')
+    expect((await service.status()).panel).toMatchObject({ token: 'enrolled', writeVia: 'api' })
+    expect(cliCalls).toHaveLength(0)
+    expect(readStoredToken(state)).toBe('dsh-home-hosted:legacy')
+  })
+
+  it('stops believing in a credential the panel no longer accepts, without hammering the panel', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service } = await harness({ panel, onEnroll: token => { panel.token = token } })
+    expect((await service.status()).panel.token).toBe('enrolled')
+    panel.token = 'changed'
+    const seen: string[] = []
+    // Six polls over two minutes: the old proof used to renew itself, one refused call after another.
+    for (let poll = 0; poll < 6; poll++) {
+      vi.setSystemTime(Date.now() + 20_000)
+      seen.push((await service.status()).panel.token)
+    }
+    expect(seen.at(-1)).toBe('stale')
+    // Below the panel's lockout, which a person signing in from this machine would share.
+    expect(refusals(panel)).toBeLessThan(4)
+  })
+
+  it('lets a proof run out while it is only being looked at', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service } = await harness({ panel, onEnroll: token => { panel.token = token } })
+    expect((await service.panelStatus()).token).toBe('enrolled')
+    panel.token = 'changed'
+    vi.setSystemTime(Date.now() + 20_000)
+    expect((await service.panelStatus()).token).toBe('enrolled')
+    vi.setSystemTime(Date.now() + 20_000)
+    expect((await service.panelStatus()).token).toBe('stale')
+  })
+
+  it('asks a panel that keeps refusing ever more rarely', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service, state } = await harness({ panel, shared: false })
+    storeToken(state, 'refused')
+    for (let minute = 0; minute < 60; minute++) {
+      await service.panelStatus()
+      vi.setSystemTime(Date.now() + 60_000)
+    }
+    expect(refusals(panel)).toBeLessThan(8)
+  })
+
+  it('sends no credential to a listener that is not this root\'s panel, or to a dead panel\'s port', async () => {
+    const panel = await withPanel()
+    const { service, home } = await harness({ panel })
+    const credentialed = (): string[] => apiPaths(panel)
+
+    panel.home = homeFingerprint('/somewhere/else')
+    expect((await service.status()).panel).toMatchObject({ token: 'unknown', writeVia: 'file' })
+    await expect(service.apiRequest('GET', '/api/state')).rejects.toThrow()
+    await service.call('panel.reclaimToken', {}).catch(() => undefined)
+    expect(credentialed()).toEqual([])
+
+    panel.home = homeFingerprint(home)
+    writeJsonFile(runFile(home), { version: '0.6.1', pid: 9_999_999, url: panel.url, port: 1234 })
+    expect((await service.status()).panel.token).toBe('unknown')
+    expect(credentialed()).toEqual([])
+  })
+
+  it('asks a panel again at once when a person refreshes', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service, state } = await harness({ panel, shared: false })
+    storeToken(state, 'was-locked-out')
+    expect((await service.status()).panel.token).toBe('stale')
+    panel.token = 'was-locked-out'
+    expect((await service.status()).panel.token).toBe('stale')
+    expect((await service.status(true)).panel.token).toBe('enrolled')
+  })
+
+  it('says what the shared account may do until it is in use, reachable or not', async () => {
+    const panel = await withPanel()
+    const { service, home } = await harness({ panel })
+    expect((await service.panelStatus()).sharedScopes).toBeUndefined()
+    fs.rmSync(sharedCredentialFile(home))
+    expect((await service.panelStatus()).sharedScopes).toContain('config')
+    await panel.stop()
+    panels.splice(panels.indexOf(panel), 1)
+    expect(await service.panelStatus()).toMatchObject({ token: 'unknown', sharedScopes: expect.arrayContaining(['config']) })
+  })
+
+  it('uses the loopback address the panel names, not its LAN one', async () => {
+    const panel = await withPanel()
+    const lan = await withPanel()
+    const { service, home } = await harness({ panel })
+    lan.home = panel.home
+    writeJsonFile(runFile(home), { version: '0.6.1', pid: process.pid, url: lan.url, probeUrl: panel.url, port: 1234 })
+    expect((await service.status()).panel.token).toBe('enrolled')
+    expect(apiPaths(lan)).toEqual([])
+  })
+
+  it('does not present an account a person disabled', async () => {
+    const panel = await withPanel()
+    const { service, home, shared } = await harness({ panel, shared: false })
+    shared.provision(home, { enabled: false })
+    const status = await service.status()
+    expect(status.panel).toMatchObject({ token: 'present', writeVia: 'file', detail: expect.stringContaining('disabled') })
+    expect(apiPaths(panel)).toEqual([])
+  })
+
+  it('drops an earlier release\'s refused credential once the shared one is accepted', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service, state } = await harness({ panel, onEnroll: token => { panel.token = token } })
+    storeToken(state, 'refused')
+    expect((await service.status()).panel.token).toBe('enrolled')
+    expect(readStoredToken(state)).toBeNull()
+    expect(refusals(panel)).toBe(1)
   })
 })
 
-describe('reclaiming the panel token', () => {
-  it('replaces a refused token and writes through the API afterwards', async () => {
-    const panel = await withPanel({ acceptAnyToken: false })
-    const { home, state, service, cliCalls } = await harness({ panel, onEnroll: token => { panel.token = token } })
-    storeToken(state, 'old-refused-token')
+describe('making the shared account by itself', () => {
+  const created = (calls: Array<{ args: string[] }>): number => calls.filter(call => call.args.includes('--create')).length
 
-    const before = await service.status()
-    expect(before.panel.token).toBe('stale')
+  it('makes it the first time the panel runs, and only then', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service, cliCalls } = await harness({ panel, shared: false, onEnroll: (token) => { panel.token = token } })
+    // Reading never does.
+    expect((await service.status()).panel.token).toBe('absent')
+    expect(created(cliCalls)).toBe(0)
+    await service.ensureSharedAccount()
+    expect((await service.status()).panel).toMatchObject({ token: 'enrolled', writeVia: 'api' })
+    await service.ensureSharedAccount()
+    expect(created(cliCalls)).toBe(1)
+    expect(cliCalls.some(call => call.args.includes('--rotate'))).toBe(false)
+  })
+
+  it('does so after a start a person asked for', async () => {
+    const panel = await withPanel()
+    const { service, cliCalls } = await harness({ panel, shared: false })
+    await service.call('panel.start', {})
+    expect(created(cliCalls)).toBe(1)
+  })
+
+  it.each(['made here', 'made elsewhere'])('leaves it gone after a person removed one %s', async (origin) => {
+    const panel = await withPanel()
+    const { service, home, cliCalls } = await harness({ panel, shared: origin === 'made elsewhere' })
+    await service.ensureSharedAccount()
+    const before = created(cliCalls)
+    writeJsonFile(secretsFile(home), { version: 2, accounts: [] })
+    fs.rmSync(sharedCredentialFile(home))
+    await service.ensureSharedAccount()
+    expect(created(cliCalls)).toBe(before)
+  })
+
+  it.each(['the button', 'a terminal while dsh ran', 'the button, over an earlier release\'s own'])('leaves it gone when it came from %s', async (origin) => {
+    const panel = await withPanel()
+    const { service, home, state, shared, cliCalls } = await harness({ panel, shared: false })
+    if (origin.includes('earlier'))
+      storeToken(state, 'legacy')
+    if (origin.startsWith('the button')) {
+      await service.call('panel.reclaimToken', {})
+    }
+    else {
+      shared.provision(home)
+      await service.status()
+    }
+    expect(readSharedToken(home)).not.toBeNull()
+    expect(readStoredToken(state)).toBeNull()
+    const before = created(cliCalls)
+    writeJsonFile(secretsFile(home), { version: 2, accounts: [] })
+    fs.rmSync(sharedCredentialFile(home))
+    await service.ensureSharedAccount()
+    expect(created(cliCalls)).toBe(before)
+  })
+
+  it('is not brought about by an agent starting the panel', async () => {
+    const panel = await withPanel()
+    const { service, cliCalls } = await harness({ panel, shared: false })
+    await service.startPanelNow()
+    expect(created(cliCalls)).toBe(0)
+  })
+
+  it.each([{ enabled: false }, {}])('changes nothing about one that exists (%o)', async (account) => {
+    const panel = await withPanel()
+    const { service, home, shared, cliCalls } = await harness({ panel, shared: false })
+    shared.provision(home, account)
+    fs.rmSync(sharedCredentialFile(home))
+    await service.ensureSharedAccount()
+    expect(cliCalls).toHaveLength(0)
+  })
+
+  it('does not take a refused credential as leave to make another', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { service, state, cliCalls } = await harness({ panel, shared: false })
+    storeToken(state, 'refused')
+    await service.ensureSharedAccount()
+    expect(created(cliCalls)).toBe(0)
+  })
+
+  it('waits for the panel\'s first start', async () => {
+    const { service, cliCalls } = await harness({ shared: false })
+    await service.ensureSharedAccount()
+    expect(created(cliCalls)).toBe(0)
+  })
+
+  it('leaves a listener that is not this root\'s panel alone', async () => {
+    const panel = await withPanel()
+    const { service, cliCalls } = await harness({ panel, shared: false })
+    panel.home = homeFingerprint('/somewhere/else')
+    await service.ensureSharedAccount()
+    expect(created(cliCalls)).toBe(0)
+  })
+
+  it('is quiet about a CLI that cannot', async () => {
+    const panel = await withPanel()
+    const { service, home, state } = await harness({
+      panel,
+      shared: false,
+      execCli: async args => ({ command: 'home-hosted', args, code: 1, signal: null, stdout: '', stderr: 'unknown account command: shared', timedOut: false, error: null }),
+    })
+    await expect(service.ensureSharedAccount()).resolves.toBeUndefined()
+    // Still free to try on the next start, with a release that can.
+    expect(mayCreateUnasked(home, state)).toBe(true)
+  })
+})
+
+describe('setting up the shared account from the page', () => {
+  it('creates it, proves it and writes through the API afterwards', async () => {
+    const panel = await withPanel({ acceptAnyToken: false })
+    const { home, state, service, cliCalls } = await harness({ panel, shared: false, onEnroll: token => { panel.token = token } })
+    storeToken(state, 'old-refused-token')
+    expect((await service.status()).panel.token).toBe('stale')
 
     const after = await service.call('panel.reclaimToken', {}) as HomeHostedStatus
-    expect(after.panel.token).toBe('enrolled')
-    expect(after.panel.tokenVerified).toBe(true)
-    expect(after.panel.writeVia).toBe('api')
+    expect(after.panel).toMatchObject({ token: 'enrolled', tokenVerified: true, writeVia: 'api' })
+    expect(JSON.stringify(after)).not.toContain(panel.token)
+    expect(sharedChanges(cliCalls)).toEqual(['--create'])
+    expect(cliCalls.every(call => call.args.includes(home))).toBe(true)
+    expect(readStoredToken(state)).toBeNull()
 
-    const minted = readStoredToken(state)
-    expect(minted).not.toBeNull()
-    expect(minted).not.toBe('old-refused-token')
-    /**
-     * One mint replaces the hash the panel refuses (0.20: `account create --json`), and both
-     * credential kinds carrying this plugin's own id are cleared first — a stale account makes the
-     * panel verify against a hash this plugin does not hold (`TOKEN_RECLAIM_UNVERIFIED`).
-     */
-    expect(cliCalls).toHaveLength(3)
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'reset'])
-    expect(cliCalls[1]?.args.slice(0, 2)).toEqual(['token', 'revoke'])
-    expect(cliCalls[2]?.args.slice(0, 2)).toEqual(['account', 'create'])
-    expect(cliCalls[2]?.args).toContain(home)
-
-    // The panel refused the old token and now accepts the new one: a real write lands.
-    expect(panel.requests.some(request => request.path === '/api/servers' && !request.authorized)).toBe(true)
     panel.servers.push({ id: 'other', config: { id: 'other', command: 'sleep' } })
     await service.call('servers.start', { id: 'other' })
     expect(panel.servers[0]?.status).toBe('running')
   })
 
-  it('clears a foreign token home-hosted already holds, and ends with a working one', async () => {
+  it('replaces a secret this machine does not hold, leaving other accounts alone', async () => {
     const panel = await withPanel({ acceptAnyToken: false })
-    const { home, state, service, cliCalls } = await harness({ panel, onEnroll: token => { panel.token = token } })
-    // home-hosted holds a credential this plugin never had, and the stored plaintext is stale.
-    // 0.20 keeps credentials in `accounts[]`; `apiToken` is only the pre-0.20 shape, migrated on read.
-    writeJsonFile(secretsFile(home), { version: 2, accounts: [{ id: 'foreign', enabled: true }] })
-    storeToken(state, 'stale-token')
-
-    expect((await service.status()).panel.token).toBe('stale')
+    const { home, service, cliCalls } = await harness({ panel, onEnroll: token => { panel.token = token } })
+    fs.rmSync(sharedCredentialFile(home))
+    const before = JSON.parse(fs.readFileSync(secretsFile(home), 'utf8')) as { accounts: object[] }
+    writeJsonFile(secretsFile(home), { ...before, accounts: [{ id: 'me', enabled: true }, ...before.accounts] })
 
     const status = await service.call('panel.reclaimToken', {}) as HomeHostedStatus
-    // The clear names this plugin's own id and never the foreign one, which must survive.
-    expect(cliCalls[0]?.args.slice(0, 2)).toEqual(['account', 'reset'])
-    expect(cliCalls[0]?.args).toContain(MANAGED_TOKEN_NAME)
-    expect(cliCalls.some(call => call.args.includes('foreign'))).toBe(false)
-    expect(cliCalls[2]?.args.slice(0, 2)).toEqual(['account', 'create'])
-    expect(cliCalls[2]?.args).toContain(home)
-    expect(status.panel.token).toBe('enrolled')
-    expect(status.panel.tokenVerified).toBe(true)
-    expect(status.panel.writeVia).toBe('api')
+    expect(status.panel).toMatchObject({ token: 'enrolled', tokenVerified: true })
+    expect(sharedChanges(cliCalls)).toEqual(['--rotate'])
+    expect(cliCalls.some(call => call.args.includes('me'))).toBe(false)
   })
 
-  it('reports a CLI that cannot clear the old token, and leaves it in place', async () => {
+  it('reports a CLI that refuses, and leaves the stored credential in place', async () => {
     const panel = await withPanel({ acceptAnyToken: false })
     const { state, service } = await harness({
       panel,
       execCli: async (args): Promise<RunResult> => ({
-        command: 'home-hosted', args, code: 1, signal: null, stdout: '', stderr: 'token create refused', timedOut: false, error: null,
+        command: 'home-hosted', args, code: 1, signal: null, stdout: '', stderr: 'Unknown command shared', timedOut: false, error: null,
       }),
     })
     storeToken(state, 'stale-token')
 
     await expect(service.call('panel.reclaimToken', {})).rejects.toMatchObject({
       code: 'TOKEN_RECLAIM_FAILED',
-      message: expect.stringContaining('token create refused'),
+      message: expect.stringContaining('update home-hosted'),
     })
     expect(readStoredToken(state)).toBe('dsh-home-hosted:stale-token')
   })
 
-  it('says the stored token was kept when the enrolment fails', async () => {
-    const panel = await withPanel({ acceptAnyToken: false })
-    const { state, service } = await harness({
-      panel,
-      execCli: async (args): Promise<RunResult> => ({
-        command: 'home-hosted', args, code: 2, signal: null, stdout: '', stderr: 'mint failed', timedOut: false, error: null,
-      }),
-    })
-    storeToken(state, 'stale-token')
-
-    await expect(service.call('panel.reclaimToken', {})).rejects.toMatchObject({
-      code: 'TOKEN_RECLAIM_FAILED',
-      message: expect.stringContaining('the previously stored token was kept'),
-    })
-    expect(readStoredToken(state)).toBe('dsh-home-hosted:stale-token')
-  })
-
-  it('refuses to regenerate when the panel was never started, without running the CLI', async () => {
-    const { service, state, cliCalls } = await harness()
-    storeToken(state, 'stale-token')
-
+  it('refuses when the panel was never started, without running the CLI', async () => {
+    const { service, cliCalls } = await harness()
     await expect(service.call('panel.reclaimToken', {})).rejects.toMatchObject({ code: 'PANEL_UNAVAILABLE' })
     expect(cliCalls).toHaveLength(0)
-    expect(readStoredToken(state)).toBe('dsh-home-hosted:stale-token')
   })
 
-  it('regenerates against a panel that was started but is not answering', async () => {
-    // The reason a person cannot reach the panel is often the token itself, so a
-    // panel that is up but silent must not make the repair impossible.
-    const { home, service, state, cliCalls } = await harness()
-    writeJsonFile(runFile(home), { version: '0.6.1', pid: 9_999_999, url: 'http://127.0.0.1:1', port: 1 })
-    storeToken(state, 'stale-token')
+  it('works against a panel that was started but is not answering, and says it is unproved', async () => {
+    const { home, service, cliCalls } = await harness()
+    // A port just closed refuses at once; a fixed low one can hang until the probe times out.
+    const gone = await startStubPanel()
+    await gone.stop()
+    writeJsonFile(runFile(home), { version: '0.6.1', pid: 9_999_999, url: gone.url, port: 1 })
 
     const status = await service.call('panel.reclaimToken', {}) as HomeHostedStatus
-
-    expect(cliCalls.length).toBeGreaterThan(0)
-    expect(readStoredToken(state)).not.toBe('stale-token')
-    expect(readStoredToken(state)).not.toBeNull()
-    // Enrolled, and honest about the fact it could not be proved yet.
+    expect(sharedChanges(cliCalls)).toEqual(['--create'])
+    expect(readSharedToken(home)).not.toBeNull()
     expect(status.panel.detail).toContain('not answering')
-  })
-
-  it('persists the reclaimToken switch through settings.update', async () => {
-    const { service, settings, state } = await harness()
-    expect(settings.get().reclaimToken).toBe(true)
-
-    await service.call('settings.update', { patch: { reclaimToken: false } })
-    expect(settings.get().reclaimToken).toBe(false)
-    expect(new SettingsStore(path.join(state, 'settings.json'), 'dsh').get().reclaimToken).toBe(false)
   })
 })
 
@@ -2467,15 +2683,16 @@ describe('the panel\'s workspace inventory', () => {
 
   it('rechecks proof on a new start at the same URL and follows a rotated local credential', async () => {
     const panel = await withPanel({ acceptAnyToken: false })
-    const { service, home, state } = await harness({ panel, onEnroll: token => { panel.token = token } })
+    const { service, home } = await harness({ panel, onEnroll: token => { panel.token = token } })
     expect((await service.status()).panel.token).toBe('enrolled')
     panel.token = 'replacement'
+    panel.home = homeFingerprint(home)
     writeJsonFile(runFile(home), { pid: process.pid, url: panel.url, startedAt: 1234 })
     expect((await service.panelStatus()).token).toBe('stale')
-    storeToken(state, panel.token)
+    fs.writeFileSync(sharedCredentialFile(home), `agents:${panel.token}\n`)
     expect(await service.call('servers.list', {})).toEqual([])
     panel.token = 'another'
-    storeToken(state, panel.token)
+    fs.writeFileSync(sharedCredentialFile(home), `agents:${panel.token}\n`)
     expect(await service.call('servers.list', {})).toEqual([])
   })
 
@@ -2485,10 +2702,11 @@ describe('the panel\'s workspace inventory', () => {
     const { service, home } = await harness({ panel: first })
     await service.call('servers.list', {})
     first.requests.length = 0
+    next.home = homeFingerprint(home)
     writeJsonFile(runFile(home), { version: '0.6.6', pid: process.pid, url: next.url, port: 1234 })
     next.servers.push({ id: 'new', config: { id: 'new', command: 'sleep' } })
     expect(await service.call('servers.list', {})).toMatchObject([{ id: 'new' }])
-    expect(first.requests).toHaveLength(0)
+    expect(apiPaths(first)).toEqual([])
   })
 })
 

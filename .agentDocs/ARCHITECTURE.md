@@ -36,7 +36,7 @@ A fact that a user needs goes in `docs/`. A fact that only prevents a future def
 
 ## Writing to the panel: API first, then file
 
-The panel's API is preferred when it answers and this plugin's token proves itself. Otherwise the
+The panel's API is preferred when it answers and the credential held for it may change entries. Otherwise the
 write goes straight to `.hh/<workspace>/servers.config.json` (atomic, schema-shaped); the panel's
 `control` block lives in `.hh/settings.json` and is patched there.
 

@@ -94,7 +94,6 @@ export interface SettingsPatch {
   entries?: PluginSettings['entries']
   panel?: Partial<PluginSettings['panel']>
   authNotice?: boolean
-  reclaimToken?: boolean
   dshSkill?: boolean
   instancesNotice?: boolean
   autostartWithDsh?: boolean
@@ -128,7 +127,7 @@ export interface ForeignTarget {
  * How this plugin can act on a panel it does not manage.
  *
  * `file` edits that panel's workspace config file, `cli` runs the home-hosted
- * CLI against its state root, and `api` enrols a token for it and drives its own
+ * CLI against its state root, and `api` uses its shared agent account and drives its own
  * HTTP API — the only way to reach some operations, and the only one that gives
  * live status.
  */
@@ -137,7 +136,7 @@ export type ForeignMechanism = 'file' | 'cli' | 'api'
 /**
  * Which ways each endpoint has to reach another panel, least invasive first (the
  * first entry is the default when a caller names no mechanism). A config edit
- * needs no credential, the CLI needs none either, and `api` mints one.
+ * needs no credential, the CLI needs none either, and `api` creates the shared account when there is none.
  *
  * Anything absent here is about this machine or about the managed panel itself
  * and is never aimed elsewhere.
@@ -198,8 +197,8 @@ export interface EndpointPayloads {
    */
   'panel.claimPort': { port?: number }
   /**
-   * Mint a fresh panel API token and enrol it, replacing one the panel refuses.
-   * Clearing first is what makes it work when home-hosted already holds a hash.
+   * Make the machine's shared agent account usable: create it, or replace a secret this machine no
+   * longer holds, which ends every copy of the old one. Only a person's click sends this.
    */
   'panel.reclaimToken': Record<string, never>
   /**
@@ -364,9 +363,9 @@ export interface BootControlResult {
 // ---------------------------------------------------------------------------
 
 /**
- * `enrolled` — the plugin holds a token; `present` — home-hosted has one this
- * plugin does not hold; `absent` — none exists yet; `stale` — the plugin holds
- * one the panel just refused; `unknown` — the panel was not reachable to ask.
+ * `enrolled` — the panel accepts a credential this plugin holds; `present` — the shared agent
+ * account exists, but its secret is not kept here; `absent` — there is no shared account yet;
+ * `stale` — the panel just refused what is held; `unknown` — it was not reachable to ask.
  */
 export type TokenState = 'enrolled' | 'present' | 'absent' | 'stale' | 'unknown'
 
@@ -384,6 +383,8 @@ export interface PanelStatus {
   token: TokenState
   /** True when the panel was asked and accepted the token, so `token` is measured, not assumed. */
   tokenVerified?: boolean
+  /** What the shared account may do, while setting it up would hand that to every agent here. */
+  sharedScopes?: string[]
   /**
    * The panel's **first-run password**, when it is still the generated one.
    *
@@ -640,7 +641,7 @@ export interface BootStatus {
 
 /**
  * The agent tools: two thin gates. `cli` runs a home-hosted CLI command against the managed panel,
- * `api` calls its HTTP API with this plugin's token. What to run comes from the home-hosted skill the
+ * `api` calls its HTTP API with the credential this plugin holds. What to run comes from the home-hosted skill the
  * plugin installs for dsh; the tools only decide whether to ask first, and run it.
  */
 export const AGENT_TOOL_NAMES = ['cli', 'api'] as const
@@ -708,12 +709,6 @@ export interface PluginSettings {
   /** Point dsh web's sign-in page at the panel log that holds the tokenised URL. */
   authNotice: boolean
   /**
-   * When the panel refuses the plugin's API token, re-enrol one on the spot
-   * instead of failing the call. On by default: a token that went stale (someone
-   * cleared it, or minted their own) should not keep an agent tool from working.
-   */
-  reclaimToken: boolean
-  /**
    * Tell the agent how many home-hosted panels exist on this machine, and ask
    * the user which one to act on when there is more than one. On by default: a
    * plugin that owns one panel must not look like the only one there is.
@@ -761,7 +756,6 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   panel: { port: null, home: null },
   dshSkill: true,
   authNotice: true,
-  reclaimToken: true,
   instancesNotice: true,
   autostartWithDsh: true,
   uiStyle: 'detailed',

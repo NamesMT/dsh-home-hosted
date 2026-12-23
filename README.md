@@ -112,7 +112,7 @@ the server management, not the thing this plugin is.
 | 🏠 **The whole home-hosted panel** | Not just servers: [BYOU](https://github.com/NamesMT/home-hosted#-bring-your-own-ui-byou) custom UIs, [workspaces](https://github.com/NamesMT/home-hosted#-workspaces), a [reverse proxy](https://github.com/NamesMT/home-hosted/blob/main/docs/REVERSE_PROXY.md) with automatic HTTPS, [backups](https://github.com/NamesMT/home-hosted#-backups) (zip or AES-256), [notifications](https://github.com/NamesMT/home-hosted/blob/main/docs/NOTIFICATIONS.md), [dynamic DNS](https://github.com/NamesMT/home-hosted/blob/main/docs/DDNS.md), health probes, live logs and host vitals. |
 | 🤖 **Agent tools** | Two thin tools plus the home-hosted skill; reads run at once, changes ask unless you auto-approve their kind. |
 | 🚀 **Boot autostart** | *Highlight:* installs, verifies and removes the OS entry, so the panel starts at boot. Opt in per machine. |
-| 🧭 **Token warnings that mean something** | A missing or refused API token is called out on the page, with one click to mint a working one. |
+| 🧭 **One account for every agent** | The page uses the panel's shared agent account, says when it is missing or refused, and sets it up in one click. |
 | 🪟 **Knows the other panels** | Several panels on one machine? The agent is told which one this plugin manages, and which changes need approval. Pick the managed panel's state directory in **Panel → Details**. |
 
 ## 🤖 Agent tools
@@ -122,7 +122,7 @@ Two small tools, and a skill that says what to do with them:
 | Tool | Does |
 |---|---|
 | `home_hosted_cli` | Runs a home-hosted CLI command against the managed panel: `["ls"]`, `["start","web"]`, `["logs","web","--lines","100"]` |
-| `home_hosted_api` | Calls the managed panel's HTTP API with this plugin's token, for what the CLI does not offer (settings, DDNS, notifications, the proxy) |
+| `home_hosted_api` | Calls the managed panel's HTTP API as the shared agent account, for what the CLI does not offer (settings, DDNS, notifications, the proxy) |
 
 The plugin installs the home-hosted [Agent Skills](https://agentskills.io) folder into dsh's own
 skills root (`$DSH_HOME/skills`) when it starts, so a dsh session already knows the commands; the
@@ -134,7 +134,7 @@ harness or the whole panel, and changes to another panel, still require approval
 
 **Full access** skips these prompts. Both tools run on the host outside the session's file sandbox.
 
-<sub>A refused token is re-enrolled on the spot and the call retries once — see **automatic regeneration** below.</sub>
+<sub>A tool never creates or replaces a credential; it tells you when one is needed — see **the shared agent account** below.</sub>
 
 ## 🔌 Agents outside dsh
 
@@ -227,17 +227,16 @@ writes is one that panel parses.
 </details>
 
 <details>
-<summary><b>API tokens and automatic regeneration</b></summary>
+<summary><b>The shared agent account</b></summary>
 
-The plugin needs its own home-hosted API token to read and write the panel. home-hosted keeps only
-the token's hash, so a token it did not mint can never be recovered — `<stateDir>/panel-token` is
-`0600`, never rendered or logged, and **Regenerate token** enrols a new one that replaces it.
+The page and `home_hosted_api` sign in as `agents`, one account shared by every agent and tool you run
+on this machine. home-hosted keeps its credential in the panel's state directory, readable only by you.
 
-A missing or refused token is called out on the page with that button, including when the panel is
-not answering at all — a token problem is often *why* it cannot be reached.
-**Regenerate token automatically** (Agent tools section, on by default) does the same thing when a
-panel call is refused: the tool re-enrols and retries once instead of failing. Turn it off to be
-asked instead of having a working token silently replaced.
+The plugin creates it the first time the panel runs, so there is nothing to set up. It gets `read`, `logs`,
+`lifecycle` and `config`; `config` can run any command, so give it less if your agents should not:
+`home-hosted account edit agents --scope read,logs,lifecycle`. Remove or disable it and it stays that way.
+If it stops working, the page says so and offers **Set up shared account**.
+[What it grants, and upgrading from the plugin's own account](docs/PANEL.md#credentials).
 
 </details>
 

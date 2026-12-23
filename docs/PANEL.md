@@ -129,9 +129,9 @@ session, no token and no answering panel, which is the point: a locked-out perso
 none of those are available.
 
 **The account id is shown beside it, because a password alone is not a way in.** The panel signs
-in with `{ id, secret }`, and one home holds several credentials at once — this plugin creates its
-own `dsh-home-hosted` account for API access — so a page showing only `hh` leaves a person to guess
-the id, and the nearest guess is the plugin's own account, which refuses that password. Measured on
+in with `{ id, secret }`, and one home holds several credentials at once — the shared `agents` account,
+or the `dsh-home-hosted` one an earlier release of this plugin made — so a page showing only `hh` leaves a person to guess
+the id, and the nearest guess is a program's account, which refuses that password. Measured on
 a live 0.20.2 panel: `default:hh` → **200**, `dsh-home-hosted:hh` → **401**. The id comes from the
 credential record itself (`accounts[].id`), falling back to `default` for the pre-0.15 top-level
 `password` shape that carries no id, since `migrateLegacyAccounts` files that one under `default`
@@ -162,10 +162,10 @@ means.
 
 **It always names the account, and that is not a detail.** home-hosted 0.20.0's `account reset` with
 no id picks `recoveryTarget`: the highest-ranked account holding `admin`, ranked enabled-first and
-all-workspaces-first. This plugin's own API token is exactly that shape — enabled, `admin`, every
-workspace — so an unnamed reset would have replaced *the plugin's* credential, reported success, and
+all-workspaces-first. The account earlier releases of this plugin made is exactly that shape — enabled,
+`admin`, every workspace — so an unnamed reset would have replaced *the plugin's* credential, reported success, and
 left both the person and the plugin locked out of a panel that still ran. `defaultAccountId` therefore
-resolves the person's account first: the one the panel flags `isDefault` (the boot-generated
+resolves the person's account first, never `agents` or `dsh-home-hosted`: the one the panel flags `isDefault` (the boot-generated
 credential), or `default` for a pre-0.15 home whose `password` record migrates to that id. A generated
 secret is 16 symbols, past the panel's 12-character exposure bar, so a reset can never leave a
 non-loopback panel unable to bind.
@@ -351,54 +351,47 @@ oversight.
 
 ## Credentials
 
-home-hosted keeps only a credential's hash, so one this plugin did not create can never be
-recovered. On the first write with none enrolled, the plugin creates its own **named account** with
-`home-hosted account create dsh-home-hosted --scope read,lifecycle,config,proxy,admin --json`,
-reads the value out of the one JSON document on stdout, and keeps it 0600 in its own state directory.
-It is never rendered, logged, or embedded in a unit file.
+The plugin signs in to the panel as the machine's **shared agent account**, `agents`: the one every
+agent and tool you run here uses. The panel's own command, `home-hosted account shared`, creates it and
+keeps its credential in `<panel home>/.hh/.shared-credential`, readable only by you. The plugin reads
+that file on each use. It does not copy, render or log the credential, or put it in a unit file. This
+needs a home-hosted release that has the command; with an older one the page says so, and entries are
+written to the config file.
 
-The plugin uses a named account because bearer authentication resolves the account ID.
-The same scope list works with older supported panels and includes log access in 0.24.
-If the plugin loses the local credential, confirm the account belongs to the plugin before
-using **Panel → Regenerate token**.
+**The plugin creates it once**, after this panel first runs with dsh or you start it from the page. It
+does not if this dsh profile has ever seen the account, so one you removed or disabled stays that way
+(another profile on the same panel may still make its own first), or while an
+earlier release's own credential is kept. **Only you replace its secret.** Opening the page, a status
+poll, an entry write and an agent's tool call never create or replace it. When something is wrong, the
+**Panel** page says what, and **Set up shared account**:
 
-Two facts about that CLI are load-bearing, read out of its source and then proved against the real
-binary rather than guessed from `--help`. A bearer value is **`<id>:<secret>`**, split on the first
-colon, and a bare token is refused (measured: `Bearer dsh-home-hosted:<token>` answers 200, the same
-value without the id answers 401). And `account create` **refuses an id that already exists** — which
-is the state after this plugin's state directory is cleared while the panel still holds the hash — so
-recovery first tries to reset the plugin’s account. If that fails, it can revoke and recreate the account.
-Every command also peels `--home <dir>` off and turns it into `HHOSTED_HOME`, which is what makes the
-secrets file, `run.json` and every workspace's config live under the directory this plugin passes, so
-plugin and CLI always agree on where state is. A workspace-scoped command (`start`, `stop`) also takes
-`--workspace`.
+| State | What the button does |
+| --- | --- |
+| No shared account | Creates it with `read`, `logs`, `lifecycle` and `config` |
+| It exists, but its working secret is not on this machine | Replaces the secret; anything holding the old one stops working. Refused if the account has `admin` or is the only one that can sign in, as it may be yours |
+| It works | Uses it as it is |
+| You disabled it | Nothing; enable it under Global settings → Accounts |
 
-The token state the page shows is measured, not assumed. When the panel answers, the plugin proves its
-token with a non-mutating `listServers()`: a refusal is `stale` and the write path drops to the config
-file, while a panel that never answered leaves the state `unknown` — a timeout is not a refusal, and
-`tokenVerified` records whether a proof actually happened.
+`config` lets this page manage entries, and **an entry can run any command**, so every agent that uses
+the account can too. To allow less, narrow it with
+`home-hosted account edit agents --scope read,logs,lifecycle`, or create it yourself before the plugin's
+first start (`home-hosted account shared --create` grants just those). The plugin never widens an existing account. Without
+`config`, it writes entries to the config file instead, and other changes are refused with the panel's reason.
 
-A refused token, or a hash this plugin never had, is replaced by `panel.reclaimToken`: the same
-`account create` when its own id is free, and otherwise `account reset`, proved against the panel
-before the refreshed status is returned. The reclaim path rotates **both** credential kinds for its
-own id — the account, and any token an earlier release left in `apiTokens[]` — so the only credential
-carrying the id afterwards is the one it just received and stored; leftovers were how a stale hash kept
-shadowing a fresh mint.
+Upgrading from 0.12 or earlier: the plugin's own `dsh-home-hosted` account keeps working and is used
+first. If the panel refuses it, or you set up the shared account, the plugin forgets it. To retire it,
+set up the shared account, then run `home-hosted account revoke dsh-home-hosted`.
 
-`account reset` rather than revoke-then-create, for two measured reasons. Revoking an account **ends
-its sessions**; rotating the secret replaces the hash in place. And `account revoke` refuses to remove
-*the last account that can sign in* — the exact state of a home whose only credential is this
-plugin's — so clearing before minting would strand such a panel with no way to re-enrol. `reset` has
-no such guard, and it prints the new secret, so the plugin never invents one.
+The credential goes only to this panel. Before each use the plugin checks that the process in `run.json`
+is alive and that the listener names the same state directory, and it uses the panel's loopback address.
 
-Every token operation on one state directory is serialised; two concurrent mints used to leave the
-stored plaintext and the panel's hash disagreeing, and nothing could ever recover. A failed write
-replaced nothing, so the previously stored token is kept — it may still be the panel's.
+The state the page shows is measured: the plugin asks the panel who the credential signs in as. A refusal
+is `stale`, and a panel that never answered is `unknown`, because a timeout is not a refusal. After a
+refusal the plugin asks again ever more rarely, because each one counts towards the panel's sign-in
+lockout for this machine. **Refresh**, or a change to the account, asks at once.
 
-Only a panel that was never started is refused: a missing or refused token is itself a common reason
-the panel cannot be reached, so requiring it to answer would make the repair impossible in exactly the
-case it exists for. A panel that is up but silent gets the token enrolled without a proof, and the page
-says so rather than claiming a verification it did not take.
+Setting it up does not need the panel to be answering, only to have been started once: a refused
+credential is a common reason it cannot be reached. The page then says it is not proved yet.
 
 ## The panel's UI is changed by the panel's own CLI
 

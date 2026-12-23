@@ -1,7 +1,6 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { AgentsSettingsBody } from '../../src/client/section-agents.js'
 import { PanelSection, reclaimNote } from '../../src/client/section-panel.js'
 import { en, englishTranslator, zh } from '../../src/client/locales.js'
 import type { SectionProps } from '../../src/client/props.js'
@@ -76,10 +75,11 @@ describe('panel token warning', () => {
     })
   }
 
-  it('names the token as the cause for each measured state', () => {
-    expect(panelMarkup(status('absent', true, true))).toContain('no API token for the panel')
-    expect(panelMarkup(status('present', true, true))).toContain('home-hosted holds an API token this plugin does not have')
-    expect(panelMarkup(status('stale', true, true))).toContain('The panel refused this plugin')
+  it('says what each state is, and what setting it up grants or ends', () => {
+    expect(panelMarkup(status('absent', true, true))).toContain('Configuring a server can run any command')
+    expect(panelMarkup(status('present', true, true))).toContain('its secret is not kept on this machine')
+    for (const token of ['present', 'stale'] as const)
+      expect(panelMarkup(status(token, true, true))).toContain('disconnects anything that uses the old one')
   })
 
   // The user's case: the panel was started, has no usable token, and does not
@@ -119,10 +119,10 @@ describe('panel token warning', () => {
     expect(markup).not.toContain(en.panelTokenRegenerate)
   })
 
-  it('keeps the Chinese copy naming the token', () => {
-    expect(zh.panelTokenRegenerate).toBe('重新生成令牌')
-    expect(zh.panelTokenWarnAbsent).toContain('API 令牌')
-    expect(zh.panelTokenWarnUnreachable).toContain('API 令牌')
+  it('keeps the Chinese copy naming the shared account', () => {
+    expect(zh.panelTokenRegenerate).toBe('设置共享账户')
+    expect(zh.panelTokenWarnAbsent).toContain('共享代理账户')
+    expect(zh.panelTokenWarnUnreachable).toContain('共享账户')
   })
 })
 
@@ -145,60 +145,6 @@ describe('reclaimNote', () => {
 
   it('carries the host error on a refusal', () => {
     const envelope = { ok: false as const, error: { code: 'PANEL_UNAVAILABLE', message: 'start it first' } }
-    expect(reclaimNote(envelope, englishTranslator)).toBe('The token was not replaced: start it first')
-  })
-})
-
-interface ElementLike { props: Record<string, unknown> }
-
-/** Recursively collect rendered elements whose `label` prop matches. */
-function labelled(node: unknown, label: string): ElementLike[] {
-  if (Array.isArray(node)) return node.flatMap(child => labelled(child, label))
-  if (node === null || typeof node !== 'object') return []
-  const element = node as { props?: Record<string, unknown> }
-  if (element.props === undefined) return []
-  const self = element.props.label === label ? [element as ElementLike] : []
-  const children = element.props.children
-  const nested = Array.isArray(children) ? children : [children]
-  return self.concat(nested.flatMap(child => labelled(child, label)))
-}
-
-function agentsBlocks(status_: HomeHostedStatus, overrides: Partial<SectionProps> = {}): ElementLike[] {
-  const element = AgentsSettingsBody(props(status_, overrides)) as unknown as { props: { children: unknown[] } }
-  return element.props.children as ElementLike[]
-}
-
-describe('reclaim toggle', () => {
-  it('sits in the Agents section, below the master switch and above its hint', () => {
-    const blocks = agentsBlocks(status('enrolled', true, true))
-    const master = blocks.findIndex(block => block.props.label === en.agentMaster)
-    const reclaim = blocks.findIndex(block => labelled(block, en.reclaimAutoLabel).length === 1)
-    const approval = blocks.findIndex(block => block.props.children === en.agentApproval)
-    expect(master).toBeGreaterThanOrEqual(0)
-    expect(reclaim).toBeGreaterThan(master)
-    expect(approval).toBeGreaterThan(reclaim)
-  })
-
-  it('writes reclaimToken with default-on semantics', () => {
-    let mutated: { reclaimToken?: boolean } | null = null
-    const blocks = agentsBlocks(status('enrolled', true, true), {
-      updateSettings: (mutate) => { mutated = mutate(DEFAULT_SETTINGS) as { reclaimToken?: boolean } },
-    })
-    const [control] = labelled(blocks, en.reclaimAutoLabel)
-    expect(control!.props.checked).toBe(true)
-    ;(control!.props.onChange as (checked: boolean) => void)(false)
-    expect(mutated!.reclaimToken).toBe(false)
-  })
-
-  it('stays disabled while a settings write is in flight', () => {
-    const [control] = labelled(
-      agentsBlocks(status('enrolled', true, true), { busy: 'settings' }),
-      en.reclaimAutoLabel,
-    )
-    expect(control!.props.disabled).toBe(true)
-  })
-
-  it('is gone from the Panel section', () => {
-    expect(panelMarkup(status('enrolled', true, true))).not.toContain(en.reclaimAutoLabel)
+    expect(reclaimNote(envelope, englishTranslator)).toBe('The shared account was not set up: start it first')
   })
 })

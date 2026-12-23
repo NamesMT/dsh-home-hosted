@@ -2,7 +2,7 @@
  * The agent tools: two thin gates onto the panel this plugin manages.
  *
  * - `home_hosted_cli` runs a home-hosted CLI command (`["ls"]`, `["start", "web"]`);
- * - `home_hosted_api` calls the panel's `/api` with this plugin's token.
+ * - `home_hosted_api` calls the panel's `/api` with the credential this plugin holds.
  *
  * What to run is the home-hosted skill's business — the plugin installs it into dsh's own skills
  * root — so these carry no per-operation logic and cost a few lines of context. They decide one
@@ -15,11 +15,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
-import type { AgentToolName, ApprovalClass, HomeHostedStatus } from './shared/contracts.js'
+import type { AgentToolName, ApprovalClass } from './shared/contracts.js'
 import { AGENT_TOOL_NAMES, isRecord } from './shared/contracts.js'
 import type { HomeHostedService } from './service.js'
 import type { SettingsStore } from './settings.js'
-import { flagValue } from './util/args.js'
+import { flagValue, peelDirFlags } from './util/args.js'
 
 interface ApprovalLike {
   request: (request: { agent: unknown, toolName: string, reason?: string }) => Promise<string>
@@ -91,30 +91,62 @@ function positionals(args: readonly string[]): string[] {
   return out
 }
 
-/** Whether a change names another panel's root than the managed one. */
-function foreignHome(args: readonly string[], facts: Facts): string | null {
-  const named = flagValue(args, '--home')
-  return named === undefined || path.resolve(named) === path.resolve(facts.home) ? null : named
-}
+/** Commands whose next word names what they do. */
+const SUBCOMMAND_GROUPS = new Set(['job', 'workspace', 'secret', 'backup', 'skills', 'account', 'token', 'service'])
 
 const HARNESS_WARNING = (id: string): string => `"${id}" is the dsh harness running this session: stopping or restarting it ends the session`
 
 /** Classify a CLI call. Pure: the tests drive it directly. */
 export function planCli(args: readonly string[], facts: Facts): CliPlan {
-  if (args.length === 0)
-    return { verdict: { kind: 'refuse', reason: 'args is empty — e.g. ["ls"], ["status"], ["start", "web"]' } }
-  const [command, second, third] = positionals(args)
-  const separator = args.indexOf('--')
-  const flags = separator < 0 ? args : args.slice(0, separator)
+  const refuse = (reason: string): CliPlan => ({ verdict: { kind: 'refuse', reason } })
+  const { rest, home, problem } = peelDirFlags(args)
+  if (problem !== undefined)
+    return refuse(`${problem}. For a server whose own arguments need it, use home_hosted_api with POST /api/servers`)
+  if (rest.length === 0)
+    return refuse('args is empty — e.g. ["ls"], ["status"], ["start", "web"]')
+  const [command, second] = positionals(rest)
+  const separator = rest.indexOf('--')
+  const flags = separator < 0 ? rest : rest.slice(0, separator)
   const has = (flag: string): boolean => flags.includes(flag)
+  // The CLI reads a leading flag as `up`, whatever follows it, unless it is one of these.
+  if (rest[0]!.startsWith('-') && !['--help', '-h', '--version', '-v'].includes(rest[0]!))
+    return refuse('put the command first, e.g. ["ls", "--json"]')
   if (command === undefined || has('--help') || has('-h') || command === 'help' || command === 'version' || has('--version'))
     return { verdict: { kind: 'read' } }
+  // The CLI drops a flag put before a group's subcommand, or takes the subcommand as that flag's value.
+  if (SUBCOMMAND_GROUPS.has(command) && rest.slice(1).some(word => word === '-' || !word.startsWith('-')) && (second === undefined || second === '-' || second !== rest[1]))
+    return refuse(`put the subcommand right after "${command}"`)
   if (has('--follow') || has('-f'))
-    return { verdict: { kind: 'refuse', reason: '--follow never ends; read the latest lines with --lines <n> and call again' } }
+    return refuse('--follow never ends; read the latest lines with --lines <n> and call again')
 
-  const foreign = foreignHome(args, facts)
-  const workspace = flagValue(args, '--workspace') ?? flagValue(args, '-w')
-  const harness = (id: string | undefined): boolean => id === facts.entryId && (workspace === undefined || workspace === 'default')
+  // The CLI's parser expands `-no-json` letter by letter, ending the flags at its inner dash, and drops
+  // `--no-x=1` before it pairs flags with values: neither says to it what it says here.
+  const misread = flags.find(word => /^-[^-]./.test(word) || /^--no-.*=/.test(word))
+  if (misread !== undefined)
+    return refuse(`write "${misread}" another way: long flags take two dashes, short ones stand alone, a value starting with "-" goes in --flag=value, and --no-… takes no value`)
+  // Whether the flag at this place is surely one to the CLI, not the value of the flag before it. A `--`
+  // may itself be such a value, and what follows it then counts.
+  const standsAlone = (at: number): boolean => {
+    const before = flags[at - 1] ?? ''
+    return separator < 0 && (!before.startsWith('-') || before.includes('=') || ['--json', '--yes', '-y'].includes(before))
+  }
+
+  // The CLI takes the last of a repeated flag, a blank one as the default workspace, and `--w x` as
+  // `-w x`: one plain spelling, so both read the same workspace. An account's may be blank or a list.
+  const workspaceAt = flags.findIndex(word => word === '-w' || word === '--workspace' || word.startsWith('--workspace='))
+  const workspace = workspaceAt < 0 ? undefined : flagValue(flags.slice(workspaceAt), flags[workspaceAt]!.split('=', 1)[0]!) ?? ''
+  if (flags.some((word, at) => at !== workspaceAt && /^(?:--(?:no-)?w(?:orkspace)?(?:=|$)|-w$)/.test(word))
+    || (workspace !== undefined && command !== 'account' && command !== 'token' && !/^[^\s-]\S*$/.test(workspace)))
+    return refuse('name one workspace, once, as --workspace <id>')
+  // `--no-dry-run` undoes it, and after a flag that takes a value it is that value.
+  const dryRunWords = flags.filter(word => /^--?(?:no-)?dry-?run/i.test(word))
+  const dryRun = dryRunWords.length === 1 && dryRunWords[0] === '--dry-run' && standsAlone(flags.indexOf('--dry-run'))
+
+  const foreign = home === undefined || path.resolve(home) === path.resolve(facts.home) ? null : home
+  // The CLI finds the id among flags, after `--` and with spaces around it, so the harness's id anywhere
+  // means the harness, unless a workspace flag no other flag can have swallowed names another one.
+  const elsewhere = workspace !== undefined && workspace !== 'default' && standsAlone(workspaceAt)
+  const harness = !elsewhere && rest.slice(1).some(word => [word, word.slice(word.indexOf('=') + 1)].some(value => value.trim() === facts.entryId))
   const change = (kind: ApprovalClass, always?: string): CliPlan => {
     const reason = foreign === null ? always : `it changes another panel (${foreign}), not the one this plugin manages`
     return { verdict: reason === undefined ? { kind } : { kind, always: reason } }
@@ -136,20 +168,21 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
         ? { verdict: { kind: 'lifecycle', always: 'it stops the panel and its non-persistent servers' }, panel: 'stop' }
         : change('lifecycle', 'it stops a whole panel')
     case 'restart':
-      if (second === undefined) {
+      if (second === undefined && !harness) {
         return foreign === null
           ? { verdict: { kind: 'lifecycle', always: 'it restarts the whole panel' }, panel: 'restart' }
           : change('lifecycle', 'it restarts a whole panel')
       }
-      return change('lifecycle', harness(second) ? HARNESS_WARNING(second) : undefined)
+      return change('lifecycle', harness ? HARNESS_WARNING(facts.entryId) : undefined)
     case 'start':
-      return change('lifecycle')
+      // It stops whatever holds the entry's port, as `free-port` does.
+      return change('lifecycle', harness && flags.some(word => /^--free-?port/i.test(word)) ? HARNESS_WARNING(facts.entryId) : undefined)
     case 'stop':
     case 'free-port':
     case 'deploy':
-      return change('lifecycle', harness(second) ? HARNESS_WARNING(second!) : undefined)
+      return change('lifecycle', harness ? HARNESS_WARNING(facts.entryId) : undefined)
     case 'job':
-      if (second === 'ls' || second === 'runs' || second === 'log' || (second === 'edit' && has('--dry-run')))
+      if (second === 'ls' || second === 'runs' || second === 'log' || (second === 'edit' && dryRun))
         return read
       return change(second === 'run' || second === 'stop' ? 'lifecycle' : 'config', second === 'rm' ? 'it removes the job' : undefined)
     case 'show':
@@ -157,14 +190,14 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'add':
       return change('config')
     case 'edit':
-      if (has('--dry-run'))
+      if (dryRun)
         return read
-      return change('config', harness(second) ? `"${second}" is the dsh harness running this session: a change to it applies when it restarts, which ends the session` : undefined)
+      return change('config', harness ? `"${facts.entryId}" is the dsh harness running this session: a change to it applies when it restarts, which ends the session` : undefined)
     case 'rm':
       if (second === undefined)
         return { verdict: { kind: 'refuse', reason: 'rm needs a server id: ["rm", "<id>", "--yes"]' } }
-      if (harness(second))
-        return { verdict: { kind: 'refuse', reason: `"${second}" is the dsh harness running this session; it is not removed from here` } }
+      if (harness)
+        return { verdict: { kind: 'refuse', reason: `"${facts.entryId}" is the dsh harness running this session; it is not removed from here` } }
       return change('config', 'it stops the server and removes its declaration')
     case 'workspace':
       if (second === 'ls' || second === undefined)
@@ -172,7 +205,7 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
       return change('config', second === 'rm' ? 'it stops every server in the workspace and deletes its config, secrets and logs' : undefined)
     case 'import':
     case 'migrate':
-      return has('--dry-run') ? read : change('config')
+      return dryRun ? read : change('config')
     case 'secret':
       if (second === 'ls')
         return read
@@ -182,9 +215,18 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'backup':
       return second === 'list' || second === undefined ? read : change('maintenance', second === 'restore' ? 'a restore overwrites the panel\'s state' : undefined)
     case 'skills':
-      return second === 'status' || (second === 'export' && third === '-') ? read : change('maintenance')
+      return second === 'status' || (second === 'export' && rest[2] === '-') ? read : change('maintenance')
     case 'account':
     case 'token':
+      // Every other form makes, replaces or prints the credential all agents here share: a person's act,
+      // whatever this session is allowed to do.
+      if (command === 'account' && second === 'shared') {
+        return rest.slice(2).every(word => word === '--json')
+          ? read
+          : refuse('only the user sets up or replaces the shared agent account. Ask them to select "Set up shared account" on the plugin\'s Panel page, or to run this command in their own terminal')
+      }
+      if (rest.slice(2).some(word => word.trim() === 'agents') && second !== 'ls')
+        return refuse('only the user changes the shared agent account: ask them to do it under Global settings → Accounts, or in their own terminal')
       return second === 'ls' ? read : change('maintenance')
     case 'ui-switch':
     case 'ui-update':
@@ -245,9 +287,11 @@ export function planApi(method: string, apiPath: string, facts: Facts): Verdict 
   const always = harness ? HARNESS_WARNING(facts.entryId)
     : verb === 'DELETE' && /^\/api\/(servers|jobs|workspaces)\/[^/]+\/?$/.test(pathname)
       ? 'it removes a server, job or workspace'
-      : pathname === '/api/backups/restore' && url.searchParams.get('confirm') === 'true'
+      : pathname === '/api/backups/restore' && url.searchParams.getAll('confirm').some(value => value !== 'false' && value !== '0')
         ? 'a restore overwrites the panel state'
-        : undefined
+        : pathname === '/api/servers/stop-all' && (workspace === null || workspace === '' || workspace === 'default')
+          ? HARNESS_WARNING(facts.entryId)
+          : undefined
   const kind: ApprovalClass = LIFECYCLE_API.some(pattern => pattern.test(pathname)) && verb === (pathname.startsWith('/api/logs/') ? 'DELETE' : 'POST')
     ? 'lifecycle'
     : CONFIG_API.some(pattern => pattern.test(pathname)) ? 'config' : 'maintenance'
@@ -286,28 +330,9 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** A panel answer that refused this plugin's token, rather than the request. */
-function refusedToken(error: unknown): boolean {
-  const { status, code } = (error ?? {}) as { status?: unknown, code?: unknown }
-  return status === 401 || code === 'AUTH_REQUIRED' || code === 'INVALID_TOKEN' || code === 'TOKEN_STALE'
-}
-
-async function tokenStale(service: HomeHostedService, error: unknown): Promise<boolean> {
-  if (refusedToken(error))
-    return true
-  if ((error as { code?: unknown } | null)?.code !== 'PANEL_UNAVAILABLE')
-    return false
-  try {
-    return ((await service.call('status', {})) as HomeHostedStatus | null)?.panel.token === 'stale'
-  }
-  catch {
-    return false
-  }
-}
-
 const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
   cli: 'Manage servers and jobs through the host. Pass command words, e.g. ["ls"], ["show","web"], ["logs","web","--lines","100"]. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
-  api: 'Call the managed panel with its enrolled credential. Read /api/meta first. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
+  api: 'Call the managed panel with this machine\'s shared agent account. Read /api/meta first. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
 }
 
 const TOOL_PARAMETERS: Record<AgentToolName, ParameterSchemaSpec> = {
@@ -369,13 +394,15 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
         if (plan.panel === 'stop')
           return redactSecrets(JSON.stringify(stopped))
       }
-      const result = await service.call('panel.start', {})
+      // Not the page's `panel.start`, which may make the shared account: no agent causes that.
+      const result = await service.startPanelNow()
       return redactSecrets(JSON.stringify(redactForAgent(result)))
     }
     // The human status table can include the initial secret. JSON omits it.
+    // Rebuilt rather than appended to: after a `--`, `--json` would not be the command's own.
     const words = args as string[]
-    const safeArgs = positionals(words)[0] === 'status' && !words.includes('--json')
-      ? [...words, '--json'] : words
+    const { rest, home } = peelDirFlags(words)
+    const safeArgs = rest[0] === 'status' ? [...(home === undefined ? [] : ['--home', home]), 'status', '--json'] : words
     const result = await service.runCli(safeArgs, stdin)
     const output = [result.stdout.trimEnd(), result.stderr.trimEnd(), result.error ?? ''].filter(part => part.length > 0).join('\n')
     const status = result.timedOut ? 'timed out' : `exit ${String(result.code)}`
@@ -396,21 +423,11 @@ async function runApiTool(ctx: Context, exec: unknown, service: HomeHostedServic
   if (denied !== null)
     return denied
 
-  const call = async (): Promise<string> => tail(redactSecrets(JSON.stringify(redactForAgent(await service.apiRequest(method, apiPath, input.body))) ?? 'null'))
   try {
-    return await call()
+    return tail(redactSecrets(JSON.stringify(redactForAgent(await service.apiRequest(method, apiPath, input.body))) ?? 'null'))
   }
   catch (error) {
-    if (!settings.get().reclaimToken || !(await tokenStale(service, error)))
-      return `failed: ${redactSecrets(messageOf(error))}`
-    // One repair of this plugin's own credential, one retry, behind the approval already given.
-    try {
-      await service.call('panel.reclaimToken', {})
-      return await call()
-    }
-    catch (retryError) {
-      return `failed: ${redactSecrets(messageOf(retryError))}`
-    }
+    return `failed: ${redactSecrets(messageOf(error))}`
   }
 }
 

@@ -114,12 +114,14 @@ export function apply(ctx: Context, config?: ConfigShape): void {
    * Deliberately *not* awaited inside the same timer as the reconcile: `up` can take seconds
    * while a cold CLI resolves, and a dsh launch must never wait on it. Nothing here may throw
    * either — the result is recorded on the service and the status card reports it.
+   *
+   * Then its shared account, whoever started the panel: an install works without a visit to the page.
    */
   ctx.effect(() => {
     const timer = setTimeout(() => {
       void service.startPanelWithDsh().catch(() => {
         // recorded on the service; a failed start never fails the dsh launch
-      })
+      }).then(async () => await service.ensureSharedAccount())
     }, START_WITH_DSH_DELAY_MS)
     return () => clearTimeout(timer)
   }, 'dsh-home-hosted: start the panel with dsh')

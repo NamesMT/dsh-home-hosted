@@ -1,7 +1,7 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PanelClient, PanelError, probeToken, verifyToken } from '../src/home-hosted/panel.js'
+import { PanelClient, PanelError, probeToken } from '../src/home-hosted/panel.js'
 import { startStubPanel } from './helpers/stub-panel.js'
 import type { StubPanel } from './helpers/stub-panel.js'
 
@@ -211,25 +211,28 @@ describe('token probes', () => {
     expect(await probeToken('http://127.0.0.1:1', 'acct:secret', 1000)).toBe('unreachable')
   })
 
-  it('keeps verifyToken boolean for the write path', async () => {
-    const panel = await stub({ token: 'secret' })
-    expect(await verifyToken(panel.url, 'acct:secret')).toBe(true)
-    expect(await verifyToken(panel.url, 'acct:wrong')).toBe(false)
-    expect(await verifyToken('http://127.0.0.1:1', 'acct:secret', 1000)).toBe(false)
+  it('does not take an anonymous answer for a proof while authentication is off', async () => {
+    const server = http.createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(request.url === '/api/auth/session' ? { authenticated: false, credential: { kind: 'local' } } : { servers: [] }))
+    })
+    extra.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
+    expect(await probeToken(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, 'agents:disabled')).toBe('refused')
   })
 
-  /**
-   * Every call attaches `authorization: Bearer <token>`, and the request passes no
-   * `redirect` option — so the runtime follows a 3xx **with credentials attached** unless
-   * it strips them itself. Node's fetch (undici) strips `authorization` on a cross-origin
-   * hop and keeps it same-origin. That is what stops a panel (or anything that can answer
-   * for one) from redirecting this plugin's token to a host the user never named, and it
-   * is a property of the runtime, not of anything here.
-   *
-   * Real loopback servers on two different ports, with the second recording what it
-   * received: a stub cannot answer this, because the behaviour under test *is* the
-   * transport's.
-   */
+  it('says who can widen an account the panel only limits', async () => {
+    const server = http.createServer((_request, response) => {
+      response.writeHead(403, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ message: 'needs config', code: 'TOKEN_SCOPE' }))
+    })
+    extra.push(server)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    await expect(new PanelClient({ baseUrl: url, token: 'agents:secret' }).listServers()).rejects.toThrow(/needs config.*owner decides/)
+  })
+
+  // The panel's API never redirects, so one that does is not followed: the next stop is not a panel.
   it('does not leak the panel token across a cross-origin redirect', async () => {
     let hits = 0
     let received: string | null | undefined
@@ -252,35 +255,8 @@ describe('token probes', () => {
     const redirectorPort = (redirector.address() as AddressInfo).port
 
     const client = new PanelClient({ baseUrl: `http://127.0.0.1:${redirectorPort}`, token: 'secret-token' })
-    await client.listServers()
-
-    // Non-vacuous in both directions: the sink WAS reached (so the redirect was followed),
-    // and it saw no credential. Without `hits`, a runtime that never followed the redirect
-    // would also leave `received` null and this would pass while proving nothing.
-    expect(hits).toBe(1)
-    expect(received).toBe(null)
-  })
-
-  it('still sends the token on a same-origin redirect', async () => {
-    let received: string | null | undefined
-    const server = http.createServer((request, response) => {
-      if (request.url === '/api/servers') {
-        response.writeHead(302, { location: '/api/servers/moved' })
-        response.end()
-        return
-      }
-      received = request.headers.authorization ?? null
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end('{"servers":[]}')
-    })
-    extra.push(server)
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
-    const port = (server.address() as AddressInfo).port
-
-    const client = new PanelClient({ baseUrl: `http://127.0.0.1:${port}`, token: 'secret-token' })
-    await client.listServers()
-
-    // Same origin: the plugin's own panel redirecting its own API path still authenticates.
-    expect(received).toBe('Bearer secret-token')
+    await expect(client.listServers()).rejects.toMatchObject({ code: 'PANEL_UNREACHABLE' })
+    expect(hits).toBe(0)
+    expect(received).toBeUndefined()
   })
 })

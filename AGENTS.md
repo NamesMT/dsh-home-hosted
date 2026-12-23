@@ -91,7 +91,11 @@ nobody reads is worse than a long file.
   (`^migrating ` at column 0), never from the failure text or the exit code, and pin the anchor against
   the pinned release's own source (`test/panel-migrate`). A stop during the migration ends the
   launcher; it never becomes a start.
-- **Writes go through the authenticated panel API when it answers and the token proves itself**,
+- **The shared account is made once by itself, and only a person replaces it.** `ensureSharedAccount`
+  makes it after this root's panel starts, when there never was one (`mayCreateUnasked`): a person who
+  removed or disabled it meant to. `panel.reclaimToken` creates or rotates; an RPC that names `via: 'api'`
+  for another panel creates but never rotates. A poll, a write and an agent tool use what `heldTokens` finds. The panel's `account shared` owns the file; never write it here.
+- **Writes go through the authenticated panel API when it answers and the credential may write**,
   otherwise straight to `.hh/<workspace>/servers.config.json` (atomic, schema-shaped). The panel's
   `control` lives in `.hh/settings.json` and is patched there.
 - **A server id is only unique inside a workspace.** Every read and write names one — `?workspace=` on
@@ -114,7 +118,7 @@ nobody reads is worse than a long file.
 - **A panel is a state root**: the plugin drives exactly one — chosen in settings (`panel.home`),
   else resolved, with `$HHOSTED_HOME` winning — and discovery names the others. An agent reaches
   another only through the CLI tool with that panel's `--home`, which always asks. An RPC caller
-  names it with `home` and reaches it by its config file, its CLI or a minted token —
+  names it with `home` and reaches it by its config file, its CLI or its shared account —
   `FOREIGN_MECHANISMS` lists **which apply per endpoint**, least invasive first. Changing
   `panel.home` reloads the plugin (`ctx.fiber.restart()`): every module holds the root it started with.
 - **Invent no capability over the panel's control route, and open no unauthenticated `/api` route** to

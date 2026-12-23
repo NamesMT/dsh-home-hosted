@@ -76,12 +76,12 @@ Every way an endpoint has, least invasive first:
 - `cli` runs the CLI against its state root — the only runtime path the panel itself offers.
   `start`/`stop` act on one entry, and a restart is the CLI's own `restart <id>`, which is what the
   panel's UI does and leaves no window in which the entry is down;
-- `api` mints a token for that panel, enrols it and uses its HTTP API — the only way to get live
-  status, and it replaces any token that panel had, which the question says outright.
+- `api` uses that panel's HTTP API as its shared agent account — the only way to get live status. It
+  creates the account when there is none, and never replaces a secret this machine does not hold.
 
 The endpoint's first mechanism is the default when a caller names none, so a host that cannot reach a
-person still does the least invasive thing. A read is the one silent upgrade: with a token this plugin
-already holds for that panel it uses the API, because that carries live status and mints nothing. Every
+person still does the least invasive thing. A read is the one silent upgrade: with a credential
+already kept for that panel it uses the API, because that carries live status and creates nothing. Every
 such result ends by naming the panel and the mechanism it used.
 
 For a discovered panel, `workspaces.list` accepts its `home` and uses an existing credential
@@ -90,8 +90,8 @@ this lookup nor an automatic `servers.list` creates or rotates credentials.
 
 A config edit reaches a running panel through its file watcher, so a newly added `autostart` entry is
 written disabled and then flipped — the same two-phase add the managed path uses. The credential for
-another panel lives beside the managed one, under its own slot (`panel-tokens/<slot>.token`, 0600),
-minted on first use of that mechanism and never shared with the managed panel's token.
+another panel is that panel's own shared account, kept in its state root and never used for a different
+panel. One an earlier release minted (`panel-tokens/<slot>.token`) is used while that panel accepts it.
 
 Machine-wide and self-referential endpoints are the exception: `status` describes the panel
 this plugin manages (its payload already lists the others), and the OS boot entry is one entry for that

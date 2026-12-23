@@ -3,6 +3,8 @@
  * at startup. Its token field is deliberately never read: the plugin
  * authenticates with its own enrolled API token instead.
  */
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import process from 'node:process'
@@ -69,10 +71,67 @@ export function pidAlive(pid: number): boolean {
  * http/https modules so a self-signed TLS pair answers too.
  */
 export async function probePanel(url: string, timeoutMs = 2000): Promise<boolean> {
+  return await healthBody(url, timeoutMs) !== null
+}
+
+/** Where a credential may go: the loopback address when the panel names one, never its LAN address. */
+export function credentialOrigin(runtime: PanelRuntime): string {
+  return (runtime.probeUrl ?? runtime.url).replace(/\/+$/, '')
+}
+
+/** The name a panel gives its state root on `/healthz`, to a caller on this machine. */
+export function homeFingerprint(home: string): string {
+  let resolved = home
+  try {
+    resolved = fs.realpathSync(home)
+  }
+  catch {
+    // A root that is not there yet names no panel.
+  }
+  return createHash('sha256').update(resolved).digest('hex').slice(0, 16)
+}
+
+/**
+ * Whether `run.json` still describes the panel of this root: its process is alive and the listener
+ * names the same root. Asked without a credential, before one is sent, because a record outlives its
+ * panel and another program can take the port.
+ */
+export async function answersForHome(home: string, runtime: PanelRuntime, timeoutMs = 2000): Promise<boolean> {
+  if (!pidAlive(runtime.pid))
+    return false
+  const origin = credentialOrigin(runtime)
+  const body = await healthBody(origin, timeoutMs)
+  try {
+    const health = JSON.parse(body ?? 'null') as { home?: unknown, uptimeMs?: unknown } | null
+    if (health?.home !== undefined)
+      return health.home === homeFingerprint(home)
+    return !isLoopbackOrigin(origin) && startedWhenRecorded(health?.uptimeMs, runtime)
+  }
+  catch {
+    return false
+  }
+}
+
+function isLoopbackOrigin(origin: string): boolean {
+  return /^(?:127\.|localhost$|\[::1\]$)/.test(new URL(origin).hostname)
+}
+
+/**
+ * Releases up to 0.24 name their root to a loopback caller only, so one bound to a LAN address alone
+ * never does. Its uptime still has to match the start `run.json` recorded, which no other program's
+ * would.
+ */
+function startedWhenRecorded(uptimeMs: unknown, runtime: PanelRuntime): boolean {
+  return typeof uptimeMs === 'number' && runtime.startedAt !== undefined
+    && Math.abs(Date.now() - uptimeMs - runtime.startedAt) < 30_000
+}
+
+/** What `/healthz` answered, or `null` when nothing did. */
+async function healthBody(url: string, timeoutMs: number): Promise<string | null> {
   const target = `${url.replace(/\/+$/, '')}/healthz`
-  return await new Promise<boolean>((resolve) => {
+  return await new Promise<string | null>((resolve) => {
     let settled = false
-    const done = (value: boolean): void => {
+    const done = (value: string | null): void => {
       if (settled)
         return
       settled = true
@@ -84,7 +143,7 @@ export async function probePanel(url: string, timeoutMs = 2000): Promise<boolean
       parsed = new URL(target)
     }
     catch {
-      done(false)
+      done(null)
       return
     }
 
@@ -98,14 +157,18 @@ export async function probePanel(url: string, timeoutMs = 2000): Promise<boolean
         rejectUnauthorized: false,
       },
       (response) => {
-        response.resume()
-        done(typeof response.statusCode === 'number')
+        let body = ''
+        response.setEncoding('utf8')
+        response.on('data', (chunk: string) => { body = body.length < 65_536 ? body + chunk : body })
+        response.on('end', () => done(body))
+        // Cut off part-way: it answered, but said nothing usable.
+        response.on('close', () => done(''))
       },
     )
     request.on('timeout', () => {
       request.destroy()
-      done(false)
+      done(null)
     })
-    request.on('error', () => done(false))
+    request.on('error', () => done(null))
   })
 }

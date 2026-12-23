@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DEFAULT_ACCOUNT_ID, defaultAccountId, generatePassword, resetPanelPassword } from '../src/home-hosted/panel-password.js'
+import { PROGRAM_ACCOUNT_IDS } from '../src/home-hosted/token.js'
 import { secretsFile } from '../src/home-hosted/layout.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
 import type { TempDir } from './helpers/temp.js'
@@ -72,7 +73,7 @@ describe('choosing the account to reset', () => {
       { id: 'admin', isDefault: false },
       { id: 'home-owner', isDefault: true },
     ] })
-    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe('home-owner')
+    expect(defaultAccountId(home, PROGRAM_ACCOUNT_IDS)).toBe('home-owner')
   })
 
   /**
@@ -84,8 +85,8 @@ describe('choosing the account to reset', () => {
    */
   it('never returns the plugin\'s own token account, even when the panel flags it default', () => {
     const home = homeWith({ accounts: [{ id: 'dsh-home-hosted', isDefault: true }] })
-    expect(defaultAccountId(home, 'dsh-home-hosted')).not.toBe('dsh-home-hosted')
-    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe(DEFAULT_ACCOUNT_ID)
+    expect(defaultAccountId(home, PROGRAM_ACCOUNT_IDS)).not.toBe('dsh-home-hosted')
+    expect(defaultAccountId(home, PROGRAM_ACCOUNT_IDS)).toBe(DEFAULT_ACCOUNT_ID)
   })
 
   /**
@@ -96,19 +97,27 @@ describe('choosing the account to reset', () => {
    */
   it('picks an existing account rather than inventing `default` on a home with no flagged account', () => {
     const home = homeWith({ accounts: [{ id: 'me', enabled: true, scopes: ['admin'] }] })
-    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe('me')
+    expect(defaultAccountId(home, PROGRAM_ACCOUNT_IDS)).toBe('me')
   })
 
   it('prefers an enabled admin, then any enabled account, then the first', () => {
     expect(defaultAccountId(homeWith({ accounts: [
       { id: 'reader', enabled: true, scopes: ['read'] },
       { id: 'owner', enabled: true, scopes: ['admin'] },
-    ] }), 'dsh-home-hosted')).toBe('owner')
+    ] }), PROGRAM_ACCOUNT_IDS)).toBe('owner')
 
     expect(defaultAccountId(homeWith({ accounts: [
       { id: 'disabled-one', enabled: false, scopes: ['admin'] },
       { id: 'reader', enabled: true, scopes: ['read'] },
-    ] }), 'dsh-home-hosted')).toBe('reader')
+    ] }), PROGRAM_ACCOUNT_IDS)).toBe('reader')
+  })
+
+  it('never chooses the shared agent account, which `admin` would rank first', () => {
+    const home = homeWith({ accounts: [
+      { id: 'agents', enabled: true, scopes: ['admin'] },
+      { id: 'me', enabled: true, scopes: ['read'] },
+    ] })
+    expect(defaultAccountId(home, PROGRAM_ACCOUNT_IDS)).toBe('me')
   })
 
   it('never chooses the plugin\'s own token when another account exists', () => {
@@ -116,22 +125,22 @@ describe('choosing the account to reset', () => {
       { id: 'dsh-home-hosted', enabled: true, scopes: ['admin'] },
       { id: 'me', enabled: true, scopes: ['read'] },
     ] })
-    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe('me')
+    expect(defaultAccountId(home, PROGRAM_ACCOUNT_IDS)).toBe('me')
   })
 
   it('falls back to the id the panel gives a pre-0.15 home\'s migrated password', () => {
     // A pre-0.15 file has no `accounts` at all: the panel migrates its `password` into an
     // account named `default` on read, so that is the id a reset must name.
     const home = homeWith({ password: { algo: 'scrypt', hash: 'x', salt: 'y', keylen: 64, isDefault: true } })
-    expect(defaultAccountId(home, 'dsh-home-hosted')).toBe('default')
+    expect(defaultAccountId(home, PROGRAM_ACCOUNT_IDS)).toBe('default')
   })
 
   it('falls back rather than throwing when the secrets file is missing or unreadable', () => {
-    expect(defaultAccountId(homeWith(undefined), 'dsh-home-hosted')).toBe('default')
+    expect(defaultAccountId(homeWith(undefined), PROGRAM_ACCOUNT_IDS)).toBe('default')
     scratch = tempDir()
     fs.mkdirSync(path.dirname(secretsFile(scratch.path)), { recursive: true })
     fs.writeFileSync(secretsFile(scratch.path), '{ not json', 'utf8')
-    expect(defaultAccountId(scratch.path, 'dsh-home-hosted')).toBe('default')
+    expect(defaultAccountId(scratch.path, PROGRAM_ACCOUNT_IDS)).toBe('default')
   })
 })
 

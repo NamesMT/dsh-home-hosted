@@ -73,15 +73,15 @@ export function generatePassword(source: Buffer = randomBytes(SECRET_LENGTH)): s
  * that credential in `password` with no account list at all; the panel migrates it to an account
  * named `default` on read, which is why that id is the fallback rather than a guess.
  *
- * Never the plugin's own token: an agent credential is not a person's way in, and resetting it
- * would be the bug this whole file warns about.
+ * Never the shared agent account, or the one an earlier release minted: a program's credential is not
+ * a person's way in, and resetting it would be the bug this whole file warns about.
  */
-export function defaultAccountId(home: string, managedTokenId: string): string {
+export function defaultAccountId(home: string, programIds: readonly string[]): string {
   const secrets = readJson<{ accounts?: unknown }>(secretsFile(home))
   const accounts = (Array.isArray(secrets?.accounts) ? secrets.accounts : [])
     .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
   const usable = (entry: Record<string, unknown>): entry is Record<string, unknown> & { id: string } =>
-    typeof entry.id === 'string' && entry.id.length > 0 && entry.id !== managedTokenId
+    typeof entry.id === 'string' && entry.id.length > 0 && !programIds.includes(entry.id)
 
   // The boot-generated credential first: it is the one a person loses the text of.
   const flagged = accounts.find(entry => entry.isDefault === true && usable(entry))
@@ -98,7 +98,7 @@ export function defaultAccountId(home: string, managedTokenId: string): string {
    * allowed to name one that may not exist yet — and there `default` is exactly what the panel
    * migrates a pre-0.15 `password` record into.
    *
-   * The plugin's own token is excluded by `usable`, so it can never be the choice.
+   * A program's account is excluded by `usable`, so it can never be the choice.
    */
   const candidates = accounts.filter(usable)
   const enabledAdmin = candidates.find(entry => entry.enabled === true && Array.isArray(entry.scopes) && entry.scopes.includes('admin'))
@@ -117,7 +117,7 @@ export function defaultAccountId(home: string, managedTokenId: string): string {
 export interface ResetPasswordOptions {
   home: string
   exec: CliExecutor
-  /** The account to reset. Never the plugin's own token account. */
+  /** The account to reset. Never a program's account. */
   accountId: string
 }
 

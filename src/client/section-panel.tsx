@@ -357,6 +357,7 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
         : (
             <Note tone="warn" title={t('panelTokenWarningTitle')}>
               <p>{t(tokenWarning)}</p>
+              {panel.sharedScopes === undefined ? null : <p>{t('panelTokenScopes', { scopes: panel.sharedScopes.join(', ') })}</p>}
               {/* The unmeasured branch already names the panel needing a start. */}
               {panel.reachable || panel.token === 'unknown' ? null : <p>{t('panelTokenWarnPanelDown')}</p>}
               <div className="hh-note-actions">
