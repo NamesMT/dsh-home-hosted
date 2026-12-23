@@ -43,6 +43,8 @@ export interface StubPanel {
   /** Extra workspaces the registry lists; servers imply their own. */
   workspaces: StubWorkspaceRecord[]
   requests: RecordedRequest[]
+  /** How many of the next `/healthz` requests are cut off without an answer. */
+  dropHealth: number
   stop: () => Promise<void>
 }
 
@@ -74,7 +76,7 @@ function stored(record: StubServerRecord) {
 export async function startStubPanel(options: { token?: string, acceptAnyToken?: boolean, failCreate?: boolean, workspaces?: StubWorkspaceRecord[] } = {}): Promise<StubPanel> {
   // A holder, not a local: a test rotates the token on the returned object and
   // the listener starts accepting the new one without a restart.
-  const state = { token: options.token ?? 'stub-panel-token', home: '' }
+  const state = { token: options.token ?? 'stub-panel-token', home: '', dropHealth: 0 }
   const acceptAny = options.acceptAnyToken === true
   const servers: StubServerRecord[] = []
   const workspaces: StubWorkspaceRecord[] = options.workspaces ?? []
@@ -116,6 +118,11 @@ export async function startStubPanel(options: { token?: string, acceptAnyToken?:
       }
 
       if (path === '/healthz') {
+        if (state.dropHealth > 0) {
+          state.dropHealth -= 1
+          request.socket.destroy()
+          return
+        }
         send(200, { ok: true, home: state.home })
         return
       }
@@ -233,6 +240,8 @@ export async function startStubPanel(options: { token?: string, acceptAnyToken?:
     set home(value: string) { state.home = value },
     get token() { return state.token },
     set token(value: string) { state.token = value },
+    get dropHealth() { return state.dropHealth },
+    set dropHealth(value: number) { state.dropHealth = value },
     servers,
     workspaces,
     requests,

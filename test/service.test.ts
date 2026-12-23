@@ -2311,6 +2311,23 @@ describe('how often a refresh asks the panel whether it is up', () => {
     expect(await during(panel, () => service.status()), 'with the managed entry checked').toBe(1)
   })
 
+  it('asks again within the refresh when a request was lost', async () => {
+    const panel = await withPanel()
+    const { service } = await harness({ panel })
+    panel.dropHealth = 1
+    expect((await service.status()).panel).toMatchObject({ reachable: true, token: 'enrolled' })
+  })
+
+  it('proves the panel again for an action once its client has expired', async () => {
+    const panel = await withPanel()
+    const { service } = await harness({ panel })
+    for (const [name, input] of [['servers.start', { id: 'none' }], ['servers.create', { entry: { id: 'x' } }], ['entries.apply', { intents: [{ id: 'dsh', autostart: true }] }]] as const) {
+      await service.status()
+      vi.setSystemTime(Date.now() + 31_000)
+      expect(await during(panel, () => service.call(name, input).catch(() => {})), name).toBeGreaterThan(0)
+    }
+  })
+
   it('asks each address of a LAN panel once', async () => {
     const [panel, lan] = [await withPanel(), await withPanel()]
     const { service, home } = await harness({ panel })

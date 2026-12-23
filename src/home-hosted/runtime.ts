@@ -140,7 +140,12 @@ function healthBody(url: string, reads?: HealthReads): Promise<string | null> {
   const known = reads?.get(target)
   if (known !== undefined)
     return known
-  const asked = askHealth(target)
+  // Silence is not kept: one lost request must not show a running panel as down.
+  const asked = askHealth(target).then((body) => {
+    if (body === null)
+      reads?.delete(target)
+    return body
+  })
   reads?.set(target, asked)
   return asked
 }
