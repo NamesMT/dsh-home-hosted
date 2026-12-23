@@ -12,30 +12,23 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import type { BootInstallResult, BootMechanism, BootStatus, DshSurface, EntryIntent, ForeignMechanism, HomeHostedStatus, InstanceView, ManagedEntryStatus, PanelControlResult, PanelStatus, RpcEndpoint, ServerEntry, ServerEntryPatch, ServerEntryView, UiAction, UiResult, SkillsAction, SkillsResult, SkillTargetView, WorkspaceSummary } from './shared/contracts.js'
+import type { BootInstallResult, BootMechanism, BootStatus, EntryIntent, ForeignMechanism, HomeHostedStatus, InstanceView, ManagedEntryStatus, PanelControlResult, PanelStatus, RpcEndpoint, ServerEntry, ServerEntryPatch, ServerEntryView, UiAction, UiResult, SkillsAction, SkillsResult } from './shared/contracts.js'
 import { BOOT_MECHANISM_NAMES, FOREIGN_MECHANISMS, isBootMechanismName, isOnPortConflict, isRecord, isWorkspaceId, ON_PORT_CONFLICT_POLICIES, RPC_ENDPOINT_NAMES } from './shared/contracts.js'
-import type { BootActivation, BootControlResult, BootSpec } from './boot/types.js'
+import type { BootControlResult, BootSpec } from './boot/types.js'
 import type { ActivationPlan } from './home-hosted/panel-control.js'
 import { accountOf, createBootLadder, isInstalledState } from './boot/index.js'
-import type { AccountInput, PasswdEntry } from './boot/index.js'
-import { findEntry, nullGroupRefusal, patchEntry, readConfig, readGlobalSettings, removeEntry as removeConfigEntry, schemaRefusal, setControl, SERVER_MERGE_KEYS, upsertEntry, writeConfig } from './home-hosted/config-file.js'
-import { DEFAULT_WORKSPACE, defaultWorkspace, hhDir, installedUiRecordFile, isLegacyRoot, readWorkspaces, serversFile } from './home-hosted/layout.js'
-import type { ConfigReadResult, RawConfig } from './home-hosted/config-file.js'
+import type { AccountInput } from './boot/index.js'
+import { findEntry, nullGroupRefusal, patchEntry, readConfig, removeEntry as removeConfigEntry, schemaRefusal, setControl, SERVER_MERGE_KEYS, upsertEntry, writeConfig } from './home-hosted/config-file.js'
+import { DEFAULT_WORKSPACE, defaultWorkspace, isLegacyRoot, serversFile } from './home-hosted/layout.js'
 import { buildDshEntry, detectProfile, launcherRepair, needsLauncherRepair, resolveDshLaunch } from './home-hosted/dsh-entry.js'
 import type { DshLaunch } from './home-hosted/dsh-entry.js'
 import { canonicalPath, discoverInstances } from './home-hosted/instances.js'
 import { defaultIntent, isCreatedEntry, ownedDrift, ownedPatch, restorePatch, snapshotOwned } from './home-hosted/entries.js'
-import { buildHomeHostedBootSpec, homeHostedEnv, LEGACY_BOOT_UNIT_NAME } from './home-hosted/launch.js'
-import type { CliResolution } from './home-hosted/resolve.js'
-import { EXPECTED_RANGE, MIN_SUPPORTED_VERSION, resolveCli } from './home-hosted/resolve.js'
-import { preflightLauncher, writeLauncher } from './home-hosted/launcher.js'
-import type { PanelControlDeps } from './home-hosted/panel-control.js'
+import { buildHomeHostedBootSpec, LEGACY_BOOT_UNIT_NAME } from './home-hosted/launch.js'
 import { claimPort, portHolders } from './home-hosted/port.js'
 import type { PortHolder } from './home-hosted/port.js'
-import { activationLogPath, installGlobal, spawnActivation, spawnDetached, spawnTakeover, startPanel as startPanelProcess, stopPanel as stopPanelProcess } from './home-hosted/panel-control.js'
-import { launchArgv, NO_INTERPRETER_DETAIL, nodeInterpreter } from './home-hosted/node-interpreter.js'
-import { readSkillTarget, skillTargets } from './home-hosted/agent-skill-state.js'
-import type { NodeInterpreterSource } from './home-hosted/node-interpreter.js'
+import { activationLogPath, spawnActivation, spawnDetached, spawnTakeover, startPanel as startPanelProcess, stopPanel as stopPanelProcess } from './home-hosted/panel-control.js'
+import { launchArgv, NO_INTERPRETER_DETAIL } from './home-hosted/node-interpreter.js'
 import { CLIENT_LABEL, PanelClient, PanelError, probeToken } from './home-hosted/panel.js'
 import type { TokenProbe } from './home-hosted/panel.js'
 import { answersForHome, credentialOrigin, type HealthReads, type PanelRuntime, readRuntime, probePanel, pidAlive } from './home-hosted/runtime.js'
@@ -55,8 +48,18 @@ import { errorMessage } from './util/error.js'
 import { failureOutput, run } from './util/exec.js'
 import { suggestName } from './util/suggest.js'
 import { readJson, writeJsonAtomic } from './util/fsx.js'
+import { PanelCli } from './service/cli.js'
+import { HomeHostedError } from './service/error.js'
+import { ENTRY_ID_PATTERN, configuredPort, managedWorkspace, selfEntryId, writtenBy } from './service/facts.js'
+import type { BootLadderLike, HomeHostedServiceOptions } from './service/options.js'
+import { createForeign, deleteForeign, fileServers, foreignView, listForeign, updateForeign, workspaceSummaries } from './service/panel-files.js'
+import { AgentSkills } from './service/skills.js'
+import { PanelUi } from './service/ui.js'
 
-const ENTRY_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
+/** What a boot install/uninstall answers with; the one shared shape, re-exported. */
+export type { BootInstallResult } from './shared/contracts.js'
+export { HomeHostedError } from './service/error.js'
+export type { BootLadderLike, HomeHostedServiceOptions } from './service/options.js'
 
 /** A token probe is an auxiliary fact, not a user action: never let it stall a poll. */
 const TOKEN_PROBE_TIMEOUT_MS = 3000
@@ -94,18 +97,6 @@ function pluginRoot(): string | null {
   }
 }
 
-/** What a boot install/uninstall answers with; the one shared shape, re-exported. */
-export type { BootInstallResult } from './shared/contracts.js'
-
-/** The subset of the boot ladder this service uses. */
-export interface BootLadderLike {
-  status: (spec: BootSpec, mechanism?: BootMechanism) => Promise<BootStatus>
-  install: (spec: BootSpec, mechanism?: BootMechanism) => Promise<BootInstallResult>
-  uninstall: (spec: BootSpec, mechanism?: BootMechanism) => Promise<BootInstallResult>
-  activate: (spec: BootSpec, mechanism?: BootMechanism, from?: BootMechanism | null) => Promise<BootActivation | null>
-  control: (spec: BootSpec, action: 'start' | 'stop', mechanism?: BootMechanism | null) => Promise<BootControlResult | null>
-}
-
 /**
  * Why no boot artifact could be built.
  *
@@ -120,76 +111,6 @@ interface BootArtifactFailure {
 
 /** A spec a provider can write, or the reason there is none. */
 type BootArtifact = { spec: BootSpec } | { failure: BootArtifactFailure }
-
-export class HomeHostedError extends Error {
-  constructor(message: string, readonly code: string) {
-    super(message)
-    this.name = 'HomeHostedError'
-  }
-}
-
-function foreignView(entry: ServerEntry, workspace: string): ServerEntryView {
-  return { id: entry.id, workspace, status: 'unknown', pid: null, url: null, config: entry }
-}
-
-export interface HomeHostedServiceOptions {
-  home: string
-  /** How that root was chosen: an env var, the person's setting, an adopted legacy panel, or this instance's own. */
-  panelHomeSource?: 'env' | 'setting' | 'legacy' | 'instance'
-  /** Test seam: DeepSeek Harness's home (`$DSH_HOME`), where its skills root lives. */
-  dshHome?: string
-  stateDir: string
-  homeHostedCommand?: string
-  defaultEntryId: string
-  /**
-   * The dsh surface this host runs in. Desktop boots its reserved profile
-   * itself, so the harness is never one of the panel's entries there.
-   */
-  surface?: DshSurface
-  /** Other home-hosted state roots to report as panels; discovery finds the rest. */
-  instanceRoots?: readonly string[]
-  /** Test seam: this process's `$HHOSTED_HOME`; defaults to the environment. */
-  envHome?: string | null
-  /** Test seam: where `~/.home-hosted*` siblings are looked for; defaults to the user's home. */
-  homeDir?: string
-  settings: SettingsStore
-  /** Test seam: run the home-hosted CLI without spawning it. */
-  execCli?: (args: string[], env: Record<string, string | undefined>) => Promise<RunResult>
-  /**
-   * Test seam: the version the generated launcher answers, without running it.
-   *
-   * `preflightLauncher` spawns the real CLI (~500 ms) once per `status()`, even when `execCli`
-   * is stubbed.
-   */
-  preflight?: (stateDir: string) => Promise<string | null>
-  /** Test seam: install the pinned CLI globally without spawning a package manager. */
-  installGlobal?: (range: string) => Promise<{ ok: boolean, detail: string, output: string }>
-  /** Test seam: supply the boot ladder instead of probing the real OS. */
-  createLadder?: () => BootLadderLike
-  /** Test seam: run an autostart entry's own start/stop step without spawning it. */
-  execControl?: (argv: string[]) => Promise<RunResult>
-  /** Test seam: how long a mechanism's start/stop is watched for, instead of 20 s. */
-  controlWaitMs?: number
-  /** Test seam: hand the panel to an autostart entry without spawning a helper. */
-  spawnActivation?: (stateDir: string, plan: ActivationPlan) => PanelControlResult | Promise<PanelControlResult>
-  /** The project the managed `dsh` row belongs to; defaults to this process's cwd. */
-  projectDir?: string
-  /** Test seam: resolve the running harness instead of reading this process. */
-  resolveDsh?: (options: { dshHome: string, stateDir: string, projectDir?: string | null }) => Promise<DshLaunch | null>
-  /** Test seam: the environment account resolution reads; defaults to this process's. */
-  env?: Readonly<Record<string, string | undefined>>
-  /** Test seam: this process's uid; defaults to `process.getuid()`. */
-  uid?: number | null
-  /** Test seam: the user database to resolve the entry's account against. */
-  passwd?: readonly PasswdEntry[]
-  /**
-   * Test seam: the node that runs a JavaScript file, instead of resolving this
-   * process's own. See `home-hosted/node-interpreter.ts`.
-   */
-  nodeInterpreter?: NodeInterpreterSource
-  /** Test seam: the platform a boot artifact is generated for; defaults to this process's. */
-  bootPlatform?: NodeJS.Platform
-}
 
 function samePanel(a: PanelRuntime, b: PanelRuntime): boolean {
   return a.url === b.url && a.pid === b.pid && a.startedAt === b.startedAt
@@ -230,21 +151,20 @@ export class HomeHostedService extends Service {
   private startupStartDetail: string | null = null
   private readonly snapshotsFile: string
 
+  private readonly cli: PanelCli
+  private readonly ui: PanelUi
+  private readonly skills: AgentSkills
+
   constructor(ctx: Context, private readonly options: HomeHostedServiceOptions) {
     super(ctx, 'homeHosted')
+    this.cli = new PanelCli(options, pluginRoot())
+    this.ui = new PanelUi(options, this.cli)
+    this.skills = new AgentSkills(options, this.cli)
     this.snapshotsFile = path.join(options.stateDir, 'snapshots.json')
   }
 
   private projectDir(): string {
     return this.options.projectDir ?? process.cwd()
-  }
-
-  /**
-   * The workspace this plugin manages (reconcile, the harness entry, snapshots): the panel's own
-   * default. Every other workspace is still reachable per call.
-   */
-  private managedWorkspace(): string {
-    return DEFAULT_WORKSPACE
   }
 
   private async resolveDsh(dshHome: string, projectDir: string | null = this.projectDir()): Promise<DshLaunch | null> {
@@ -291,7 +211,7 @@ export class HomeHostedService extends Service {
           extraRoots: this.options.instanceRoots,
           envHome: this.options.envHome === undefined ? process.env.HHOSTED_HOME ?? null : this.options.envHome,
           homeDir: this.options.homeDir,
-          hostingEntryId: this.selfEntryId(),
+          hostingEntryId: selfEntryId(),
         }),
       }
     }
@@ -426,102 +346,7 @@ export class HomeHostedService extends Service {
         throw new HomeHostedError(`the panel at ${home} refuses its shared account's credential; try again in a few minutes`, 'TOKEN_UNAVAILABLE')
       token = shared.token
     }
-    return this.clientFor(home, runtime, token, { workspace: this.managedWorkspace() })
-  }
-
-  /**
-   * Another panel's own entries. Its managed workspace is not knowable from here,
-   * so its default one is read and written.
-   */
-  private readForeignConfig(home: string, workspace: string = defaultWorkspace(home)): RawConfig {
-    const read = readConfig(home, workspace)
-    if (read.error !== null || read.raw === null)
-      throw new HomeHostedError(read.error ?? `no servers config in ${home}`, 'CONFIG_UNREADABLE')
-    return read.raw
-  }
-
-  /**
-   * Every workspace a panel serves, with counts. The running panel answers with
-   * live numbers; otherwise the registry plus each workspace's config file is
-   * enough to name them and count their entries.
-   */
-  private async workspaceSummaries(home: string, client: PanelClient | null, managedCount?: number): Promise<WorkspaceSummary[]> {
-    try {
-      if (client !== null) {
-        const live = await client.listWorkspaces()
-        return live.map(entry => ({ id: entry.id, label: entry.label, servers: entry.serverCount, running: entry.runningCount, source: 'api' as const }))
-      }
-    }
-    catch {
-      // The files remain the best available truth.
-    }
-    const registry = readWorkspaces(home)
-    return registry.workspaces.map(entry => ({
-      id: entry.id,
-      label: entry.label,
-      servers: managedCount !== undefined && entry.id === this.managedWorkspace()
-        ? managedCount
-        : (readConfig(home, entry.id).raw?.servers ?? []).length,
-      running: 0,
-      source: 'file',
-    }))
-  }
-
-  /** Another panel's entries as its config holds them: live status needs its API token. */
-  private listForeign(home: string, workspace: string = defaultWorkspace(home)): ServerEntryView[] {
-    return (this.readForeignConfig(home, workspace).servers ?? []).map(entry => foreignView(entry, workspace))
-  }
-
-  /**
-   * A workspace's entries read from disk, for when no panel client is available.
-   * The page shows them with `status: 'unknown'`, which is the truth: nothing is
-   * supervising them from this process's point of view.
-   */
-  private fileServers(home: string, workspace: string): { servers: ServerEntryView[], file: ConfigReadResult } {
-    const read = readConfig(home, workspace)
-    return {
-      servers: (read.raw?.servers ?? []).map(entry => foreignView(entry, workspace)),
-      file: read,
-    }
-  }
-
-  private createForeign(home: string, entry: ServerEntry, workspace: string = defaultWorkspace(home)): ServerEntryView {
-    const raw = this.readForeignConfig(home, workspace)
-    if (findEntry(raw, entry.id) !== null)
-      throw new HomeHostedError(`"${entry.id}" already exists in ${serversFile(home, workspace)}`, 'DUPLICATE_SERVER')
-    // The same two-phase add the managed path uses: that panel's watcher starts a
-    // newly added `autostart` entry at once, while a changed definition is only
-    // applied at that entry's next start.
-    writeConfig(home, upsertEntry(raw, { ...entry, autostart: false }), this.writtenBy(home), workspace)
-    const added = this.readForeignConfig(home, workspace)
-    writeConfig(home, patchEntry(added, entry.id, { autostart: entry.autostart === true }), this.writtenBy(home), workspace)
-    return this.writtenForeignEntry(home, entry.id, workspace)
-  }
-
-  private updateForeign(home: string, id: string, patch: ServerEntryPatch, workspace: string = defaultWorkspace(home)): ServerEntryView {
-    const raw = this.readForeignConfig(home, workspace)
-    if (findEntry(raw, id) === null)
-      throw new HomeHostedError(`no server "${id}" exists in ${serversFile(home, workspace)}`, 'UNKNOWN_SERVER')
-    // A patch never renames: the id is the key it was found by.
-    const next = patchEntry(raw, id, { ...patch, id })
-    writeConfig(home, next, this.writtenBy(home), workspace)
-    return this.writtenForeignEntry(home, id, workspace)
-  }
-
-  /** What a write actually left on disk, never what it was asked to write. */
-  private writtenForeignEntry(home: string, id: string, workspace: string = defaultWorkspace(home)): ServerEntryView {
-    const entry = findEntry(this.readForeignConfig(home, workspace), id)
-    if (entry === null)
-      throw new HomeHostedError(`the write to ${serversFile(home, workspace)} did not take`, 'FOREIGN_WRITE_LOST')
-    return foreignView(entry, workspace)
-  }
-
-  private deleteForeign(home: string, id: string, workspace: string = defaultWorkspace(home)): { id: string, home: string, via: 'file' } {
-    const raw = this.readForeignConfig(home, workspace)
-    if (findEntry(raw, id) === null)
-      throw new HomeHostedError(`no server "${id}" exists in ${serversFile(home, workspace)}`, 'UNKNOWN_SERVER')
-    writeConfig(home, removeConfigEntry(raw, id), this.writtenBy(home), workspace)
-    return { id, home, via: 'file' }
+    return this.clientFor(home, runtime, token, { workspace: managedWorkspace() })
   }
 
   /**
@@ -532,7 +357,7 @@ export class HomeHostedService extends Service {
    * `restart` stays one command: a stop then a start is not atomic, and could leave the entry down.
    */
   private async lifecycleForeign(home: string, action: 'start' | 'stop' | 'restart', id: string, workspace: string = defaultWorkspace(home)): Promise<{ home: string, workspace: string, id: string, action: string, via: 'cli' }> {
-    const result = await this.cliExec([action, id, '--workspace', workspace, '--home', home], { ...process.env, HHOSTED_HOME: home })
+    const result = await this.cli.exec([action, id, '--workspace', workspace, '--home', home], { ...process.env, HHOSTED_HOME: home })
     if (result.code !== 0) {
       const output = failureOutput(result)
       throw new HomeHostedError(output ?? `home-hosted ${action} ${id} exited ${String(result.code)}`, 'CLI_FAILED')
@@ -544,58 +369,10 @@ export class HomeHostedService extends Service {
   // Facts
   // -------------------------------------------------------------------------
 
-  private runtime() {
-    return readRuntime(this.options.home)
-  }
-
-  /** The entry id this very process was started as, when the panel supervises us. */
-  selfEntryId(): string | null {
-    const id = process.env.HHOSTED_SERVER_ID
-    return id !== undefined && id.length > 0 ? id : null
-  }
-
-  /** What the config's `meta.writtenBy` names: the panel release when we can read it. */
-  private writtenBy(home = this.options.home): string {
-    return readRuntime(home)?.version ?? 'dsh-home-hosted'
-  }
-
   private webServer(): { port: number | null } {
     const service = this.ctx.get('webServer') as { port?: unknown } | undefined
     const port = typeof service?.port === 'number' ? service.port : null
     return { port }
-  }
-
-  private cliCache: { prefer: 'pinned' | 'global', resolution: CliResolution, launcher: string | null, launcherVersion: string | null, until: number } | null = null
-
-  /**
-   * Resolve the preferred CLI, refresh the stable launcher a boot entry runs, and
-   * preflight that launcher the same way the entry will invoke it.
-   */
-  private async cli(): Promise<{ resolution: CliResolution, launcher: string | null, launcherVersion: string | null }> {
-    const prefer = this.options.settings.get().cli.prefer
-    if (this.cliCache !== null && this.cliCache.until > Date.now() && this.cliCache.prefer === prefer)
-      return this.cliCache
-    const resolution = await resolveCli({ override: this.options.homeHostedCommand, prefer })
-    let launcher: string | null = null
-    let launcherVersion: string | null = null
-    if (resolution.launch !== null) {
-      launcher = writeLauncher({
-        stateDir: this.options.stateDir,
-        dshHome: dshHome(),
-        resolvedEntry: resolution.launch.cliEntry ?? resolution.launch.shimPath ?? null,
-        resolvedVersion: resolution.status.version,
-        pluginRoot: pluginRoot(),
-        minVersion: MIN_SUPPORTED_VERSION,
-      }).path
-      launcherVersion = await (this.options.preflight ?? preflightLauncher)(this.options.stateDir)
-    }
-    this.cliCache = { prefer, resolution, launcher, launcherVersion, until: Date.now() + 60_000 }
-    return this.cliCache
-  }
-
-  /** The seam that resolves the node which runs a JavaScript file. */
-  private nodeSource(): NodeInterpreterSource {
-    return this.options.nodeInterpreter ?? nodeInterpreter
   }
 
   /** Drop what was built from the panel or the token that was in play. */
@@ -604,60 +381,26 @@ export class HomeHostedService extends Service {
     this.tokenProof = null
   }
 
-  private async panelControlDeps(): Promise<PanelControlDeps> {
-    const { resolution } = await this.cli()
-    const launch = resolution.launch
-    const projectDir = process.env.HHOSTED_PROJECT ?? this.runtime()?.projectDir ?? null
-    return {
-      launch,
-      home: this.options.home,
-      projectDir,
-      stateDir: this.options.stateDir,
-      env: launch === null ? {} : homeHostedEnv({ home: this.options.home, projectDir }, launch),
-      exec: this.options.execCli,
-      nodeInterpreter: this.nodeSource(),
-    }
-  }
-
-  private async cliExec(args: string[], env: Record<string, string | undefined>, timeoutMs = 30_000, input?: string) {
-    if (this.options.execCli !== undefined)
-      return await this.options.execCli(args, env)
-    const { resolution } = await this.cli()
-    const launch = resolution.launch
-    if (launch === null)
-      throw new HomeHostedError(resolution.status.detail, 'CLI_NOT_FOUND')
-    const argv = await launchArgv(launch, args, this.nodeSource())
-    if (argv === null)
-      throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
-    return await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs, ...(input === undefined ? {} : { input }) })
-  }
-
   // -------------------------------------------------------------------------
   // Panel
   // -------------------------------------------------------------------------
 
   /** The panel page showing this session's log, where its tokenised URL is. */
   panelLogUrl(): string | null {
-    const url = this.runtime()?.url
+    const url = readRuntime(this.options.home)?.url
     if (url === undefined || url.length === 0)
       return null
     // The workspace is part of the URL; the legacy `/logs` path would land on the
     // panel's default workspace, which is not necessarily the managed one.
-    return `${url.replace(/\/+$/, '')}/w/${encodeURIComponent(this.managedWorkspace())}/logs?server=${encodeURIComponent(this.options.defaultEntryId)}`
-  }
-
-  /** The port the panel's settings hold, without touching a running panel. */
-  private configuredPort(): number | null {
-    const control = readGlobalSettings(this.options.home).raw?.control as { port?: unknown } | undefined
-    return typeof control?.port === 'number' ? control.port : null
+    return `${url.replace(/\/+$/, '')}/w/${encodeURIComponent(managedWorkspace())}/logs?server=${encodeURIComponent(this.options.defaultEntryId)}`
   }
 
   /** Write the chosen panel port into the state the panel boots from. */
   private applyPanelPort(): void {
     const port = this.options.settings.get().panel.port
-    if (port === null || port === this.configuredPort())
+    if (port === null || port === configuredPort(this.options.home))
       return
-    setControl(this.options.home, { port }, this.writtenBy())
+    setControl(this.options.home, { port }, writtenBy(this.options.home))
   }
 
   /** Whether this exact token was already proved against this exact panel. */
@@ -696,7 +439,7 @@ export class HomeHostedService extends Service {
   }
 
   async panelStatus(reads?: HealthReads): Promise<PanelStatus> {
-    const runtime = this.runtime()
+    const runtime = readRuntime(this.options.home)
     // Judged by whether it *answers*, never by whether its pid exists: the OS recycles pids.
     const answered = runtime !== null && await probePanel(runtime.url, reads)
 
@@ -716,7 +459,7 @@ export class HomeHostedService extends Service {
         token = accepted.token === null ? 'stale' : 'enrolled'
         tokenVerified = true
       }
-      mayWrite = accepted.token !== null && mayWriteEntries(this.options.home, accepted.token, this.managedWorkspace())
+      mayWrite = accepted.token !== null && mayWriteEntries(this.options.home, accepted.token, managedWorkspace())
     }
 
     // Neither a refused token nor one the person did not grant `config` is a write path.
@@ -727,7 +470,7 @@ export class HomeHostedService extends Service {
     return {
       home: this.options.home,
       reachable: answered,
-      configPort: this.configuredPort(),
+      configPort: configuredPort(this.options.home),
       url: runtime?.url ?? null,
       version: runtime?.version ?? null,
       pid: runtime?.pid ?? null,
@@ -768,7 +511,7 @@ export class HomeHostedService extends Service {
    * reached. Only a panel that was never started is refused.
    */
   async reclaimPanelToken(): Promise<HomeHostedStatus> {
-    const runtime = this.runtime()
+    const runtime = readRuntime(this.options.home)
     if (runtime === null) {
       throw new HomeHostedError(
         'the panel has not been started, so it has no accounts yet; start it first',
@@ -809,7 +552,7 @@ export class HomeHostedService extends Service {
 
   /** Every way to the account passes here, so its removal is known for what it is, whoever made it. */
   private async setUpShared(home: string, rotate: boolean): Promise<SharedAccountResult> {
-    const result = await setUpSharedAccount({ home, rotate, exec: (args, env) => this.cliExec(args, env) })
+    const result = await setUpSharedAccount({ home, rotate, exec: (args, env) => this.cli.exec(args, env) })
     rememberShared(home, this.options.stateDir)
     return result
   }
@@ -822,7 +565,7 @@ export class HomeHostedService extends Service {
   async ensureSharedAccount(): Promise<void> {
     const { home, stateDir } = this.options
     try {
-      const runtime = this.runtime()
+      const runtime = readRuntime(this.options.home)
       // The panel's first start makes the person's own account, and this must not come before it.
       if (runtime === null || !(await answersForHome(home, runtime)) || !mayCreateUnasked(home, stateDir))
         return
@@ -846,7 +589,7 @@ export class HomeHostedService extends Service {
   }
 
   private async tryClient(reads?: HealthReads): Promise<PanelClient | null> {
-    const runtime = this.runtime()
+    const runtime = readRuntime(this.options.home)
     const cached = this.clientCache
     if (runtime && cached && cached.until > Date.now() && pidAlive(runtime.pid) && samePanel(cached.runtime, runtime)
       && heldTokens(this.options.home, this.options.stateDir).includes(cached.token))
@@ -858,7 +601,7 @@ export class HomeHostedService extends Service {
     const { token } = await this.acceptedToken(this.options.home, runtime, undefined, undefined, reads)
     if (token === null)
       return null
-    const client = this.clientFor(this.options.home, runtime, token, { workspace: this.managedWorkspace() })
+    const client = this.clientFor(this.options.home, runtime, token, { workspace: managedWorkspace() })
     this.clientCache = { client, runtime, token, until: Date.now() + 30_000 }
     return client
   }
@@ -867,7 +610,7 @@ export class HomeHostedService extends Service {
   private async writeClient(): Promise<PanelClient | null> {
     const client = await this.tryClient()
     const token = this.clientCache?.token
-    return client !== null && token !== undefined && mayWriteEntries(this.options.home, token, this.managedWorkspace()) ? client : null
+    return client !== null && token !== undefined && mayWriteEntries(this.options.home, token, managedWorkspace()) ? client : null
   }
 
   private async requireClient(): Promise<PanelClient> {
@@ -897,13 +640,13 @@ export class HomeHostedService extends Service {
     if (raw === null)
       return {}
     if (raw.version === 2 && isRecord(raw.entries))
-      return raw.workspace === this.managedWorkspace() ? raw.entries as Record<string, ServerEntry> : {}
+      return raw.workspace === managedWorkspace() ? raw.entries as Record<string, ServerEntry> : {}
     // A file from before workspaces: there was one workspace, and it was `default`.
-    return this.managedWorkspace() === DEFAULT_WORKSPACE ? raw as Record<string, ServerEntry> : {}
+    return managedWorkspace() === DEFAULT_WORKSPACE ? raw as Record<string, ServerEntry> : {}
   }
 
   private saveSnapshots(snapshots: Record<string, ServerEntry>): void {
-    writeJsonAtomic(this.snapshotsFile, { version: 2, workspace: this.managedWorkspace(), entries: snapshots }, 0o600)
+    writeJsonAtomic(this.snapshotsFile, { version: 2, workspace: managedWorkspace(), entries: snapshots }, 0o600)
   }
 
   // -------------------------------------------------------------------------
@@ -923,7 +666,7 @@ export class HomeHostedService extends Service {
         // fall through to the file, which is still the best available truth
       }
     }
-    const workspace = this.managedWorkspace()
+    const workspace = managedWorkspace()
     const read = readConfig(this.options.home, workspace)
     for (const entry of read.raw?.servers ?? [])
       map.set(entry.id, { view: foreignView(entry, workspace), config: entry })
@@ -992,13 +735,13 @@ export class HomeHostedService extends Service {
       return
     }
 
-    const workspace = this.managedWorkspace()
+    const workspace = managedWorkspace()
     const read = readConfig(this.options.home, workspace)
     if (read.error !== null)
       throw new HomeHostedError(read.error, 'CONFIG_UNREADABLE')
     let raw = read.raw ?? {}
     if (findEntry(raw, intent.id) !== null) {
-      writeConfig(this.options.home, patchEntry(raw, intent.id, { ...patch, ...(repair ?? {}) }), this.writtenBy(), workspace)
+      writeConfig(this.options.home, patchEntry(raw, intent.id, { ...patch, ...(repair ?? {}) }), writtenBy(this.options.home), workspace)
       return
     }
 
@@ -1011,13 +754,13 @@ export class HomeHostedService extends Service {
     // flipping autostart in a second write makes that a changed definition
     // instead, which only takes effect at that entry's next start.
     if (await this.panelRunning()) {
-      writeConfig(this.options.home, upsertEntry(raw, { ...entry, autostart: false }), this.writtenBy(), workspace)
+      writeConfig(this.options.home, upsertEntry(raw, { ...entry, autostart: false }), writtenBy(this.options.home), workspace)
       raw = readConfig(this.options.home, workspace).raw ?? raw
-      writeConfig(this.options.home, patchEntry(raw, intent.id, { autostart: intent.autostart }), this.writtenBy(), workspace)
+      writeConfig(this.options.home, patchEntry(raw, intent.id, { autostart: intent.autostart }), writtenBy(this.options.home), workspace)
       return
     }
 
-    writeConfig(this.options.home, upsertEntry(raw, entry), this.writtenBy(), workspace)
+    writeConfig(this.options.home, upsertEntry(raw, entry), writtenBy(this.options.home), workspace)
   }
 
   /**
@@ -1028,7 +771,7 @@ export class HomeHostedService extends Service {
    * once. A recycled pid only costs a redundant second write.
    */
   private async panelRunning(): Promise<boolean> {
-    const runtime = this.runtime()
+    const runtime = readRuntime(this.options.home)
     return runtime !== null && (pidAlive(runtime.pid) || await probePanel(runtime.url))
   }
 
@@ -1112,7 +855,7 @@ export class HomeHostedService extends Service {
     // Deleting this entry stops the process running this session, and nothing
     // would start it again — so "stop managing" pauses it instead: the entry
     // stays, it is simply no longer started for us.
-    if (id === this.selfEntryId())
+    if (id === selfEntryId())
       return await this.pauseManagedEntry(id)
 
     const client = await this.writeClient()
@@ -1128,10 +871,10 @@ export class HomeHostedService extends Service {
       }
     }
     else {
-      const read = readConfig(this.options.home, this.managedWorkspace())
+      const read = readConfig(this.options.home, managedWorkspace())
       if (read.error !== null || read.raw === null)
         throw new HomeHostedError(read.error ?? 'the config file is unreadable', 'CONFIG_UNREADABLE')
-      writeConfig(this.options.home, removeConfigEntry(read.raw, id), this.writtenBy(), this.managedWorkspace())
+      writeConfig(this.options.home, removeConfigEntry(read.raw, id), writtenBy(this.options.home), managedWorkspace())
     }
     return await this.forgetEntry(id)
   }
@@ -1154,109 +897,6 @@ export class HomeHostedService extends Service {
     return await this.applyIntents([{ ...this.options.settings.intentFor(id), autostart: false }])
   }
 
-  /** The skills roots, read from the same homes the CLI below is told to write. */
-  private skillHomes(): { userHome: string, dshHome: string } {
-    const userHome = this.options.homeDir ?? os.homedir()
-    return { userHome, dshHome: this.options.dshHome ?? (this.options.homeDir === undefined ? dshHome() : path.join(userHome, '.dsh')) }
-  }
-
-  private readSkills(): SkillTargetView[] {
-    const { userHome, dshHome: dsh } = this.skillHomes()
-    return skillTargets(userHome, dsh).map(entry => readSkillTarget(entry))
-  }
-
-  /**
-   * Run the panel CLI's `skills` command for this panel. `HOME` and `DSH_HOME` decide which roots
-   * it writes, exactly as they decide what `readSkills` reads; the panel root rides in `--home`.
-   */
-  private async runSkillsCli(words: string[]): Promise<{ ok: boolean, output: string }> {
-    const home = this.options.home
-    const { userHome, dshHome: dsh } = this.skillHomes()
-    const full = ['skills', ...words, '--home', home]
-    const env = { ...process.env, HHOSTED_HOME: home, HOME: userHome, USERPROFILE: userHome, DSH_HOME: dsh }
-    const result = await this.cliExec(full, env, 120_000)
-    return { ok: result.code === 0, output: failureOutput(result) ?? '' }
-  }
-
-  /**
-   * The agent skill home-hosted publishes, so a coding agent on this machine finds the panel.
-   *
-   * `status` reads the roots and never runs anything. `install`/`uninstall` act on the roots other
-   * agents read (`agents`, `claude`) — the machine-wide choice the page offers. dsh's own root is
-   * {@link ensureDshSkill}'s, driven by the `dshSkill` setting. Both run the panel CLI's own `skills`
-   * command, so the target list and the file format have one owner.
-   */
-  async skillsManage(action: SkillsAction): Promise<SkillsResult> {
-    const cli = await this.cli()
-    const version = cli?.resolution.status.version ?? null
-    if (action === 'status') {
-      await this.skillSync
-      const targets = this.readSkills()
-      const installed = targets.filter(entry => entry.installed)
-      return {
-        ok: true,
-        targets,
-        version,
-        dshSkillError: this.dshSkillError,
-        detail: installed.length === 0
-          ? 'no agent skill is installed, so coding agents do not know about this panel'
-          : `installed for ${installed.map(entry => entry.id).join(', ')}`,
-      }
-    }
-    const result = await this.runSkillsCli([action, '--target', 'agents,claude'])
-    return {
-      ok: result.ok,
-      targets: this.readSkills(),
-      version,
-      dshSkillError: this.dshSkillError,
-      output: result.output,
-      detail: result.ok
-        ? (action === 'uninstall' ? 'the agent skill was removed for other agents' : 'the agent skill is installed for other agents, for a new session to find')
-        : `the ${action} did not run`,
-    }
-  }
-
-  /** Why dsh's own skill is not as the setting wants it; `null` while it is, or before the first try. */
-  private dshSkillError: string | null = null
-
-  /**
-   * Keep dsh's own skill in step with the `dshSkill` setting: installed and pointing at this panel
-   * while it is on, gone while it is off. Runs at startup and when the setting changes; a copy that
-   * is registered and current needs no subprocess. Once installed, the panel itself keeps it current.
-   */
-  ensureDshSkill(): Promise<void> {
-    const task = this.skillSync.then(() => this.syncDshSkill())
-    this.skillSync = task.catch(() => {})
-    return task
-  }
-
-  private skillSync: Promise<void> = Promise.resolve()
-
-  private async syncDshSkill(): Promise<void> {
-    this.dshSkillError = null
-    const want = this.options.settings.get().dshSkill
-    const target = this.readSkills().find(entry => entry.id === 'dsh')
-    if (!target) return
-    const pointsHere = target.installedHome != null && path.resolve(target.installedHome) === path.resolve(this.options.home)
-    if (want && pointsHere) {
-      // Older installs used a named target. Register that existing directory once so
-      // the panel refreshes it on upgrade, even when launched outside this profile.
-      const tracked = readJson<{ dirs?: unknown }>(path.join(hhDir(this.options.home), 'agent-skills.json'))
-      if (Array.isArray(tracked?.dirs) && tracked.dirs.includes(path.resolve(target.root)))
-        return
-    }
-    if (!want && (!target.installed || (!pointsHere && target.installedHome !== null)))
-      return
-    try {
-      const result = await this.runSkillsCli([want ? 'install' : 'uninstall', '--dir', target.root])
-      if (!result.ok)
-        this.dshSkillError = result.output || 'the panel CLI refused'
-    }
-    catch (error) {
-      this.dshSkillError = errorMessage(error)
-    }
-  }
-
   /**
    * Run a CLI command for an agent, against this panel. `--home` is added unless the caller named
    * another panel. A tool, not the page, is the caller: the tool asked whatever needed asking.
@@ -1271,7 +911,7 @@ export class HomeHostedService extends Service {
     // The panel's audit log then names dsh. Not on a call that starts the panel: its servers would inherit it.
     const startsPanel = rest[0] === 'up' || (rest[0] === 'restart' && positionals(rest).length === 1)
     const label = startsPanel ? {} : { HHOSTED_CLIENT: CLIENT_LABEL }
-    return await this.cliExec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }), ...label }, 150_000, stdin)
+    return await this.cli.exec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }), ...label }, 150_000, stdin)
   }
 
   /** What agents may do on a panel (this one, or the one a call names), read afresh each time. */
@@ -1296,78 +936,6 @@ export class HomeHostedService extends Service {
     return await (await this.requireClient()).raw(method, apiPath, body)
   }
 
-  /**
-   * Drive the panel's own UI through its CLI, and report what is installed.
-   *
-   * `ui-switch --asset` is preferred over a local zip for an official UI: the
-   * panel's own CLI picks the release for its version, matches the asset name
-   * and downloads it.
-   */
-  async uiManage(action: UiAction, options: { file?: string, asset?: string, repo?: string, tag?: string } = {}, target?: string): Promise<UiResult> {
-    const home = target ?? this.options.home
-    const cli = action === 'status' ? null : await this.cli()
-
-    const runUi = async (args: string[]): Promise<{ code: number | null, output: string }> => {
-      const launch = cli?.resolution.launch ?? null
-      if (launch === null)
-        throw new HomeHostedError(cli?.resolution.status.detail ?? 'no home-hosted CLI could be resolved', 'CLI_NOT_FOUND')
-      const words = [...args, '--home', home]
-      const full = [...launch.args, ...words]
-      const env = { ...process.env, HHOSTED_HOME: home }
-      const argv = await launchArgv(launch, words, this.nodeSource())
-      if (argv === null)
-        throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
-      const result = this.options.execCli !== undefined
-        ? await this.options.execCli(full, env)
-        : await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs: 300_000 })
-      // A CLI that never started has no stdout to show, so its spawn error is the
-      // only thing that explains the failure.
-      return { code: result.code, output: failureOutput(result) ?? '' }
-    }
-
-    interface ActiveUi { name: string | null, version: string | null, repo: string | null, tag: string | null }
-    const active = (): ActiveUi | null => {
-      const meta = readJson<{ name?: string, version?: string | null, repo?: string, tag?: string }>(installedUiRecordFile(home))
-      return meta === null ? null : { name: meta.name ?? null, version: meta.version ?? null, repo: meta.repo ?? null, tag: meta.tag ?? null }
-    }
-
-    const releaseFlags = (): string[] => [
-      ...(options.repo === undefined ? [] : ['--repo', options.repo]),
-      ...(options.tag === undefined ? [] : ['--tag', options.tag]),
-    ]
-
-    switch (action) {
-      case 'status': {
-        const ui = active()
-        return { ok: true, ui, detail: ui === null ? 'the panel is using its stock UI' : `${ui.name ?? 'a custom UI'}${ui.version === null ? '' : ` ${ui.version}`}` }
-      }
-      case 'update': {
-        const result = await runUi(['ui-update', '--yes', ...releaseFlags()])
-        return { ok: result.code === 0, detail: result.code === 0 ? 'the panel UI is up to date' : 'the update did not run', ui: active(), output: result.output }
-      }
-      case 'revert': {
-        const result = await runUi(['ui-revert'])
-        return { ok: result.code === 0, detail: result.code === 0 ? 'back to the stock UI' : 'the revert did not run', ui: active(), output: result.output }
-      }
-      case 'switch': {
-        const file = options.file?.trim()
-        const asset = options.asset?.trim()
-        if (file === undefined || file.length === 0) {
-          if (asset === undefined || asset.length === 0)
-            throw new HomeHostedError('switching the UI needs an asset name or a local zip', 'UI_SOURCE_REQUIRED')
-          const result = await runUi(['ui-switch', '--asset', asset, '--yes', ...releaseFlags()])
-          return { ok: result.code === 0, detail: result.code === 0 ? `installed the ${asset} UI` : 'the switch did not run', ui: active(), output: result.output }
-        }
-        if (!fs.existsSync(file))
-          throw new HomeHostedError(`no file at ${file}`, 'UI_FILE_MISSING')
-        const result = await runUi(['ui-switch', '--file', file, '--yes'])
-        return { ok: result.code === 0, detail: result.code === 0 ? 'the UI was replaced' : 'the switch did not run', ui: active(), output: result.output }
-      }
-      default:
-        throw new HomeHostedError(`unknown ui action "${String(action)}"`, 'UNKNOWN_UI_ACTION')
-    }
-  }
-
   private async restoreEntry(id: string): Promise<ManagedEntryStatus[]> {
     if (id === this.options.defaultEntryId) {
       const refusal = this.desktopEntryRefusal()
@@ -1387,10 +955,10 @@ export class HomeHostedService extends Service {
     if (client !== null)
       await client.updateServer(id, patch)
     else {
-      const read = readConfig(this.options.home, this.managedWorkspace())
+      const read = readConfig(this.options.home, managedWorkspace())
       if (read.error !== null || read.raw === null)
         throw new HomeHostedError(read.error ?? 'the config file is unreadable', 'CONFIG_UNREADABLE')
-      writeConfig(this.options.home, patchEntry(read.raw, id, patch), this.writtenBy(), this.managedWorkspace())
+      writeConfig(this.options.home, patchEntry(read.raw, id, patch), writtenBy(this.options.home), managedWorkspace())
     }
     return await this.forgetEntry(id)
   }
@@ -1398,12 +966,12 @@ export class HomeHostedService extends Service {
   /** The current host cannot finish a second RPC after it exits. Queue start outside it. */
   private async handoffDsh(id: string, workspace: string): Promise<{ queued: true }> {
     if (this.options.surface === 'desktop' || id !== this.options.defaultEntryId
-      || workspace !== this.managedWorkspace() || !this.options.settings.get().manageDsh
+      || workspace !== managedWorkspace() || !this.options.settings.get().manageDsh
       || this.snapshots()[id] === undefined)
       throw new HomeHostedError('Only the managed web harness can be handed over.', 'BAD_REQUEST')
 
-    const { resolution } = await this.cli()
-    const source = this.nodeSource()
+    const { resolution } = await this.cli.resolve()
+    const source = this.cli.nodeSource()
     const node = await source()
     if (!node || !resolution.launch)
       throw new HomeHostedError('A working panel CLI and Node are required.', 'CLI_NOT_FOUND')
@@ -1504,11 +1072,11 @@ export class HomeHostedService extends Service {
 
   /** Everything a boot artifact needs, or why it cannot be built ({@link BootArtifactFailure}). */
   private async bootArtifact(options: { legacyCommandWhenNoNode?: boolean } = {}): Promise<BootArtifact> {
-    const { resolution, launcher } = await this.cli()
+    const { resolution, launcher } = await this.cli.resolve()
     const launch = resolution.launch
     if (launch === null)
       return { failure: { reason: 'cli', detail: resolution.status.detail } }
-    const runtime = this.runtime()
+    const runtime = readRuntime(this.options.home)
     // The account a system entry hands the panel to, resolved from the login that
     // elevated (or this process's own), never from `$USER`, which says *root* under
     // `sudo`. A root answer travels as `root: true` so providers refuse to write it.
@@ -1543,7 +1111,7 @@ export class HomeHostedService extends Service {
       // node beside the launcher — while `process.execPath` under Desktop is the
       // Electron binary, which without `ELECTRON_RUN_AS_NODE=1` starts the app instead
       // of the panel.
-      const program = await this.nodeSource()()
+      const program = await this.cli.nodeSource()()
       if (program === null) {
         // Removing an entry must stay possible on a machine whose node has since gone:
         // an artifact this plugin wrote cannot be left un-removable. The uninstall path
@@ -1730,11 +1298,11 @@ export class HomeHostedService extends Service {
     if (previousMechanism !== null && previousMechanism === mechanism)
       return leaveAlone(`the panel is already running under ${mechanism}, so it was left alone`)
 
-    const deps = await this.panelControlDeps()
+    const deps = await this.cli.controlDeps()
     if (deps.launch === null)
-      throw new HomeHostedError((await this.cli()).resolution.status.detail, 'CLI_NOT_FOUND')
+      throw new HomeHostedError((await this.cli.resolve()).resolution.status.detail, 'CLI_NOT_FOUND')
     // Resolved here, before the helper exists, so a refusal leaves no artifact behind.
-    const stop = await launchArgv(deps.launch, ['down', '--home', deps.home], this.nodeSource())
+    const stop = await launchArgv(deps.launch, ['down', '--home', deps.home], this.cli.nodeSource())
     if (stop === null)
       throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
 
@@ -1872,7 +1440,7 @@ export class HomeHostedService extends Service {
   private async awaitPanelAnswer(deadlineMs = this.controlWaitMs()): Promise<{ url: string, version: string | null } | null> {
     const until = Date.now() + deadlineMs
     for (;;) {
-      const runtime = this.runtime()
+      const runtime = readRuntime(this.options.home)
       if (runtime !== null && await probePanel(runtime.url))
         return { url: runtime.url, version: runtime.version }
       if (Date.now() >= until)
@@ -1885,7 +1453,7 @@ export class HomeHostedService extends Service {
   private async awaitPanelSilent(deadlineMs = this.options.controlWaitMs ?? PANEL_STOP_WAIT_MS): Promise<boolean> {
     const until = Date.now() + deadlineMs
     for (;;) {
-      const runtime = this.runtime()
+      const runtime = readRuntime(this.options.home)
       if (runtime === null || !await probePanel(runtime.url))
         return true
       if (Date.now() >= until)
@@ -1902,7 +1470,7 @@ export class HomeHostedService extends Service {
   private portArg(requested: unknown): number {
     if (typeof requested === 'number' && Number.isInteger(requested) && requested >= 1 && requested <= 65535)
       return requested
-    const port = this.configuredPort() ?? this.options.settings.get().panel.port
+    const port = configuredPort(this.options.home) ?? this.options.settings.get().panel.port
     if (port === null)
       throw new HomeHostedError('no panel port is configured, so there is no port to inspect', 'NO_PANEL_PORT')
     return port
@@ -1917,7 +1485,7 @@ export class HomeHostedService extends Service {
    */
   private protectedPids(): number[] {
     const pids = [process.pid]
-    const runtime = this.runtime()
+    const runtime = readRuntime(this.options.home)
     if (runtime !== null && typeof runtime.pid === 'number')
       pids.push(runtime.pid)
     return pids
@@ -1955,11 +1523,11 @@ export class HomeHostedService extends Service {
     // A start, however it was asked for, undoes an earlier stop — otherwise the automatic start
     // would stay suppressed for the rest of the session after one manual restart.
     this.panelStoppedByUser = false
-    const { resolution } = await this.cli()
-    const deps = await this.panelControlDeps()
+    const { resolution } = await this.cli.resolve()
+    const deps = await this.cli.controlDeps()
     if (deps.launch === null)
       throw new HomeHostedError(resolution.status.detail, 'CLI_NOT_FOUND')
-    const runtime = this.runtime()
+    const runtime = readRuntime(this.options.home)
     if (runtime !== null && await probePanel(runtime.url)) {
       return { ok: true, detail: 'a panel is already answering', url: runtime.url, version: runtime.version }
     }
@@ -1992,12 +1560,12 @@ export class HomeHostedService extends Service {
    * rather than a failure.
    */
   async stopPanelNow(): Promise<PanelControlResult> {
-    const { resolution } = await this.cli()
-    const runtime = this.runtime()
+    const { resolution } = await this.cli.resolve()
+    const runtime = readRuntime(this.options.home)
     if (runtime === null || !await probePanel(runtime.url)) {
       return { ok: true, detail: 'no panel is answering, so there was nothing to stop' }
     }
-    const deps = await this.panelControlDeps()
+    const deps = await this.cli.controlDeps()
     if (deps.launch === null)
       throw new HomeHostedError(resolution.status.detail, 'CLI_NOT_FOUND')
 
@@ -2032,12 +1600,12 @@ export class HomeHostedService extends Service {
    * panel **through the installed entry** when one supervises it — see `spawnTakeover`.
    */
   async takeoverPanel(force = false): Promise<PanelControlResult> {
-    const { resolution } = await this.cli()
-    const deps = await this.panelControlDeps()
+    const { resolution } = await this.cli.resolve()
+    const deps = await this.cli.controlDeps()
     if (deps.launch === null)
       throw new HomeHostedError(resolution.status.detail, 'CLI_NOT_FOUND')
 
-    const runtime = this.runtime()
+    const runtime = readRuntime(this.options.home)
     if (runtime === null || !(await probePanel(runtime.url)))
       return await this.startPanelNow()
 
@@ -2060,7 +1628,7 @@ export class HomeHostedService extends Service {
       }
       // Only a fact when the panel really spawned us: then `down` is the command that decides
       // whether this session outlives the swap.
-      const selfId = this.selfEntryId()
+      const selfId = selfEntryId()
       const self = selfId === null ? null : live.get(selfId) ?? null
       if (selfId !== null && (self?.config.persistent ?? false) !== true) {
         throw new HomeHostedError(
@@ -2082,17 +1650,6 @@ export class HomeHostedService extends Service {
     const result = await spawnTakeover(deps, runtime.pid, { control })
     this.forgetConnection()
     return result
-  }
-
-  /**
-   * Install the pinned range globally, so the `global` preference has a copy to run.
-   *
-   * The CLI cache is dropped, or the page would call the copy missing for up to a minute.
-   */
-  async installGlobalCli(): Promise<PanelControlResult & { output?: string }> {
-    const result = await (this.options.installGlobal ?? installGlobal)(EXPECTED_RANGE)
-    this.cliCache = null
-    return { ok: result.ok, detail: result.detail, output: result.output }
   }
 
   /**
@@ -2299,7 +1856,7 @@ export class HomeHostedService extends Service {
       clientError = errorMessage(error)
     }
     const panel = await this.panelStatus(reads)
-    const { resolution, launcher, launcherVersion } = await this.cli()
+    const { resolution, launcher, launcherVersion } = await this.cli.resolve()
     const cliDetail = resolution.status.detail
     const panelVersion = panel.version
     const cli = {
@@ -2320,7 +1877,7 @@ export class HomeHostedService extends Service {
     let lastError: string | null = null
     if (client !== null) {
       try {
-        servers = await client.listServers(this.managedWorkspace())
+        servers = await client.listServers(managedWorkspace())
       }
       catch (error) {
         lastError = errorMessage(error)
@@ -2329,12 +1886,12 @@ export class HomeHostedService extends Service {
     if (client === null || lastError !== null) {
       if (panel.reachable)
         lastError ??= clientError ?? panel.detail
-      const { servers: views, file } = this.fileServers(this.options.home, this.managedWorkspace())
+      const { servers: views, file } = fileServers(this.options.home, managedWorkspace())
       servers = views
       managedCount = views.length
       lastError ??= file.error
       // Report schema drift here without hiding entries on other panels.
-      lastError ??= schemaRefusal(file.raw?.meta, `servers.config.json in ${this.managedWorkspace()}`, !file.exists)
+      lastError ??= schemaRefusal(file.raw?.meta, `servers.config.json in ${managedWorkspace()}`, !file.exists)
     }
 
     return {
@@ -2343,8 +1900,8 @@ export class HomeHostedService extends Service {
       ...(this.startupStartDetail === null ? {} : { startupStart: this.startupStartDetail }),
       lanAddress: detectLanAddress(),
       surface: this.options.surface ?? 'web',
-      workspace: this.managedWorkspace(),
-      workspaces: await this.workspaceSummaries(this.options.home, client, managedCount).catch(() => []),
+      workspace: managedWorkspace(),
+      workspaces: await workspaceSummaries(this.options.home, client, managedCount).catch(() => []),
       legacyRoot: isLegacyRoot(this.options.home),
       panel,
       panelRoot: this.options.home,
@@ -2358,6 +1915,26 @@ export class HomeHostedService extends Service {
       cli,
       lastError,
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // What the tools, the plugin entry and the page reach by name
+  // -------------------------------------------------------------------------
+
+  uiManage(...args: Parameters<PanelUi['uiManage']>): Promise<UiResult> {
+    return this.ui.uiManage(...args)
+  }
+
+  skillsManage(action: SkillsAction): Promise<SkillsResult> {
+    return this.skills.skillsManage(action)
+  }
+
+  ensureDshSkill(): Promise<void> {
+    return this.skills.ensureDshSkill()
+  }
+
+  installGlobalCli(): Promise<PanelControlResult & { output?: string }> {
+    return this.cli.installGlobalCli()
   }
 
   // -------------------------------------------------------------------------
@@ -2376,7 +1953,7 @@ export class HomeHostedService extends Service {
         throw new HomeHostedError(`"${named}" is not a workspace id (expected ^[a-z0-9][a-z0-9_-]*$)`, 'INVALID_WORKSPACE')
       return named
     }
-    return foreign ? defaultWorkspace(home) : this.managedWorkspace()
+    return foreign ? defaultWorkspace(home) : managedWorkspace()
   }
 
   /**
@@ -2415,7 +1992,7 @@ export class HomeHostedService extends Service {
         const patch = (input.patch ?? {}) as Parameters<SettingsStore['update']>[0]
         this.options.settings.update(patch)
         if (patch.dshSkill !== undefined)
-          await this.skillSync
+          await this.skills.skillSync
         return await this.status()
       }
 
@@ -2423,9 +2000,9 @@ export class HomeHostedService extends Service {
         const target = await this.targetHome(input.home)
         if (target.foreign) {
           this.mechanismFor(endpoint, input.via)
-          return await this.workspaceSummaries(target.home, input.via === 'file' ? null : await this.storedForeignClient(target.home))
+          return await workspaceSummaries(target.home, input.via === 'file' ? null : await this.storedForeignClient(target.home))
         }
-        return await this.workspaceSummaries(target.home, await this.tryClient().catch(() => null))
+        return await workspaceSummaries(target.home, await this.tryClient().catch(() => null))
       }
 
       case 'servers.list': {
@@ -2435,7 +2012,7 @@ export class HomeHostedService extends Service {
           // A panel that is not answering is still a readable config: the page's
           // degraded view must not turn into an empty list.
           const client = await this.tryClient()
-          return client === null ? this.fileServers(target.home, workspace).servers : await client.listServers(workspace)
+          return client === null ? fileServers(target.home, workspace).servers : await client.listServers(workspace)
         }
         const via = this.mechanismFor('servers.list', input.via)
         // A read never mints a credential: it uses one this plugin already holds
@@ -2454,7 +2031,7 @@ export class HomeHostedService extends Service {
               throw error
           }
         }
-        return this.listForeign(target.home, workspace)
+        return listForeign(target.home, workspace)
       }
 
       case 'servers.get':
@@ -2470,7 +2047,7 @@ export class HomeHostedService extends Service {
           return await (await this.requireClient()).createServer(entry, workspace)
         return this.mechanismFor('servers.create', input.via) === 'api'
           ? await (await this.foreignClient(target.home)).createServer(entry, workspace)
-          : this.createForeign(target.home, entry, workspace)
+          : createForeign(target.home, entry, workspace)
       }
 
       case 'servers.update': {
@@ -2486,7 +2063,7 @@ export class HomeHostedService extends Service {
           return await (await this.requireClient()).updateServer(id, patch, workspace)
         return this.mechanismFor('servers.update', input.via) === 'api'
           ? await (await this.foreignClient(target.home)).updateServer(id, patch, workspace)
-          : this.updateForeign(target.home, id, patch, workspace)
+          : updateForeign(target.home, id, patch, workspace)
       }
 
       case 'servers.delete': {
@@ -2496,9 +2073,9 @@ export class HomeHostedService extends Service {
         if (target.foreign) {
           return this.mechanismFor('servers.delete', input.via) === 'api'
             ? await (await this.foreignClient(target.home)).deleteServer(id, workspace).then(() => ({ id, workspace, home: target.home, via: 'api' as const }))
-            : this.deleteForeign(target.home, id, workspace)
+            : deleteForeign(target.home, id, workspace)
         }
-        if (id === this.selfEntryId()) {
+        if (id === selfEntryId()) {
           throw new HomeHostedError(
             `"${id}" is the entry this very process runs as, and deleting it stops this session; `
             + 'pause it (autostart off) or restore it instead',
@@ -2547,7 +2124,7 @@ export class HomeHostedService extends Service {
         const target = await this.targetHome(input.home)
         if (target.foreign)
           this.mechanismFor('ui.manage', input.via)
-        return await this.uiManage(
+        return await this.ui.uiManage(
           input.action as UiAction,
           {
             file: typeof input.file === 'string' ? input.file : undefined,
@@ -2597,7 +2174,7 @@ export class HomeHostedService extends Service {
         const reset = await resetPanelPassword({
           home: this.options.home,
           accountId: defaultAccountId(this.options.home, PROGRAM_ACCOUNT_IDS),
-          exec: async (args, env) => await this.cliExec(args, env),
+          exec: async (args, env) => await this.cli.exec(args, env),
         })
         if (!reset.ok)
           throw new HomeHostedError(reset.detail, 'PASSWORD_NOT_RESET')
@@ -2616,11 +2193,11 @@ export class HomeHostedService extends Service {
         const action = input.action
         if (action !== 'status' && action !== 'install' && action !== 'uninstall')
           throw new HomeHostedError('skills.manage takes action status, install or uninstall', 'BAD_REQUEST')
-        return await this.skillsManage(action)
+        return await this.skills.skillsManage(action)
       }
 
       case 'cli.installGlobal':
-        return await this.installGlobalCli()
+        return await this.cli.installGlobalCli()
 
       default: {
         const suggestion = suggestName(String(endpoint), RPC_ENDPOINT_NAMES)
