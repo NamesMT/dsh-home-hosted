@@ -364,9 +364,9 @@ describe('windows run key', () => {
     const long = winSpec({ args: ['C:\\home-hosted\\dist\\cli.js', 'up', '--home', spaced, '%TEMP%'] })
     const payload = windowsRunPayload(ctxFor(winCtx({ home, run: fakeRun().run, exists: () => false })), long)
     expect(payload.wrapperPath).not.toBeNull()
-    expect(payload.wrapperContent).toContain('A ^& B')
+    // Quoted, so `&` is already inert and a caret would become part of the path.
+    expect(payload.wrapperContent).toContain(`"${spaced}"`)
     expect(payload.wrapperContent).toContain('%%TEMP%%')
-    expect(/[^^]&/.test(payload.wrapperContent ?? '')).toBe(false)
   })
 
   /**

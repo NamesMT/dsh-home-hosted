@@ -299,21 +299,25 @@ export function batchCommandLine(program: string, args: string[]): string {
 }
 
 /**
- * Make one already-quoted command line safe inside a batch file. `%` is doubled
- * last: the `^` inserted for a metacharacter must not itself gain a caret.
+ * Make one already-quoted command line safe inside a batch file.
+ *
+ * `cmd` toggles its quoted state at every `"`, including the CRT's `\"`, and takes a caret
+ * inside quotes literally, so one is added only outside them. `%` expands in both, so it is
+ * always doubled. `!` is ordinary: a batch file runs with delayed expansion off.
  */
 function batchEscape(line: string): string {
   assertNoControl(line, 'batch command line')
-  return replaceAll(line, [
-    ['^', '^^'],
-    ['&', '^&'],
-    ['|', '^|'],
-    ['<', '^<'],
-    ['>', '^>'],
-    ['(', '^('],
-    [')', '^)'],
-    ['%', '%%'],
-  ])
+  let quoted = false
+  let out = ''
+  for (const char of line) {
+    if (char === '"')
+      quoted = !quoted
+    if (char === '%')
+      out += '%%'
+    else
+      out += !quoted && '^&|<>()'.includes(char) ? `^${char}` : char
+  }
+  return out
 }
 
 /** A single-quoted PowerShell literal. */

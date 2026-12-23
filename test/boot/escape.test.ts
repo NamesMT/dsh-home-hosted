@@ -472,6 +472,37 @@ function vbscriptLiteralValue(source: string): string {
   return out
 }
 
+/**
+ * One batch-file line as `cmd.exe` passes it on: `%%` is a percent everywhere, a caret escapes the
+ * next character only outside quotes, and every unescaped `"` toggles the quoted state. Throws on
+ * a metacharacter that `cmd` would act on.
+ */
+function cmdBatchLine(line: string): string {
+  let out = ''
+  let quoted = false
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!
+    if (char === '%') {
+      if (line[index + 1] !== '%')
+        throw new Error(`live % in ${line}`)
+      out += '%'
+      index += 1
+    }
+    else if (char === '^' && !quoted) {
+      index += 1
+      out += line[index] ?? ''
+    }
+    else {
+      if (char === '"')
+        quoted = !quoted
+      else if (!quoted && '&|<>()'.includes(char))
+        throw new Error(`live ${char} in ${line}`)
+      out += char
+    }
+  }
+  return out
+}
+
 describe('windows escaping', () => {
   it('implements the CreateProcess quoting rules', () => {
     expect(windowsArg('node.exe')).toBe('node.exe')
@@ -543,31 +574,23 @@ describe('windows escaping', () => {
 
   /**
    * A `.cmd` wrapper is read by `cmd.exe` before the program is even reached, so its
-   * metacharacters are a *second* escaping layer. `%` is doubled last so the `^`
-   * inserted for `&` does not itself gain a caret.
+   * metacharacters are a *second* escaping layer. The rules in {@link cmdBatchLine} were
+   * checked against a real `cmd.exe` with these values.
    */
-  it('keeps a .cmd wrapper\'s metacharacters inert without double-escaping', () => {
-    const value = String.raw`a&b|c<d>e^f(g)%g`
-    const escaped = batchCommandLine('node.exe', [value])
-    // Decode the way `cmd.exe` does: a caret escapes the next character, `%%` is one
-    // percent. Stripping carets outright would be wrong — `^^` is a literal caret.
-    let decoded = ''
-    for (let index = 0; index < escaped.length; index += 1) {
-      if (escaped[index] === '^') {
-        decoded += escaped[index + 1]
-        index += 1
-        continue
-      }
-      if (escaped[index] === '%' && escaped[index + 1] === '%') {
-        decoded += '%'
-        index += 1
-        continue
-      }
-      decoded += escaped[index]
-    }
-    expect(decoded).toBe(windowsCommandLine('node.exe', [value]))
-    // A doubled percent never gains a caret, which would need a second pass.
-    expect(escaped).not.toContain('^%')
+  it('hands the program the same command line cmd.exe was given', () => {
+    const values = [
+      'C:\\Program Files (x86)\\a&b\\cli.js',
+      'C:\\tools(x86)\\a&b\\cli.js',
+      'a b%PATH%c',
+      'a b!c!^d',
+      'a "q&r" (s) t',
+      'one " odd & c',
+      'plain&(x86)|<>^%PATH%!z!',
+      'a b|c<d>e',
+      'q"&%TEMP%^',
+    ]
+    for (const value of values)
+      expect(cmdBatchLine(batchCommandLine('node.exe', [value, '--last'])), value).toBe(windowsCommandLine('node.exe', [value, '--last']))
   })
 
   it('quotes for powershell and cmd display forms', () => {
