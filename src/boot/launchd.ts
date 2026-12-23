@@ -18,6 +18,8 @@ import {
   xmlEscape,
 } from './escape.js'
 import {
+  asRoot,
+  asRootCommand,
   bootState,
   bootUserName,
   codeOf,
@@ -165,12 +167,12 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
   const runPrivileged = async (program: string, args: string[]) =>
     mode === 'agent' || ctx.isRoot ? await ctx.run(program, args) : await ctx.run('sudo', ['-n', program, ...args])
 
-  /** The sudo form of what is left to do when this process cannot write the file itself. */
+  /** What is left to do by hand after a step failed. */
   const commands = (file: string, label: string): string[] => mode === 'agent'
     ? []
     : [
-        shellCommand('sudo', ['launchctl', 'bootstrap', 'system', file]),
-        shellCommand('sudo', ['launchctl', 'enable', `system/${label}`]),
+        asRootCommand(ctx, ['launchctl', 'bootstrap', 'system', file]),
+        asRootCommand(ctx, ['launchctl', 'enable', `system/${label}`]),
       ]
 
   return {
@@ -434,13 +436,13 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
       if (mode === 'daemon') {
         return {
           commands: [
-            ['sudo', '-n', 'launchctl', 'bootstrap', 'system', file],
-            ['sudo', '-n', 'launchctl', 'kickstart', '-k', job],
+            asRoot(ctx, ['launchctl', 'bootstrap', 'system', file]),
+            asRoot(ctx, ['launchctl', 'kickstart', '-k', job]),
           ],
           requires: { commands: [], files: [file] },
           display: [
-            shellCommand('sudo', ['launchctl', 'bootstrap', 'system', file]),
-            shellCommand('sudo', ['launchctl', 'kickstart', '-k', job]),
+            asRootCommand(ctx, ['launchctl', 'bootstrap', 'system', file]),
+            asRootCommand(ctx, ['launchctl', 'kickstart', '-k', job]),
           ],
         }
       }
@@ -475,7 +477,7 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
       if (codeOf(await ctx.run('launchctl', ['print', job])) !== 0)
         return null
       return mode === 'daemon'
-        ? { commands: [['sudo', '-n', 'launchctl', 'kill', 'SIGTERM', job]], display: [shellCommand('sudo', ['launchctl', 'kill', 'SIGTERM', job])] }
+        ? { commands: [asRoot(ctx, ['launchctl', 'kill', 'SIGTERM', job])], display: [asRootCommand(ctx, ['launchctl', 'kill', 'SIGTERM', job])] }
         : { commands: [['launchctl', 'kill', 'SIGTERM', job]], display: [shellCommand('launchctl', ['kill', 'SIGTERM', job])] }
     },
 
@@ -494,7 +496,7 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
       if (codeOf(await ctx.run('launchctl', ['print', job])) !== 0)
         return null
       return mode === 'daemon'
-        ? { commands: [['sudo', '-n', 'launchctl', 'kickstart', '-k', job]], display: [shellCommand('sudo', ['launchctl', 'kickstart', '-k', job])] }
+        ? { commands: [asRoot(ctx, ['launchctl', 'kickstart', '-k', job])], display: [asRootCommand(ctx, ['launchctl', 'kickstart', '-k', job])] }
         : { commands: [['launchctl', 'kickstart', '-k', job]], display: [shellCommand('launchctl', ['kickstart', '-k', job])] }
     },
 
@@ -509,12 +511,12 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
       const label = launchdLabel(spec)
       const domain = await domainOf()
       const bootout = mode === 'daemon'
-        ? ['sudo', '-n', 'launchctl', 'bootout', `system/${label}`]
+        ? asRoot(ctx, ['launchctl', 'bootout', `system/${label}`])
         : domain === null ? null : ['launchctl', 'bootout', `${domain}/${label}`]
-      const remove = mode === 'daemon' ? ['sudo', '-n', 'rm', '-f', file] : ['rm', '-f', file]
+      const remove = mode === 'daemon' ? asRoot(ctx, ['rm', '-f', file]) : ['rm', '-f', file]
       return {
         commands: [...(bootout === null ? [] : [bootout]), remove],
-        // The display mirrors the command that actually runs, `sudo -n` included.
+        // The display mirrors the command that actually runs, any `sudo -n` included.
         display: [
           ...(bootout === null ? [] : [shellCommand(bootout[0]!, bootout.slice(1))]),
           shellCommand(remove[0]!, remove.slice(1)),

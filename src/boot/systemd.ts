@@ -21,6 +21,8 @@ import {
 import type { FileOwnership } from './common.js'
 import {
   accountOf,
+  asRoot,
+  asRootCommand,
   bootState,
   bootUserName,
   codeOf,
@@ -286,7 +288,7 @@ export function createSystemdUserProvider(ctx: BootProviderContext): BootProvide
         const linger = await lingerEnabled(ctx)
         const commands: string[] = []
         if (!linger && user)
-          commands.push(shellCommand('sudo', ['loginctl', 'enable-linger', user]))
+          commands.push(asRootCommand(ctx, ['loginctl', 'enable-linger', user]))
         const detail = `${probe.detail}; ${linger ? 'linger is on (boot-capable)' : 'linger is off (login-scoped)'}`
           // Only once the unit is there: pointing at a journal for a unit that was never
           // installed sends someone to an empty log and a command that finds nothing.
@@ -338,7 +340,7 @@ export function createSystemdUserProvider(ctx: BootProviderContext): BootProvide
             changed = true
           }
           else {
-            commands.push(shellCommand('sudo', ['loginctl', 'enable-linger', user]))
+            commands.push(asRootCommand(ctx, ['loginctl', 'enable-linger', user]))
           }
         }
         const detail = linger
@@ -489,12 +491,15 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
   const mechanism = 'systemd-system' as const
   const unitOf = (spec: BootSpec): string => `${assertUnitName(spec.unitName)}.service`
   const pathOf = (spec: BootSpec): string => posixJoin('/etc', 'systemd', 'system', unitOf(spec))
-  const elevate = (args: string[]): string[] => ctx.isRoot ? args : ['sudo', '-n', ...args]
+  const runAsRoot = async (argv: string[]) => {
+    const [program, ...args] = asRoot(ctx, argv)
+    return await ctx.run(program!, args)
+  }
 
   const installCommands = (staged: string, file: string, unit: string): string[] => [
-    shellCommand('sudo', ['install', '-m', '0644', staged, file]),
-    shellCommand('sudo', ['systemctl', 'daemon-reload']),
-    shellCommand('sudo', ['systemctl', 'enable', '--now', unit]),
+    asRootCommand(ctx, ['install', '-m', '0644', staged, file]),
+    asRootCommand(ctx, ['systemctl', 'daemon-reload']),
+    asRootCommand(ctx, ['systemctl', 'enable', '--now', unit]),
   ]
 
   return {
@@ -537,7 +542,7 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         const privileged = ctx.isRoot || (await ctx.sudo())
         const commands: string[] = []
         if (installed && !probe.enabled && !privileged)
-          commands.push(shellCommand('sudo', ['systemctl', 'enable', '--now', unit]))
+          commands.push(asRootCommand(ctx, ['systemctl', 'enable', '--now', unit]))
         return {
           state,
           unitPath: file,
@@ -580,8 +585,8 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         }
         else {
           const staged = stageUnit(ctx, unit, content)
-          const installCommand = shellCommand('sudo', ['install', '-m', '0644', staged, file])
-          const install = await ctx.run('sudo', ['-n', 'install', '-m', '0644', staged, file])
+          const installCommand = asRootCommand(ctx, ['install', '-m', '0644', staged, file])
+          const install = await runAsRoot(['install', '-m', '0644', staged, file])
           const installProblem = problem(install, installCommand)
           if (installProblem)
             return failed(installProblem, { needsPrivilege: true, commands: installCommands(staged, file, unit) })
@@ -589,15 +594,14 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         }
 
         if (changed || !before.enabled) {
-          const sudoPrefix = ctx.isRoot ? [] : ['-n']
-          const reloadCommand = shellCommand('sudo', ['systemctl', 'daemon-reload'])
-          const reload = await ctx.run('sudo', [...sudoPrefix, 'systemctl', 'daemon-reload'])
+          const reloadCommand = asRootCommand(ctx, ['systemctl', 'daemon-reload'])
+          const reload = await runAsRoot(['systemctl', 'daemon-reload'])
           const reloadProblem = problem(reload, reloadCommand)
           if (reloadProblem)
             return failed(reloadProblem, { changed, needsPrivilege: !ctx.isRoot, commands: [reloadCommand] })
 
-          const enableCommand = shellCommand('sudo', ['systemctl', 'enable', '--now', unit])
-          const enable = await ctx.run('sudo', [...sudoPrefix, 'systemctl', 'enable', '--now', unit])
+          const enableCommand = asRootCommand(ctx, ['systemctl', 'enable', '--now', unit])
+          const enable = await runAsRoot(['systemctl', 'enable', '--now', unit])
           const enableProblem = problem(enable, enableCommand)
           if (enableProblem)
             return failed(enableProblem, { changed: true, needsPrivilege: !ctx.isRoot, commands: [enableCommand] })
@@ -635,20 +639,19 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
           return failed('removing a system unit needs root', {
             needsPrivilege: true,
             commands: [
-              shellCommand('sudo', ['systemctl', 'disable', '--now', unit]),
-              shellCommand('sudo', ['rm', '-f', file]),
-              shellCommand('sudo', ['systemctl', 'daemon-reload']),
+              asRootCommand(ctx, ['systemctl', 'disable', '--now', unit]),
+              asRootCommand(ctx, ['rm', '-f', file]),
+              asRootCommand(ctx, ['systemctl', 'daemon-reload']),
             ],
           })
         }
 
-        const prefix = ctx.isRoot ? [] : ['-n']
         // With no file of ours at the path we write, a same-named unit belongs to
         // somebody else (a vendor unit in /usr/lib/systemd/system): leave it alone.
         if (!own.exists)
           return failed(`no unit file of ours at ${file}; refusing to disable a unit this plugin did not install`)
-        const disableCommand = shellCommand('sudo', ['systemctl', 'disable', '--now', unit])
-        const disable = await ctx.run('sudo', [...prefix, 'systemctl', 'disable', '--now', unit])
+        const disableCommand = asRootCommand(ctx, ['systemctl', 'disable', '--now', unit])
+        const disable = await runAsRoot(['systemctl', 'disable', '--now', unit])
         const disableCode = codeOf(disable)
         if (disableCode !== 0 && disableCode !== 1 && disableCode !== 4)
           return failed(problem(disable, disableCommand) ?? 'disable failed', { needsPrivilege: !ctx.isRoot, commands: [disableCommand] })
@@ -660,14 +663,14 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
             return failed(remove.refusal)
         }
         else {
-          const rmCommand = shellCommand('sudo', ['rm', '-f', file])
-          const rm = await ctx.run('sudo', ['-n', 'rm', '-f', file])
+          const rmCommand = asRootCommand(ctx, ['rm', '-f', file])
+          const rm = await runAsRoot(['rm', '-f', file])
           const rmProblem = problem(rm, rmCommand)
           if (rmProblem)
             return failed(rmProblem, { needsPrivilege: true, commands: [rmCommand] })
         }
 
-        await ctx.run('sudo', [...prefix, 'systemctl', 'daemon-reload'])
+        await runAsRoot(['systemctl', 'daemon-reload'])
         const after = await readUnit(ctx, unit, 'system')
         if (after.installed)
           return failed(`unit ${unit} is still known to systemd after removal (${after.detail})`, { changed: true, needsPrivilege: !ctx.isRoot })
@@ -696,9 +699,9 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
     async activate(spec: BootSpec): Promise<BootStart> {
       const unit = unitOf(spec)
       return {
-        commands: [elevate(['systemctl', 'restart', unit])],
-        requires: { commands: [elevate(['systemctl', 'is-enabled', unit])], files: [pathOf(spec)] },
-        display: [shellCommand('sudo', ['systemctl', 'restart', unit])],
+        commands: [asRoot(ctx, ['systemctl', 'restart', unit])],
+        requires: { commands: [asRoot(ctx, ['systemctl', 'is-enabled', unit])], files: [pathOf(spec)] },
+        display: [asRootCommand(ctx, ['systemctl', 'restart', unit])],
       }
     },
 
@@ -712,8 +715,8 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         return null
       const unit = unitOf(spec)
       return {
-        commands: [elevate(['systemctl', 'stop', unit])],
-        display: [shellCommand('sudo', ['systemctl', 'stop', unit])],
+        commands: [asRoot(ctx, ['systemctl', 'stop', unit])],
+        display: [asRootCommand(ctx, ['systemctl', 'stop', unit])],
       }
     },
 
@@ -724,8 +727,8 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
       const unit = unitOf(spec)
       const verb = await startVerb(ctx, unit, 'system')
       return {
-        commands: [elevate(['systemctl', verb, unit])],
-        display: [shellCommand('sudo', ['systemctl', verb, unit])],
+        commands: [asRoot(ctx, ['systemctl', verb, unit])],
+        display: [asRootCommand(ctx, ['systemctl', verb, unit])],
       }
     },
 
@@ -742,14 +745,14 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         return { commands: [], display: [] }
       return {
         commands: [
-          elevate(['systemctl', 'disable', unit]),
-          elevate(['rm', '-f', file]),
-          elevate(['systemctl', 'daemon-reload']),
+          asRoot(ctx, ['systemctl', 'disable', unit]),
+          asRoot(ctx, ['rm', '-f', file]),
+          asRoot(ctx, ['systemctl', 'daemon-reload']),
         ],
         display: [
-          shellCommand('sudo', ['systemctl', 'disable', unit]),
-          shellCommand('sudo', ['rm', '-f', file]),
-          shellCommand('sudo', ['systemctl', 'daemon-reload']),
+          asRootCommand(ctx, ['systemctl', 'disable', unit]),
+          asRootCommand(ctx, ['rm', '-f', file]),
+          asRootCommand(ctx, ['systemctl', 'daemon-reload']),
         ],
       }
     },

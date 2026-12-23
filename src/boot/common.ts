@@ -9,7 +9,7 @@ import path from 'node:path'
 import { readText, writeFileAtomic } from '../util/fsx.js'
 import type { BootState } from '../shared/contracts.js'
 import type { BootAccount, BootActionResult, BootProviderContext, BootRunResult, BootSpec, PasswdEntry } from './types.js'
-import { assertAbsolute, assertArg, assertEnvKey, assertLabel, assertMarker, assertUnitName, isUserName } from './escape.js'
+import { assertAbsolute, assertArg, assertEnvKey, assertLabel, assertMarker, assertUnitName, isUserName, shellCommand } from './escape.js'
 import { errorMessage } from '../util/error.js'
 
 /** The checks every artifact builder runs on its spec before writing any of it. */
@@ -371,6 +371,17 @@ export function inspectOwned(file: string, marker: string): FileOwnership {
   if (!text.includes(marker))
     return { exists: true, owned: false, text, reason: `${file} exists and does not carry this plugin's marker (${marker}); refusing to touch an artifact we did not write` }
   return { exists: true, owned: true, text, reason: null }
+}
+
+/** An argv that needs root: as is when this process is root, else through `sudo -n`, which never prompts. */
+export function asRoot(ctx: BootProviderContext, argv: string[]): string[] {
+  return ctx.isRoot ? argv : ['sudo', '-n', ...argv]
+}
+
+/** The same step for a person to run by hand. Root may have no `sudo` at all, so it is not shown one. */
+export function asRootCommand(ctx: BootProviderContext, argv: string[]): string {
+  const [program, ...args] = ctx.isRoot ? argv : ['sudo', ...argv]
+  return shellCommand(program!, args)
 }
 
 /** Write our artifact if the bytes differ; never overwrite a foreign one. */
