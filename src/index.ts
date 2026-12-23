@@ -134,7 +134,7 @@ export function apply(ctx: Context, config?: ConfigShape): void {
   ctx.effect(() => {
     const timer = setTimeout(() => {
       void service.ensureDshSkill().catch(() => {
-        // recorded on the service; the page's skills section reports it
+        // recorded in `service.dshSkillOutcome`
       })
     }, START_WITH_DSH_DELAY_MS)
     let last = settings.get().dshSkill

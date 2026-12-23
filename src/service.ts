@@ -1216,7 +1216,7 @@ export class HomeHostedService extends Service {
     }
   }
 
-  /** The last dsh-skill attempt, for the page: `null` until one ran. */
+  /** The last dsh-skill attempt; `null` until one ran. */
   dshSkillOutcome: { ok: boolean, detail: string } | null = null
 
   /**
