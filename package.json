@@ -73,7 +73,7 @@
     "prepack": "pnpm run build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "prepublishOnly": "pnpm run typecheck && pnpm run test",
+    "prepublishOnly": "node scripts/check-panel-commands.mjs && pnpm run typecheck && pnpm run test",
     "media": "node scripts/render-media.mjs"
   },
   "dsh": {

@@ -41,6 +41,10 @@ if the code broke. Read this when you write or trust a test.
   first. Assert the `detail`, or arrange for the other cause to be absent. The same test also passed
   while its guard was missing because the fixture had no `.vbs` at all; **one defect can mask another,
   and the mask is what the assertion has to name.**
+- **A stub panel agrees with the plugin by construction.** `test/panel-smoke.test.ts` drives a real one in a
+  throwaway home and is skipped unless `HOME_HOSTED_SMOKE_CLI` names a built CLI. `next-panel.yml` runs it
+  against home-hosted's `main`, which it installs through a pnpm override: `pnpm add` would rewrite the pin
+  that `test/resolve.test.ts` compares.
 - **CI runs the suite on Windows but does not install boot entries.** The Windows
   autostart path was verified through WSL interop with Administrator rights: real `schtasks.exe`
   registrations, a real copy of the pinned panel CLI, and `/healthz` answering. That is how the

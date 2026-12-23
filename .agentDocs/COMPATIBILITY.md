@@ -37,6 +37,9 @@ machine sleeps: after that the plugin uses its CLI until the panel restarts. Lat
 **`account shared` is newer than the floor.** The plugin asks it for one JSON document and changes
 nothing unless `state` is there, so an older CLI is reported, not guessed at. Raise the pin to the first
 release that has it before releasing this plugin, or a new install cannot use the panel's API.
+`scripts/check-panel-commands.mjs` refuses the release until then, and refuses a range that starts below the
+installed release, because an updated plugin keeps any older panel the range still admits. Add a command there
+when the plugin comes to need one.
 
 The 0.9.0 reasoning, kept because it explains why the schema gate cannot be relaxed: 0.9.0 raised the
 config schema to 2 **and** made an unstamped file read as schema 1, so a config this plugin created

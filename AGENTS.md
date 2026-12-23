@@ -42,6 +42,8 @@ of them. Depth goes behind a pointer, never pasted twice.
 ```sh
 pnpm typecheck && pnpm test && pnpm build   # Linux CI on main pushes and pull requests
 gh workflow run platform-gate.yml          # Windows and macOS, or select one with -f os=windows or -f os=macos
+gh workflow run next-panel.yml              # the suite and smoke test against home-hosted's main, or -f ref=<ref>
+HOME_HOSTED_SMOKE_CLI=<built cli.mjs> pnpm exec vitest run test/panel-smoke.test.ts  # a real panel, throwaway home
 pnpm media                                  # regenerate assets/settings.gif (+ its scene manifest)
 pnpm build:host | pnpm build:client         # one half at a time
 pnpm exec vitest run test/client -t <name>  # focused run
@@ -246,10 +248,12 @@ Versions are dispatched, never hand-edited:
 gh workflow run release.yml -f version=0.4.0        # -f dry-run=true to rehearse
 ```
 
-It gates on the macOS and Windows suites (`platform-gate.yml`) at that commit, typechecks/tests/builds, lets
+It gates on the macOS and Windows suites (`platform-gate.yml`) and on home-hosted's `main` (`next-panel.yml`)
+at that commit, refuses while the pinned home-hosted lacks a command this plugin needs
+(`scripts/check-panel-commands.mjs`: **release home-hosted first, then raise the pin**), typechecks/tests/builds, lets
 changelogen bump/commit/tag `v<version>`, creates the release and publishes through npm trusted
 publishing. Below 1.0 the minor means "read the notes and act"; anything else is a patch.
-`prepublishOnly` runs typecheck + tests; `pnpm pack` ships `package.json`'s `files` list, which
+`prepublishOnly` runs that pin check, typecheck + tests; `pnpm pack` ships `package.json`'s `files` list, which
 deliberately excludes `.agentDocs/`.
 
 ## Where to extend

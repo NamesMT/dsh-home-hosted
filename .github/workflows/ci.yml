@@ -7,6 +7,12 @@ on:
 
 # Keep routine CI on Linux. Manual runs and releases use platform-gate.yml.
 jobs:
+  # Shows a break against home-hosted's `main` before its release; it never blocks here.
+  next-panel:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/next-panel.yml
+
   check:
     runs-on: ubuntu-latest
     steps:

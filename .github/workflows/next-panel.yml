@@ -1,0 +1,65 @@
+name: Next panel
+
+# The plugin against unreleased home-hosted: its `main`, packed and installed over the pinned release.
+# On a push or pull request (ci.yml) a failure shows and blocks nothing, since the break may be the
+# panel's. A release (release.yml) needs it green.
+on:
+  workflow_call:
+    inputs:
+      required:
+        description: Whether a failure fails the caller
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The home-hosted branch, tag or commit to test
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  next-panel:
+    name: Unreleased home-hosted
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ github.event_name != 'workflow_dispatch' && !inputs.required }}
+    steps:
+      # Side by side: inside the plugin, the panel's own tests would be collected with ours.
+      - uses: actions/checkout@v7
+        with:
+          path: plugin
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: NamesMT/home-hosted
+          ref: ${{ inputs.ref || 'main' }}
+          path: home-hosted
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Pack home-hosted
+        working-directory: home-hosted
+        run: |
+          git log -1 --format='home-hosted %H %s'
+          pnpm install --frozen-lockfile
+          pnpm pack --pack-destination "$RUNNER_TEMP/panel"
+      - name: Install it over the pinned release
+        working-directory: plugin
+        run: |
+          tarball="$(ls "$RUNNER_TEMP"/panel/home-hosted-*.tgz)"
+          # An override, so `package.json` keeps the pin the suite checks.
+          printf '\noverrides:\n  home-hosted: "file:%s"\n' "$tarball" >> pnpm-workspace.yaml
+          pnpm install --no-frozen-lockfile
+          node scripts/check-panel-commands.mjs node_modules/home-hosted/bin/home-hosted.mjs
+      - name: Types and tests, with the smoke test
+        working-directory: plugin
+        env:
+          HOME_HOSTED_SMOKE_CLI: ${{ github.workspace }}/plugin/node_modules/home-hosted/bin/home-hosted.mjs
+        run: pnpm typecheck && pnpm test

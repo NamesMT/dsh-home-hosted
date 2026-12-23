@@ -3,6 +3,8 @@ name: Release
 # Manual, version-first release. Dispatch with the version to ship:
 #   * gates on the macOS and Windows suites (`platform-gate.yml`) at this exact commit, so a
 #     platform-specific break cannot be published (a dry run exercises the gate too)
+#   * gates on the suite and a smoke test against home-hosted's `main` (`next-panel.yml`)
+#   * refuses while the pinned home-hosted lacks a command this plugin needs: release that first
 #   * verifies the version, typechecks, tests and builds the host half, the client bundle
 #     and the declarations
 #   * changelogen derives the changelog from conventional commits, bumps package.json,
@@ -46,11 +48,18 @@ jobs:
   platform-gate:
     uses: ./.github/workflows/platform-gate.yml
 
+  next-panel:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/next-panel.yml
+    with:
+      required: true
+
   release:
-    needs: [platform-gate]
+    needs: [platform-gate, next-panel]
     # `always()` because a skipped dependency would otherwise skip this job too, and
     # `needs.*.result` is what makes the gate real: a red platform run stops the release.
-    if: ${{ always() && needs.platform-gate.result == 'success' }}
+    if: ${{ always() && needs.platform-gate.result == 'success' && needs.next-panel.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
@@ -83,6 +92,9 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
+
+      - name: The pinned home-hosted has what this plugin needs
+        run: node scripts/check-panel-commands.mjs
 
       - name: Types and tests
         run: pnpm typecheck && pnpm test
