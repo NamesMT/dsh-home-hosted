@@ -6,22 +6,10 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import type { BootCandidate, BootState } from '../shared/contracts.js'
+import type { BootCandidate } from '../shared/contracts.js'
 import type { BootActionResult, BootProvider, BootProviderContext, BootProviderStatus, BootRetirement, BootSpec } from './types.js'
-import { assertAbsolute, assertArg, assertEnvKey, assertLabel, assertMarker, assertUnitName, desktopExec, desktopValue, desktopValueEscape, shellCommand } from './escape.js'
-import { bootState, configHome, errorMessage, failed, inspectOwned, posixJoin, removeOwned, writeOwned } from './common.js'
-
-function validate(spec: BootSpec): void {
-  assertUnitName(spec.unitName)
-  assertMarker(spec.marker)
-  assertLabel(spec.label)
-  assertAbsolute(spec.command, 'spec.command')
-  assertAbsolute(spec.cwd, 'spec.cwd')
-  for (const arg of spec.args)
-    assertArg(arg)
-  for (const key of Object.keys(spec.env))
-    assertEnvKey(key)
-}
+import { assertMarker, assertUnitName, desktopExec, desktopValue, desktopValueEscape, shellCommand } from './escape.js'
+import { bootState, configHome, errorMessage, failed, inspectOwned, posixJoin, removeOwned, validateSpec, writeOwned } from './common.js'
 
 /**
  * The marker as it appears in the *file*, which is key-file escaped.
@@ -36,8 +24,8 @@ function fileMarker(spec: BootSpec): string {
 }
 
 export function xdgDesktopEntry(spec: BootSpec): string {
-  validate(spec)
-  return `${[
+  validateSpec(spec)
+  return [
     '[Desktop Entry]',
     'Type=Application',
     desktopValue('Name', spec.label),
@@ -48,7 +36,7 @@ export function xdgDesktopEntry(spec: BootSpec): string {
     'X-GNOME-Autostart-enabled=true',
     desktopValue('X-HomeHosted-Marker', spec.marker),
     '',
-  ].join('\n')}`
+  ].join('\n')
 }
 
 function desktopFlag(text: string, key: string): string | null {
@@ -58,6 +46,11 @@ function desktopFlag(text: string, key: string): string | null {
       return trimmed.slice(key.length + 1).trim()
   }
   return null
+}
+
+/** The two keys a desktop session honours to skip an entry. */
+function startsAtLogin(text: string): boolean {
+  return desktopFlag(text, 'X-GNOME-Autostart-enabled') !== 'false' && desktopFlag(text, 'Hidden') !== 'true'
 }
 
 export function createXdgAutostartProvider(ctx: BootProviderContext): BootProvider {
@@ -88,11 +81,9 @@ export function createXdgAutostartProvider(ctx: BootProviderContext): BootProvid
           return { state: 'not-installed', unitPath: file, detail: own.reason ?? 'foreign file', commands: [] }
         if (!own.owned || own.text === null)
           return { state: 'not-installed', unitPath: file, detail: `no autostart entry at ${file}`, commands: [] }
-        const enabled = desktopFlag(own.text, 'X-GNOME-Autostart-enabled') !== 'false'
-          && desktopFlag(own.text, 'Hidden') !== 'true'
-        const state: BootState = bootState(true, enabled, false)
+        const enabled = startsAtLogin(own.text)
         return {
-          state,
+          state: bootState(true, enabled, false),
           unitPath: file,
           detail: `${file} is present; ${enabled ? 'it starts at login' : 'it is disabled'} (login scope, not boot)`,
           commands: [],
@@ -105,7 +96,7 @@ export function createXdgAutostartProvider(ctx: BootProviderContext): BootProvid
 
     async install(spec: BootSpec): Promise<BootActionResult> {
       try {
-        validate(spec)
+        validateSpec(spec)
         const file = pathOf(spec)
         fs.mkdirSync(path.dirname(file), { recursive: true })
         const write = writeOwned(file, fileMarker(spec), xdgDesktopEntry(spec), 0o644)
@@ -113,10 +104,7 @@ export function createXdgAutostartProvider(ctx: BootProviderContext): BootProvid
           return failed(write.refusal)
 
         const text = inspectOwned(file, fileMarker(spec)).text
-        const enabled = text !== null
-          && desktopFlag(text, 'X-GNOME-Autostart-enabled') !== 'false'
-          && desktopFlag(text, 'Hidden') !== 'true'
-        if (!enabled)
+        if (text === null || !startsAtLogin(text))
           return failed(`${file} was written but does not read back as enabled`, { changed: write.changed })
 
         return {

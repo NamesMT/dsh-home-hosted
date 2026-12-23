@@ -8,10 +8,39 @@ import os from 'node:os'
 import path from 'node:path'
 import { readText, writeFileAtomic } from '../util/fsx.js'
 import type { BootState } from '../shared/contracts.js'
-import type { BootAccount, BootActionResult, BootProviderContext, PasswdEntry } from './types.js'
+import type { BootAccount, BootActionResult, BootProviderContext, BootRunResult, BootSpec, PasswdEntry } from './types.js'
+import { assertAbsolute, assertArg, assertEnvKey, assertLabel, assertMarker, assertUnitName, isUserName } from './escape.js'
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** The checks every artifact builder runs on its spec before writing any of it. */
+export function validateSpec(spec: BootSpec): void {
+  assertUnitName(spec.unitName)
+  assertMarker(spec.marker)
+  assertLabel(spec.label)
+  assertAbsolute(spec.command, 'spec.command')
+  assertAbsolute(spec.cwd, 'spec.cwd')
+  for (const arg of spec.args)
+    assertArg(arg)
+  for (const key of Object.keys(spec.env))
+    assertEnvKey(key)
+}
+
+/** The exit code, or null when the program never ran to one. */
+export function codeOf(result: BootRunResult): number | null {
+  return result.error ? null : result.code
+}
+
+/** What a failed command has to say, or null when it exited 0. */
+export function problem(result: BootRunResult, command: string): string | null {
+  const code = codeOf(result)
+  if (code === 0)
+    return null
+  if (code === null)
+    return result.error ? `${command}: ${result.error}` : `${command}: no exit code`
+  return `${command} exited ${code}: ${(result.stderr || result.stdout).trim() || '(no output)'}`
 }
 
 /** Existence check through the injected seam, so a probe is testable without touching the host. */
@@ -45,25 +74,15 @@ export function tempDir(ctx: BootProviderContext): string {
 // The invoking account
 // ---------------------------------------------------------------------------
 
-/**
- * Parse a passwd-format file. Exported so a test can read a fixture: the only
- * alternative is asserting against whatever accounts the machine running the
- * suite happens to have, which is exactly the host dependency this module exists
- * to remove from unit generation.
- */
+/** Parse a passwd-format file. Exported so a test can read a fixture instead of this machine's. */
 export function parsePasswd(text: string): PasswdEntry[] {
   return text
     .split('\n')
     .map((line) => {
       const fields = line.split(':')
       const uidText = fields[2] ?? ''
-      /**
-       * The uid field must be **all** digits. `Number.parseInt` takes a prefix, so a
-       * corrupt row like `weird:x:1000abc:…` used to yield uid 1000 — a plausible
-       * account that `accountOf` could then name, and that name becomes `User=` in a
-       * generated boot unit. A dropped row is the honest outcome; a wrong account is
-       * not. This is the same rule `numberFrom` below applies to the same kind of input.
-       */
+      // **All** digits: `Number.parseInt` takes a prefix, so a corrupt `1000abc` would
+      // read as uid 1000 — an account that then becomes `User=` in a boot unit.
       const uid = /^\d+$/.test(uidText.trim()) ? Number.parseInt(uidText.trim(), 10) : Number.NaN
       return fields.length < 6 || !Number.isSafeInteger(uid) || (fields[0] ?? '').length === 0
         ? null
@@ -166,8 +185,7 @@ export interface AccountInput {
  *    They agree in the normal case. When they do not, the row is the one that
  *    names a real login, and `User=<a name systemd cannot resolve>` is worse than
  *    no entry at all: systemd refuses to start it (`status=217/USER`) and
- *    `Restart=always` turns that into a crash-loop, which is exactly the
- *    unexplained failure this whole change exists to remove.
+ *    `Restart=always` turns that into a crash-loop.
  * 2. **A uid this process has is the fact; `$UID` is a claim.** `$UID` is a shell
  *    variable rather than an exported one, so when it is present at all it was
  *    inherited, and it feeds the launchd domain (`gui/$UID`) as well as the owner
@@ -307,11 +325,6 @@ export function bootUserName(ctx: AccountInput): string | null {
     return null
   }
   return account.name
-}
-
-/** The one definition of a writable account name; {@link assertUserName} enforces it in a payload. */
-function isUserName(name: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9._-]*$/.test(name)
 }
 
 function warnAccount(ctx: AccountInput, message: string): void {

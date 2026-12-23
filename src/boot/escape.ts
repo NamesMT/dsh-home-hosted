@@ -48,13 +48,15 @@ export function assertMarker(marker: string): string {
 /**
  * A user name a unit or a plist may name.
  *
- * It is *not* quoted anywhere: systemd's `User=` and launchd's `UserName` take a
- * bare name, and a value carrying a newline would therefore end the line and let
- * the rest of it become another directive. So this is the one place that decides
- * what an account name may be, and every writer goes through it.
+ * systemd's `User=` and launchd's `UserName` take a bare, unquoted name, so a value
+ * carrying a newline would end the line and let the rest become another directive.
  */
+export function isUserName(name: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9._-]*$/.test(name)
+}
+
 export function assertUserName(name: string): string {
-  if (!/^[A-Za-z_][A-Za-z0-9._-]*$/.test(name))
+  if (!isUserName(name))
     throw new Error(`user name ${JSON.stringify(name)} must match ^[A-Za-z_][A-Za-z0-9._-]*$`)
   return name
 }
@@ -378,16 +380,11 @@ export function vbscriptString(value: string): string {
 /**
  * Quote one word for a copy-pasteable `commands[]` entry, run by `cmd.exe`.
  *
- * Two layers, and conflating them is the bug this used to have. `cmd.exe` reads the
- * line **first**, for its own metacharacters, and then hands the tail to the CRT —
- * so the quoting must protect `&`, `|`, `<`, `>`, `^` and whitespace (by wrapping
- * the word in quotes, which makes them inert), and must *inside* those quotes use
- * the CRT rules for `"` and backslashes.
- *
- * The earlier version doubled the quotes (`""`) and separately doubled a trailing
- * backslash run. Real `cmd.exe` showed that is wrong for a backslash **before** a
- * quote: `x\"y` arrived as `x"y`, losing the backslash. Measured on Windows, feeding
- * the exact emitted line to `cmd.exe /c` and reading the child's own argv:
+ * Two layers: `cmd.exe` reads the line **first**, for its own metacharacters, and then
+ * hands the tail to the CRT — so the quoting must protect `&`, `|`, `<`, `>`, `^` and
+ * whitespace (by wrapping the word in quotes, which makes them inert), and *inside*
+ * those quotes use the CRT rules for `"` and backslashes. Measured by feeding the
+ * emitted line to `cmd.exe /c` and reading the child's own argv:
  *
  *   `"x\"y"`     -> `x"y`      (backslash lost)
  *   `"x\\\"y"`   -> `x\"y`     (correct — the CRT form)

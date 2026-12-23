@@ -6,16 +6,13 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import type { BootCandidate, BootState } from '../shared/contracts.js'
+import type { BootCandidate } from '../shared/contracts.js'
 import type { BootActionResult, BootControl, BootProvider, BootProviderContext, BootProviderStatus, BootRetirement, BootSpec, BootStart } from './types.js'
 import {
   assertAbsolute,
-  assertUserName,
-  assertArg,
-  assertEnvKey,
-  assertLabel,
   assertMarker,
   assertUnitName,
+  assertUserName,
   assertXmlCommentSafe,
   shellCommand,
   xmlEscape,
@@ -23,18 +20,21 @@ import {
 import {
   bootState,
   bootUserName,
+  codeOf,
   errorMessage,
   failed,
   inspectOwned,
   posixJoin,
+  problem,
   removeOwned,
   tempDir,
   uidOf,
+  validateSpec,
   writeOwned,
 } from './common.js'
 
 /** Both scopes label with the same reverse-DNS prefix. */
-export const LAUNCHD_LABEL_PREFIX = 'dev.home-hosted.'
+const LAUNCHD_LABEL_PREFIX = 'dev.home-hosted.'
 /** bootstrap on an already-loaded job reports EIO. */
 const LAUNCHCTL_ALREADY_LOADED = 5
 /** `launchctl print` for a label that is not loaded. */
@@ -43,16 +43,8 @@ const LAUNCHCTL_NOT_LOADED = 113
 const LAUNCHCTL_NO_SUCH_PROCESS = 3
 
 function validate(spec: BootSpec): void {
-  assertUnitName(spec.unitName)
-  assertMarker(spec.marker)
-  assertLabel(spec.label)
-  assertAbsolute(spec.command, 'spec.command')
-  assertAbsolute(spec.cwd, 'spec.cwd')
+  validateSpec(spec)
   assertAbsolute(spec.logDir, 'spec.logDir')
-  for (const arg of spec.args)
-    assertArg(arg)
-  for (const key of Object.keys(spec.env))
-    assertEnvKey(key)
 }
 
 export function launchdLabel(spec: BootSpec): string {
@@ -62,25 +54,22 @@ export function launchdLabel(spec: BootSpec): string {
 /**
  * Where launchd is told to put this job's output: `<logDir>/<label>.out.log` and `.err.log`.
  *
- * One computation, because two readers need it: the plist builder writes these into
- * `StandardOutPath`/`StandardErrorPath`, and the status line names them so a person whose
- * boot entry failed has somewhere to look. They are **not** the panel's own console
- * (`<home>/.hh/.logs/home-hosted.log`, what `panel_logs` reads) — a boot-run panel's output
- * goes here instead, which is exactly the file nobody could name.
+ * The plist sets these and the status line names them. They are **not** the panel's own
+ * console (`<home>/.hh/.logs/home-hosted.log`): a boot-run panel's output goes here instead.
  */
-export function launchdLogPaths(spec: BootSpec, label = launchdLabel(spec)): { out: string, err: string } {
+function launchdLogPaths(spec: BootSpec, label = launchdLabel(spec)): { out: string, err: string } {
   return {
     out: path.posix.join(spec.logDir, `${label}.out.log`),
     err: path.posix.join(spec.logDir, `${label}.err.log`),
   }
 }
 
-/** The full property list. The marker rides in an XML comment, which launchd ignores. */
 export interface LaunchdPlistOptions {
   /** Set for a LaunchDaemon: launchd would otherwise run the panel as root. */
   userName?: string | null
 }
 
+/** The full property list. The marker rides in an XML comment, which launchd ignores. */
 export function launchdPlist(spec: BootSpec, options: LaunchdPlistOptions = {}): string {
   validate(spec)
   const label = launchdLabel(spec)
@@ -97,7 +86,7 @@ export function launchdPlist(spec: BootSpec, options: LaunchdPlistOptions = {}):
     '<dict>',
     '\t<key>Label</key>',
     `\t<string>${xmlEscape(label)}</string>`,
-    ...(userName === undefined || userName.length === 0
+    ...(userName === undefined
       ? []
       : ['\t<key>UserName</key>', `\t<string>${xmlEscape(userName)}</string>`]),
     '\t<key>ProgramArguments</key>',
@@ -133,19 +122,6 @@ export function launchdPlist(spec: BootSpec, options: LaunchdPlistOptions = {}):
     '',
   ]
   return lines.join('\n')
-}
-
-function codeOf(result: { code: number | null, error?: string | null }): number | null {
-  return result.error ? null : result.code
-}
-
-function problem(run: { code: number | null, error?: string | null, stdout: string, stderr: string }, command: string): string | null {
-  const code = codeOf(run)
-  if (code === 0)
-    return null
-  if (code === null)
-    return run.error ? `${command}: ${run.error}` : `${command}: no exit code`
-  return `${command} exited ${code}: ${(run.stderr || run.stdout).trim() || '(no output)'}`
 }
 
 type LaunchdMode = 'agent' | 'daemon'
@@ -243,23 +219,17 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
         const domain = await domainOf()
         if (!own.owned)
           return { state: 'not-installed', unitPath: file, detail: `no plist at ${file}`, commands: [] }
-        // The two `enabled-running` paths below are reached only with `own.owned` true,
-        // i.e. the plist is there and launchd was told where to write; the paths are named
-        // only from that point on.
-        if (domain === null) {
-          const { out, err } = launchdLogPaths(spec, label)
+        const { out, err } = launchdLogPaths(spec, label)
+        if (domain === null)
           return { state: 'enabled-running', unitPath: file, detail: `${file} is present; launchd has no reachable domain for uid ${uidOf(ctx) ?? '?'}, so it loads at the next login; its output goes to ${out} and ${err}`, commands: [] }
-        }
         const probe = await ctx.run('launchctl', ['print', `${domain}/${label}`])
         const loaded = codeOf(probe) === 0
         // `enabled-running` even when launchd has not loaded it yet: `RunAtLoad`
         // loads it at the next login, so it is not disabled either, and the detail
         // line carries the distinction. The state only labels the page —
         // `isInstalledState` accepts it either way, so a handover is unaffected.
-        const state: BootState = bootState(true, true, false)
-        const { out, err } = launchdLogPaths(spec, label)
         return {
-          state,
+          state: bootState(true, true, false),
           unitPath: file,
           detail: `${file} is present; ${loaded ? `loaded in ${domain}` : `not loaded right now (RunAtLoad loads it at the next login)`}`
             + `; its output goes to ${out} and ${err}`,
@@ -306,7 +276,6 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
         ensureDirQuiet(spec.logDir)
 
         const loaded = domain !== null && codeOf(await ctx.run('launchctl', ['print', `${domain}/${label}`])) === 0
-        const before = { text: own.text, exists: own.exists }
 
         let changed = false
         if (mode === 'agent' || ctx.isRoot) {
@@ -318,7 +287,7 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
         else {
           ensureDirQuiet(path.dirname(staged))
           fs.writeFileSync(staged, content, { mode: 0o644 })
-          changed = !before.exists || before.text !== content
+          changed = !own.exists || own.text !== content
           if (!changed) {
             fs.rmSync(staged, { force: true })
           }
@@ -403,7 +372,7 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
         const domain = await domainOf()
         // A job under this label may belong to a plist we did not write; never
         // boot out a job whose own file is not ours.
-        if (!own.exists && !own.owned)
+        if (!own.exists)
           return failed(`no plist of ours at ${file}; refusing to unload a job this plugin did not install`)
         let changed = false
         if (domain !== null) {
@@ -415,25 +384,20 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
             return failed(problem(bootout, shellCommand('launchctl', ['bootout', `${domain}/${label}`])) ?? 'launchctl failed', { commands: commands(file, label) })
         }
 
-        if (own.exists) {
-          if (mode === 'agent' || ctx.isRoot) {
-            const remove = removeOwned(file, spec.marker)
-            if (remove.refusal)
-              return failed(remove.refusal)
-            if (remove.removed)
-              changed = true
-          }
-          else {
-            // Re-prove ownership before the privileged delete: the check above
-            // ran as the invoking user, which may not be able to read the file.
-            if (!own.owned)
-              return failed(own.reason ?? 'foreign file')
-            const rmCommand = shellCommand('sudo', ['rm', '-f', file])
-            const rm = await runPrivileged('rm', ['-f', file])
-            if (codeOf(rm) !== 0)
-              return failed(problem(rm, rmCommand) ?? 'launchctl failed', { needsPrivilege: true, commands: [rmCommand] })
+        // Past here `own.owned` holds, so the privileged delete removes only our own file.
+        if (mode === 'agent' || ctx.isRoot) {
+          const remove = removeOwned(file, spec.marker)
+          if (remove.refusal)
+            return failed(remove.refusal)
+          if (remove.removed)
             changed = true
-          }
+        }
+        else {
+          const rmCommand = shellCommand('sudo', ['rm', '-f', file])
+          const rm = await runPrivileged('rm', ['-f', file])
+          if (codeOf(rm) !== 0)
+            return failed(problem(rm, rmCommand) ?? 'launchctl failed', { needsPrivilege: true, commands: [rmCommand] })
+          changed = true
         }
 
         if (domain !== null) {
@@ -445,7 +409,7 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
         return {
           ok: true,
           changed,
-          detail: own.exists ? `unloaded and removed ${file}` : `no plist at ${file} (already gone)`,
+          detail: `unloaded and removed ${file}`,
           commands: [],
           needsPrivilege: mode === 'daemon' && !ctx.isRoot,
         }
@@ -550,9 +514,7 @@ function createLaunchdProvider(ctx: BootProviderContext, mode: LaunchdMode): Boo
       const remove = mode === 'daemon' ? ['sudo', '-n', 'rm', '-f', file] : ['rm', '-f', file]
       return {
         commands: [...(bootout === null ? [] : [bootout]), remove],
-        // The display mirrors the command that actually runs: an agent's bootout is
-        // unprivileged and names the agent's own domain, so printing the `system/`
-        // form with `sudo` showed a person a command this plugin never runs.
+        // The display mirrors the command that actually runs, `sudo -n` included.
         display: [
           ...(bootout === null ? [] : [shellCommand(bootout[0]!, bootout.slice(1))]),
           shellCommand(remove[0]!, remove.slice(1)),

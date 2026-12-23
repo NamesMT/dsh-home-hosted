@@ -148,7 +148,7 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
     for (const [provider, status] of await Promise.all(providers.map(async provider => [provider, await safeStatus(provider, spec)] as const)))
       statuses.set(provider.mechanism, status)
 
-    const explicit = mechanism ? providers.find(provider => provider.mechanism === mechanism) : undefined
+    const explicit = pick(mechanism)
     /**
      * The installed entry that most plausibly owns the panel, by state — never by
      * provider order. Two entries can be installed (an install does not retire the
@@ -164,7 +164,7 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
     const recommended = recommend(candidates)
     const target = explicit
       ?? installedProvider
-      ?? (recommended ? providers.find(provider => provider.mechanism === recommended) : undefined)
+      ?? pick(recommended)
 
     const explicitStatus = explicit ? statuses.get(explicit.mechanism) : undefined
     const installedMechanism = explicit && explicitStatus && isInstalledState(explicitStatus.state)
@@ -240,17 +240,6 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
     }
   }
 
-  async function safeStop(provider: BootProvider, spec: BootSpec): Promise<string[][]> {
-    if (provider.stopCommands === undefined)
-      return []
-    try {
-      return (await provider.stopCommands(spec))?.commands ?? []
-    }
-    catch {
-      return []
-    }
-  }
-
   /** The installed entry's own start or stop; null when nothing installed can do it. */
   async function safeControl(provider: BootProvider, spec: BootSpec, action: 'start' | 'stop'): Promise<BootControl | null> {
     const method = action === 'start' ? provider.startCommands : provider.stopCommands
@@ -280,19 +269,12 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
   }
 
   /**
-   * Which mechanism a call means. An install may fall back to the
-   * recommendation; every other call means one the OS actually has an entry
-   * for, because uninstalling or starting a mechanism that was never installed
-   * cannot succeed and must not be invented.
+   * The provider a call means. An install may fall back to the recommendation; every
+   * other call passes the mechanism the OS actually has an entry for, because
+   * uninstalling or starting one that was never installed cannot succeed.
    */
-  function pick(status: BootStatus, mechanism?: BootMechanism): BootProvider | undefined {
-    return pickOf(mechanism ?? status.mechanism)
-  }
-
-  function pickOf(mechanism: BootMechanism | null | undefined): BootProvider | undefined {
-    return mechanism === null || mechanism === undefined
-      ? undefined
-      : providers.find(provider => provider.mechanism === mechanism)
+  function pick(mechanism: BootMechanism | null | undefined): BootProvider | undefined {
+    return providers.find(provider => provider.mechanism === mechanism)
   }
 
   return {
@@ -304,7 +286,7 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
 
     async install(spec: BootSpec, mechanism?: BootMechanism) {
       const before = await buildStatus(spec, mechanism)
-      const target = pickOf(mechanism ?? before.mechanism ?? before.recommended)
+      const target = pick(mechanism ?? before.mechanism ?? before.recommended)
       if (!target) {
         return {
           ...failed(`no boot mechanism is available on ${platform}`),
@@ -328,7 +310,7 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
 
     async uninstall(spec: BootSpec, mechanism?: BootMechanism) {
       const before = await buildStatus(spec, mechanism)
-      const target = pick(before, mechanism)
+      const target = pick(mechanism ?? before.mechanism)
       if (!target) {
         return {
           ok: true,
@@ -363,7 +345,7 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
      */
     async activate(spec: BootSpec, mechanism?: BootMechanism, from?: BootMechanism | null): Promise<BootActivation | null> {
       const status = await buildStatus(spec, mechanism)
-      const target = pick(status, mechanism)
+      const target = pick(mechanism ?? status.mechanism)
       if (!target)
         return null
       const start = await safeActivate(target, spec)
@@ -378,14 +360,12 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
       // The mechanism we are leaving has to stop the panel itself: its own
       // restart policy would bring the panel back the moment the CLI's `down`
       // returns, racing the entry that is about to start one.
-      const supervised = from === undefined || from === null
-        ? undefined
-        : providers.find(provider => provider.mechanism === from)
-      const stop = supervised === undefined ? [] : await safeStop(supervised, spec)
+      const supervised = pick(from)
+      const stop = supervised === undefined ? null : await safeControl(supervised, spec, 'stop')
 
       return {
         ...start,
-        stop,
+        stop: stop?.commands ?? [],
         // A mechanism whose entry cannot be removed without stopping the panel is
         // left alone here: one stale entry is better than a panel nothing starts.
         retire: usable.flatMap(([, retirement]) => retirement.commands),
@@ -404,7 +384,7 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
      */
     async control(spec: BootSpec, action: 'start' | 'stop', mechanism?: BootMechanism | null): Promise<BootControlResult | null> {
       const status = await buildStatus(spec, mechanism ?? undefined)
-      const provider = status.mechanism === null ? undefined : pickOf(status.mechanism)
+      const provider = pick(status.mechanism)
       if (provider === undefined)
         return null
       const control = await safeControl(provider, spec, action)

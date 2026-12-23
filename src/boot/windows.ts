@@ -10,13 +10,9 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import type { BootCandidate, BootState } from '../shared/contracts.js'
+import type { BootCandidate } from '../shared/contracts.js'
 import type { BootActionResult, BootControl, BootProvider, BootProviderContext, BootProviderStatus, BootRetirement, BootSpec, BootStart } from './types.js'
 import {
-  assertAbsolute,
-  assertArg,
-  assertEnvKey,
-  assertLabel,
   assertMarker,
   assertRegistryValueName,
   assertUnitName,
@@ -30,7 +26,7 @@ import {
   xmlUnescape,
   vbscriptString,
 } from './escape.js'
-import { bootState, errorMessage, existsOf, failed, inspectOwned, localAppData, removeOwned, tempDir, writeOwned } from './common.js'
+import { bootState, codeOf, errorMessage, existsOf, failed, inspectOwned, localAppData, problem, removeOwned, tempDir, validateSpec, writeOwned } from './common.js'
 
 export const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 export const MARKER_KEY = 'HKCU\\Software\\home-hosted'
@@ -50,11 +46,9 @@ const RUN_VALUE_LIMIT = 260
  * child exit of 7 into an exit of 0, which would blind `RestartOnFailure`. The wrapper
  * below preserves the code (measured `Last Result: 7`).
  *
- * Returns null when this machine does not provably have one, and null is the signal every
- * caller uses to keep today's direct command: a machine whose `SystemRoot` we cannot read
- * is not a machine whose wrapper we can name, and a bare
- * `wscript.exe` would not be an absolute `spec.command` (`validate()` refuses it), so
- * guessing one there would break the install instead of improving it.
+ * Returns null when this machine does not provably have one, and every caller then keeps
+ * the direct command: a bare `wscript.exe` is not an absolute `spec.command`, so
+ * guessing one would break the install.
  */
 export function wscriptExecutable(ctx: BootProviderContext): string | null {
   const root = ctx.env.SystemRoot?.trim() || ctx.env.windir?.trim()
@@ -71,19 +65,14 @@ export function wscriptExecutable(ctx: BootProviderContext): string | null {
  * wrapper — **at logon**, not at install. So the installing process's own environment cannot
  * answer this: measured, one already-installed `.vbs` naming `C:\Users\%QA_LATE_DEFINED%\hh`
  * passed the variable through verbatim when it was undefined, and produced
- * `C:\Users\LATEVALUE\hh` from the *same file* once the variable existed. A guard that read
- * `process.env` at install time therefore re-opened the very corruption it was written for,
- * through a user-level variable set later, a service-account install, or any elevated install
- * whose environment differs from the logon one.
- *
- * It also cannot enumerate names correctly: Windows allows a space in a variable name and
- * `sh.Run` expands one (measured `%QA SPACE NAME%`), and names are case-insensitive. So the
+ * `C:\Users\LATEVALUE\hh` from the *same file* once the variable existed. Windows also allows
+ * a space in a variable name and `sh.Run` expands one (measured `%QA SPACE NAME%`). So the
  * question is asked about the **shape**, not about a particular environment: any `%NAME%` pair
  * is treated as expanding.
  *
  * `%%` really is inert — `100%%` arrives as `100%%`, and `%%USERNAME%%` becomes
  * `%Administrator%`, i.e. the inner pair expanded — which is exactly what this pattern says:
- * it needs a non-`%` run between two `%`. That is why the measured cases all classify correctly.
+ * it needs a non-`%` run between two `%`.
  */
 export function mayExpandByWscript(commandLine: string): boolean {
   return /%[^%]+%/.test(commandLine)
@@ -130,7 +119,7 @@ const WRAPPER_FAILURE = 90
  * `U+2028`, `U+2029` and `U+0085` were each measured to stay inside the comment.
  */
 export function hiddenLaunchScript(spec: BootSpec, marker = spec.marker): string {
-  validate(spec)
+  validateSpec(spec)
   assertMarker(marker)
   return [
     `' ${marker}`,
@@ -173,10 +162,8 @@ export function hiddenLaunch(ctx: BootProviderContext, spec: BootSpec): HiddenLa
   // would otherwise be validated only in the derived form — and `uninstall()` reaches
   // this path with only `assertMarker` behind it. That is the same guard
   // `windowsRunPayload` carries, applied to the value the caller actually passed.
-  validate(spec)
+  validateSpec(spec)
   const wscript = wscriptExecutable(ctx)
-  // A command line the wrapper would rewrite must not go through it: see `expandableByWscript`.
-  // See `mayExpandByWscript` for why this reads the command line's shape and not `ctx.env`.
   if (wscript === null || mayExpandByWscript(windowsCommandLine(spec.command, spec.args)))
     return { spec, scriptPath: null }
   const scriptPath = hiddenLaunchPath(ctx, spec)
@@ -186,31 +173,6 @@ export function hiddenLaunch(ctx: BootProviderContext, spec: BootSpec): HiddenLa
 /** The windowless form of a spec; the spec itself when this machine has no `wscript.exe`. */
 export function windowlessSpec(ctx: BootProviderContext, spec: BootSpec): BootSpec {
   return hiddenLaunch(ctx, spec).spec
-}
-
-function validate(spec: BootSpec): void {
-  assertUnitName(spec.unitName)
-  assertMarker(spec.marker)
-  assertLabel(spec.label)
-  assertAbsolute(spec.command, 'spec.command')
-  assertAbsolute(spec.cwd, 'spec.cwd')
-  for (const arg of spec.args)
-    assertArg(arg)
-  for (const key of Object.keys(spec.env))
-    assertEnvKey(key)
-}
-
-function codeOf(result: { code: number | null, error?: string | null }): number | null {
-  return result.error ? null : result.code
-}
-
-function problem(run: { code: number | null, error?: string | null, stdout: string, stderr: string }, command: string): string | null {
-  const code = codeOf(run)
-  if (code === 0)
-    return null
-  if (code === null)
-    return run.error ? `${command}: ${run.error}` : `${command}: no exit code`
-  return `${command} exited ${code}: ${(run.stderr || run.stdout).trim() || '(no output)'}`
 }
 
 interface RegValue {
@@ -239,16 +201,9 @@ export interface WindowsRunPayload {
 }
 
 export function windowsRunPayload(ctx: BootProviderContext, spec: BootSpec): WindowsRunPayload {
-  // Every other artifact builder validates its own spec (`systemdUserUnit`,
-  // `systemdSystemUnit`, `launchdPlist`, `xdgDesktopEntry`), and this one interpolates
-  // `spec.marker` into a `rem` line and `spec.unitName` into a path of the generated `.cmd`.
-  //
-  // The guard is load-bearing, not merely defensive: `install()` validates before calling, but
-  // **`uninstall()` does not** — it calls only `assertMarker`, then reaches here twice (once to
-  // inspect the owned wrapper, once to remove it). Without this, `unitName` would reach
-  // `path.join(..., `${spec.unitName}.cmd`)` unchecked, and a value like `../evil` would escape
-  // the directory. An earlier version of this comment claimed every caller validates; two do not.
-  validate(spec)
+  // Load-bearing: `uninstall()` reaches here having checked only the marker, and an unchecked
+  // `unitName` like `../evil` would escape the wrapper's directory.
+  validateSpec(spec)
   const direct = windowsCommandLine(spec.command, spec.args)
   if (direct.length <= RUN_VALUE_LIMIT)
     return { data: direct, wrapperPath: null, wrapperContent: null }
@@ -286,7 +241,7 @@ function foreignArtifact(files: readonly string[], marker: string): string | nul
   return null
 }
 
-function createWindowsRunProviderImpl(ctx: BootProviderContext): BootProvider {
+export function createWindowsRunProvider(ctx: BootProviderContext): BootProvider {
   const mechanism = 'windows-run' as const
   const nameOf = (spec: BootSpec): string => assertRegistryValueName(assertUnitName(spec.unitName))
 
@@ -323,25 +278,15 @@ function createWindowsRunProviderImpl(ctx: BootProviderContext): BootProvider {
         // nothing — reporting `enabled-running` there would hide exactly the failure a
         // person needs to see. Only checked when this machine's launch *is* the wrapper.
         const launch = hiddenLaunch(ctx, spec)
-        if (launch.scriptPath !== null && !existsOf(ctx, launch.scriptPath)) {
-          const state: BootState = bootState(true, true, true)
-          return { state, unitPath: RUN_KEY, detail: `${RUN_KEY}\\${name} starts at login, but its wrapper ${launch.scriptPath} is missing, so it would start nothing`, commands: [] }
-        }
-        /**
-         * The value must be the one this machine's launch wants, not merely present.
-         *
-         * A value rewritten back to the direct command (a hand edit, or an install from
-         * before the wrapper existed) still carries the marker, so every other check passes
-         * while every logon goes back to showing a console window — the regression this
-         * shape exists to prevent, and one the page could not previously report.
-         */
+        if (launch.scriptPath !== null && !existsOf(ctx, launch.scriptPath))
+          return { state: bootState(true, true, true), unitPath: RUN_KEY, detail: `${RUN_KEY}\\${name} starts at login, but its wrapper ${launch.scriptPath} is missing, so it would start nothing`, commands: [] }
+        // The value must be the one this machine's launch wants, not merely present: one
+        // rewritten back to the direct command still carries the marker, while every logon
+        // shows a console window.
         const wanted = windowsRunPayload(ctx, launch.spec)
-        if (value.data !== null && value.data !== wanted.data) {
-          const state: BootState = bootState(true, true, true)
-          return { state, unitPath: RUN_KEY, detail: `${RUN_KEY}\\${name} does not name this machine's launch (expected ${wanted.data}), so a reinstall is needed`, commands: [] }
-        }
-        const state: BootState = bootState(true, true, false)
-        return { state, unitPath: RUN_KEY, detail: `${RUN_KEY}\\${name} starts at login (not at boot)`, commands: [] }
+        if (value.data !== null && value.data !== wanted.data)
+          return { state: bootState(true, true, true), unitPath: RUN_KEY, detail: `${RUN_KEY}\\${name} does not name this machine's launch (expected ${wanted.data}), so a reinstall is needed`, commands: [] }
+        return { state: bootState(true, true, false), unitPath: RUN_KEY, detail: `${RUN_KEY}\\${name} starts at login (not at boot)`, commands: [] }
       }
       catch (error) {
         return { state: 'not-installed', unitPath: RUN_KEY, detail: errorMessage(error), commands: [] }
@@ -350,7 +295,7 @@ function createWindowsRunProviderImpl(ctx: BootProviderContext): BootProvider {
 
     async install(spec: BootSpec): Promise<BootActionResult> {
       try {
-        validate(spec)
+        validateSpec(spec)
         const name = nameOf(spec)
         const marker = assertMarker(spec.marker)
         const launch = hiddenLaunch(ctx, spec)
@@ -450,14 +395,8 @@ function createWindowsRunProviderImpl(ctx: BootProviderContext): BootProvider {
             return failed(`${RUN_KEY}\\${name} is not marked as ours; refusing to delete a foreign Run value`)
         }
 
-        /**
-         * Prove every file this removal touches is ours BEFORE mutating the registry.
-         *
-         * The other order deleted the `Run` value first and only then refused a foreign wrapper,
-         * leaving the entry gone while reporting failure — and the retry could never succeed,
-         * because `status()` reads a missing value as `not-installed`. A refusal has to leave the
-         * machine exactly as it was.
-         */
+        // Prove every file this removal touches is ours BEFORE mutating the registry: a
+        // refusal has to leave the machine exactly as it was.
         const foreign = foreignArtifact([artifacts.script, artifacts.wrapper], marker)
         if (foreign !== null)
           return failed(foreign)
@@ -545,24 +484,22 @@ function createWindowsRunProviderImpl(ctx: BootProviderContext): BootProvider {
 // Scheduled task
 // ---------------------------------------------------------------------------
 
-export function scheduledTaskXml(spec: BootSpec): string {
-  validate(spec)
+/** The task document both mechanisms register; only the trigger and the principal differ. */
+function taskXml(spec: BootSpec, trigger: string[], principal: string[]): string {
+  validateSpec(spec)
   const args = spec.args.map(windowsArg).join(' ')
-  return `${[
+  return [
     '<?xml version="1.0" encoding="UTF-16"?>',
     '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
     '<RegistrationInfo>',
     `<Description>${xmlEscape(spec.marker)}</Description>`,
     '</RegistrationInfo>',
     '<Triggers>',
-    '<LogonTrigger>',
-    '<Enabled>true</Enabled>',
-    '</LogonTrigger>',
+    ...trigger,
     '</Triggers>',
     '<Principals>',
     '<Principal id="Author">',
-    '<LogonType>InteractiveToken</LogonType>',
-    '<RunLevel>LeastPrivilege</RunLevel>',
+    ...principal,
     '</Principal>',
     '</Principals>',
     '<Settings>',
@@ -585,7 +522,15 @@ export function scheduledTaskXml(spec: BootSpec): string {
     '</Actions>',
     '</Task>',
     '',
-  ].join('\r\n')}`
+  ].join('\r\n')
+}
+
+export function scheduledTaskXml(spec: BootSpec): string {
+  return taskXml(
+    spec,
+    ['<LogonTrigger>', '<Enabled>true</Enabled>', '</LogonTrigger>'],
+    ['<LogonType>InteractiveToken</LogonType>', '<RunLevel>LeastPrivilege</RunLevel>'],
+  )
 }
 
 /**
@@ -613,54 +558,18 @@ export function bootTaskNameOf(unitName: string): string {
  * recommended automatically.
  */
 export function bootTaskXml(spec: BootSpec): string {
-  validate(spec)
-  const args = spec.args.map(windowsArg).join(' ')
-  return `${[
-    '<?xml version="1.0" encoding="UTF-16"?>',
-    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-    '<RegistrationInfo>',
-    `<Description>${xmlEscape(spec.marker)}</Description>`,
-    '</RegistrationInfo>',
-    '<Triggers>',
+  return taskXml(
+    spec,
     // `Delay` gives the network stack and disks a moment, matching the systemd
     // unit's `After=network-online.target` intent.
-    '<BootTrigger>',
-    '<Enabled>true</Enabled>',
-    '<Delay>PT15S</Delay>',
-    '</BootTrigger>',
-    '</Triggers>',
-    '<Principals>',
-    '<Principal id="Author">',
-    '<UserId>S-1-5-18</UserId>',
-    '<RunLevel>HighestAvailable</RunLevel>',
-    '</Principal>',
-    '</Principals>',
-    '<Settings>',
-    '<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
-    '<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
-    '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
-    '<StartWhenAvailable>true</StartWhenAvailable>',
-    '<RestartOnFailure>',
-    '<Interval>PT1M</Interval>',
-    '<Count>3</Count>',
-    '</RestartOnFailure>',
-    '<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>',
-    '</Settings>',
-    '<Actions Context="Author">',
-    '<Exec>',
-    `<Command>${xmlEscape(spec.command)}</Command>`,
-    `<Arguments>${xmlEscape(args)}</Arguments>`,
-    `<WorkingDirectory>${xmlEscape(spec.cwd)}</WorkingDirectory>`,
-    '</Exec>',
-    '</Actions>',
-    '</Task>',
-    '',
-  ].join('\r\n')}`
+    ['<BootTrigger>', '<Enabled>true</Enabled>', '<Delay>PT15S</Delay>', '</BootTrigger>'],
+    ['<UserId>S-1-5-18</UserId>', '<RunLevel>HighestAvailable</RunLevel>'],
+  )
 }
 
 /** The cmdlet form of {@link bootTaskXml}; `-AtStartup` with a SYSTEM principal. */
 export function registerBootTaskScript(spec: BootSpec): string {
-  validate(spec)
+  validateSpec(spec)
   const name = bootTaskNameOf(spec.unitName)
   const args = spec.args.map(windowsArg).join(' ')
   return [
@@ -673,7 +582,7 @@ export function registerBootTaskScript(spec: BootSpec): string {
 }
 
 export function registerTaskScript(spec: BootSpec): string {
-  validate(spec)
+  validateSpec(spec)
   const args = spec.args.map(windowsArg).join(' ')
   return [
     `$action = New-ScheduledTaskAction -Execute ${powershellLiteral(spec.command)} -Argument ${powershellLiteral(args)} -WorkingDirectory ${powershellLiteral(spec.cwd)}`,
@@ -703,8 +612,7 @@ interface TaskInfo {
  * What differs between the two scheduled-task mechanisms.
  *
  * Everything else — the ownership marker, the elevation probe, the drift check
- * and the unregister path — is identical, so it lives in one implementation. A
- * copy would be the bug: two guards that look alike and only one of them runs.
+ * and the unregister path — is one shared implementation.
  */
 interface TaskFlavour {
   mechanism: 'windows-task' | 'windows-boot'
@@ -735,8 +643,6 @@ const LOGON_TASK: TaskFlavour = {
   nameOf: spec => assertUnitName(spec.unitName),
   xml: scheduledTaskXml,
   script: registerTaskScript,
-  // Measured `visible=True` for a task that starts node.exe at logon; a wrapper is
-  // the only shape that removes the console rather than hiding it.
   hideWindow: true,
   describe: 'runs at logon, not at boot',
   bootCapable: false,
@@ -751,8 +657,6 @@ const BOOT_TASK: TaskFlavour = {
   nameOf: spec => bootTaskNameOf(spec.unitName),
   xml: bootTaskXml,
   script: registerBootTaskScript,
-  // No wrapper: session 0 has no interactive desktop, so a SYSTEM task that starts
-  // node.exe directly already measured `visible=False`. See `TaskFlavour.hideWindow`.
   hideWindow: false,
   describe: 'runs at boot as SYSTEM, before any login, in session 0',
   bootCapable: true,
@@ -781,10 +685,7 @@ function createTaskProvider(ctx: BootProviderContext, flavour: TaskFlavour): Boo
    *
    * `entryOf()` answers "what should the entry run now", and that is `null` exactly when
    * `wscript.exe` cannot be resolved — VBScript is a removable Windows capability. Removal must
-   * not depend on that answer: with it, `uninstall()` reported success while leaving the `.vbs`
-   * behind, `status()` kept saying `enabled-running`, and a later re-install converged the task
-   * back to `node.exe`, silently bringing the console window back. The file is derived from the
-   * state root and unit name, so it can be named and removed regardless.
+   * not depend on that answer, or an uninstall would report success and leave the `.vbs` behind.
    */
   const artifactOf = (spec: BootSpec): string | null => flavour.hideWindow ? hiddenLaunchPath(ctx, spec) : null
 
@@ -818,8 +719,7 @@ function createTaskProvider(ctx: BootProviderContext, flavour: TaskFlavour): Boo
   const syncArtifact = (spec: BootSpec, entry: HiddenLaunch): { changed: boolean, refusal: string | null } => {
     if (entry.scriptPath === null)
       return { changed: false, refusal: null }
-    const write = writeOwned(entry.scriptPath, assertMarker(spec.marker), hiddenLaunchScript(spec, spec.marker), 0o644)
-    return { changed: write.changed, refusal: write.refusal }
+    return writeOwned(entry.scriptPath, assertMarker(spec.marker), hiddenLaunchScript(spec), 0o644)
   }
 
   const hasRegisterCmdlet = async (): Promise<boolean> => {
@@ -859,37 +759,16 @@ function createTaskProvider(ctx: BootProviderContext, flavour: TaskFlavour): Boo
           return { state: 'not-installed', unitPath: null, detail: `no scheduled task named ${name}`, commands: [] }
         if (!info.marked)
           return { state: 'not-installed', unitPath: null, detail: `task ${name} exists but does not carry this plugin's marker; refusing to treat it as this plugin's entry`, commands: [] }
-        /**
-         * A missing wrapper is only a defect when this launch *wants* one.
-         *
-         * `artifactOf()` answers "which file could this plugin own", deliberately independent
-         * of the machine's capabilities so cleanup can find it. That is the wrong question
-         * here: the fallback branch (no `wscript.exe`, or a command line a wrapper would
-         * rewrite) installs no `.vbs` at all, so demanding one reported every such install as
-         * `enabled-failing` the moment it was made — with a reinstall hint that could never
-         * succeed, because the branch that writes the file is the one being avoided.
-         * `windows-run` already asks the launch; this is the same asymmetry, task side.
-         */
+        // A missing wrapper is only a defect when this launch *wants* one, so this asks
+        // `entryOf()`, never `artifactOf()`: the fallback branch installs no `.vbs` at all.
         const launch = entryOf(spec)
-        if (launch.scriptPath !== null && !existsOf(ctx, launch.scriptPath)) {
-          const state: BootState = bootState(true, true, true)
-          return { state, unitPath: null, detail: `scheduled task ${name} is registered, but its wrapper ${launch.scriptPath} is missing, so it would start nothing (${flavour.describe})`, commands: [] }
-        }
-        /**
-         * The registered action must be the one this machine wants, not merely present.
-         *
-         * `inspect()` already computed `matches`, but only `install()` read it, so an action
-         * reverted to a direct `node.exe` — a hand edit, or an entry written before the
-         * wrapper existed — reported `enabled-running` while every logon showed a console
-         * window again: the regression the wrapper exists to prevent, on the mechanism it was
-         * written for. `install()` converges it, so the remedy the detail names is real.
-         */
-        if (!info.matches) {
-          const state: BootState = bootState(true, true, true)
-          return { state, unitPath: null, detail: `scheduled task ${name} does not name this machine's launch, so a reinstall is needed (${flavour.describe})`, commands: [] }
-        }
-        const state: BootState = bootState(true, true, false)
-        return { state, unitPath: null, detail: `scheduled task ${name} is registered (${flavour.describe})`, commands: [] }
+        if (launch.scriptPath !== null && !existsOf(ctx, launch.scriptPath))
+          return { state: bootState(true, true, true), unitPath: null, detail: `scheduled task ${name} is registered, but its wrapper ${launch.scriptPath} is missing, so it would start nothing (${flavour.describe})`, commands: [] }
+        // The registered action must be the one this machine wants, not merely present: a
+        // direct `node.exe` shows a console window at every logon.
+        if (!info.matches)
+          return { state: bootState(true, true, true), unitPath: null, detail: `scheduled task ${name} does not name this machine's launch, so a reinstall is needed (${flavour.describe})`, commands: [] }
+        return { state: bootState(true, true, false), unitPath: null, detail: `scheduled task ${name} is registered (${flavour.describe})`, commands: [] }
       }
       catch (error) {
         return { state: 'not-installed', unitPath: null, detail: errorMessage(error), commands: [] }
@@ -898,9 +777,8 @@ function createTaskProvider(ctx: BootProviderContext, flavour: TaskFlavour): Boo
 
     async install(spec: BootSpec): Promise<BootActionResult> {
       try {
-        validate(spec)
+        validateSpec(spec)
         const name = nameOf(spec)
-        const marker = assertMarker(spec.marker)
         const info = await inspect(spec)
         if (info.exists && !info.marked)
           return failed(`scheduled task ${name} already exists and was not written by this plugin; refusing to overwrite it`)
@@ -970,15 +848,9 @@ function createTaskProvider(ctx: BootProviderContext, flavour: TaskFlavour): Boo
         const name = nameOf(spec)
         const marker = assertMarker(spec.marker)
         const info = await inspect(spec)
-        // The artifact a task may own, derived from the state root — never from whether
-        // `wscript.exe` still resolves, or an uninstall would leave it behind while
-        // reporting success. See `artifactOf`.
+        // The artifact, not the current launch: see `artifactOf`. Proved ours before the
+        // task is unregistered, because a refusal must leave the machine as it was.
         const scriptPath = artifactOf(spec)
-        /**
-         * Proved before the task is unregistered, exactly as `windows-run.uninstall` does:
-         * a refusal must leave the machine as it was, and a foreign `.vbs` at our path
-         * would otherwise be reported *after* the entry was already gone.
-         */
         if (scriptPath !== null) {
           const own = inspectOwned(scriptPath, marker)
           if (own.exists && !own.owned)
@@ -1113,8 +985,4 @@ export function createWindowsTaskProvider(ctx: BootProviderContext): BootProvide
  */
 export function createWindowsBootProvider(ctx: BootProviderContext): BootProvider {
   return createTaskProvider(ctx, BOOT_TASK)
-}
-
-export function createWindowsRunProvider(ctx: BootProviderContext): BootProvider {
-  return createWindowsRunProviderImpl(ctx)
 }

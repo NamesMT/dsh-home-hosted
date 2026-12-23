@@ -154,15 +154,7 @@ export interface PasswdEntry {
   home: string
 }
 
-/**
- * The account a boot entry should run as — deliberately not `$USER`.
- *
- * `sudo` and `pkexec` rewrite `USER`/`LOGNAME` to the *target* account, and a
- * panel started from a root shell or a root unit sees `USER=root`. A unit written
- * from that is a unit that runs the panel as root. `uid` is what the elevating
- * tool left behind (`SUDO_UID`/`PKEXEC_UID`) or this process's own euid, and the
- * name/home come from the user database rather than from the environment.
- */
+/** The account a boot entry should run as — deliberately not `$USER`; see `accountOf`. */
 export interface BootAccount {
   name: string
   uid: number | null
@@ -173,9 +165,7 @@ export interface BootAccount {
    * Whether the user database actually places this name.
    *
    * An unverified name is not necessarily wrong — an LDAP login has no
-   * `/etc/passwd` row — but systemd cannot resolve it either, and `User=<name it
-   * cannot resolve>` makes the unit refuse to start (`status=217/USER`), so the
-   * writer warns instead of installing a crash-loop in silence.
+   * `/etc/passwd` row — but `bootUserName` refuses to write it, and says why.
    */
   verified: boolean
 }

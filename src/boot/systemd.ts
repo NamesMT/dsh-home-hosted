@@ -5,16 +5,13 @@
  * form is reported when elevation is not available.
  */
 import fs from 'node:fs'
-import type { BootCandidate, BootState } from '../shared/contracts.js'
+import type { BootCandidate } from '../shared/contracts.js'
 import type { BootActionResult, BootControl, BootProvider, BootProviderContext, BootProviderStatus, BootRetirement, BootSpec, BootStart } from './types.js'
 import {
   assertAbsolute,
-  assertUserName,
-  assertArg,
-  assertEnvKey,
-  assertLabel,
   assertMarker,
   assertUnitName,
+  assertUserName,
   shellCommand,
   systemdEnvLine,
   systemdExecWord,
@@ -26,6 +23,7 @@ import {
   accountOf,
   bootState,
   bootUserName,
+  codeOf,
   configHome,
   currentUser,
   errorMessage,
@@ -33,8 +31,10 @@ import {
   failed,
   inspectOwned,
   posixJoin,
+  problem,
   removeOwned,
   tempDir,
+  validateSpec,
   writeOwned,
 } from './common.js'
 
@@ -48,11 +48,8 @@ type Scope = 'user' | 'system'
 /**
  * Where a boot-run panel's output goes, as a command a person can run.
  *
- * The unit sets no `StandardOutput=`, so systemd's default applies and the output lands in
- * the **journal** — not the panel's own console (`<home>/.hh/.logs/home-hosted.log`, what
- * `panel_logs` reads). Naming only the unit file left someone whose entry failed with a path
- * to the plist and no way to reach the evidence, so the scope names the command. Both forms
- * were run here against this machine's own `home-hosted.service`.
+ * The unit sets no `StandardOutput=`, so the output lands in the **journal** — not the
+ * panel's own console (`<home>/.hh/.logs/home-hosted.log`).
  */
 function journalHint(unit: string, scope: Scope): string {
   return scope === 'user'
@@ -61,17 +58,11 @@ function journalHint(unit: string, scope: Scope): string {
 }
 
 function validate(spec: BootSpec): void {
-  assertUnitName(spec.unitName)
-  assertMarker(spec.marker)
-  assertLabel(spec.label)
-  assertAbsolute(spec.command, 'spec.command')
-  assertAbsolute(spec.cwd, 'spec.cwd')
+  validateSpec(spec)
   assertAbsolute(spec.logDir, 'spec.logDir')
-  for (const arg of spec.args)
-    assertArg(arg)
-  for (const key of Object.keys(spec.env))
-    assertEnvKey(key)
 }
+
+const scopeArgs = (scope: Scope): string[] => scope === 'user' ? ['--user'] : []
 
 function envLines(spec: BootSpec): string[] {
   return Object.entries(spec.env).map(([key, value]) => `Environment=${systemdEnvLine(key, value)}`)
@@ -79,20 +70,13 @@ function envLines(spec: BootSpec): string[] {
 
 const MANAGED = (spec: BootSpec): string => `# Managed by ${spec.marker}`
 
-function codeOf(result: { code: number | null, error?: string | null }): number | null {
-  return result.error ? null : result.code
-}
-
 /**
  * What a status read says about the account the installed unit runs as.
  *
- * A unit this plugin wrote that names no `User=` runs the panel as root, and one
- * that names somebody else is running a panel that is not that person's — either
- * way a server which refuses root crash-loops with no hint that the panel's own
- * user is the cause. So the account is stated where the operator is already
- * looking, and the remedy is the install button already on the page.
+ * A unit that names no `User=` runs the panel as root, and a server which refuses
+ * root then crash-loops with no hint that the panel's own user is the cause.
  */
-function accountNote(own: FileOwnership, ctx: BootProviderContext): string {
+function accountNote(own: FileOwnership): string {
   if (!own.owned || own.text === null)
     return ''
   // Only the root outcome is reachable: any other name in a unit this plugin wrote
@@ -106,7 +90,7 @@ function accountNote(own: FileOwnership, ctx: BootProviderContext): string {
 /** `Type=exec` with an explicit environment; boot capability comes from linger, not from this file. */
 export function systemdUserUnit(spec: BootSpec): string {
   validate(spec)
-  return `${[
+  return [
     MANAGED(spec),
     '[Unit]',
     `Description=${systemdText(spec.label)}`,
@@ -131,20 +115,18 @@ export function systemdUserUnit(spec: BootSpec): string {
     '[Install]',
     'WantedBy=default.target',
     '',
-  ].join('\n')}`
+  ].join('\n')
 }
 
 /**
  * The system unit. `StartLimit*` belongs in `[Unit]`, not `[Service]`.
  *
- * `User=` is written when the entry has a real account to run as, and *never* as
- * `root`: an entry with no `User=` already runs as root, so naming it changes
- * nothing except to make the silent default look deliberate. A root account is
- * therefore refused loudly (by {@link bootUserName}) and the directive omitted.
+ * `User=` is *never* written as `root`: an entry without it already runs as root, so
+ * naming it would only make the silent default look deliberate.
  */
 export function systemdSystemUnit(spec: BootSpec, user: string | null = null): string {
   validate(spec)
-  return `${[
+  return [
     MANAGED(spec),
     '[Unit]',
     `Description=${systemdText(spec.label)}`,
@@ -166,7 +148,7 @@ export function systemdSystemUnit(spec: BootSpec, user: string | null = null): s
     '[Install]',
     'WantedBy=multi-user.target',
     '',
-  ].join('\n')}`
+  ].join('\n')
 }
 
 function parseKeyValues(stdout: string): Record<string, string> {
@@ -180,8 +162,6 @@ function parseKeyValues(stdout: string): Record<string, string> {
 }
 
 interface UnitProbe {
-  unitFileState: string
-  activeState: string
   result: string
   enabled: boolean
   installed: boolean
@@ -190,10 +170,9 @@ interface UnitProbe {
 }
 
 async function readUnit(ctx: BootProviderContext, unit: string, scope: Scope): Promise<UnitProbe> {
-  const scopeArgs = scope === 'user' ? ['--user'] : []
-  const show = await ctx.run('systemctl', [...scopeArgs, 'show', '-p', 'UnitFileState', '-p', 'ActiveState', '-p', 'Result', '-p', 'NRestarts', unit])
+  const show = await ctx.run('systemctl', [...scopeArgs(scope), 'show', '-p', 'UnitFileState', '-p', 'ActiveState', '-p', 'Result', '-p', 'NRestarts', unit])
   const props = parseKeyValues(show.stdout)
-  const isEnabled = await ctx.run('systemctl', [...scopeArgs, 'is-enabled', unit])
+  const isEnabled = await ctx.run('systemctl', [...scopeArgs(scope), 'is-enabled', unit])
   const enabledCode = codeOf(isEnabled)
   const unitFileState = props.UnitFileState ?? ''
   /**
@@ -206,8 +185,6 @@ async function readUnit(ctx: BootProviderContext, unit: string, scope: Scope): P
   const installed = enabled || knownState
   const result = props.Result ?? ''
   return {
-    unitFileState,
-    activeState: props.ActiveState ?? '',
     result,
     enabled,
     installed,
@@ -229,8 +206,7 @@ async function readUnit(ctx: BootProviderContext, unit: string, scope: Scope): P
 async function mayCommand(ctx: BootProviderContext, spec: BootSpec, file: string, unit: string, scope: Scope): Promise<boolean> {
   if (inspectOwned(file, spec.marker).owned)
     return true
-  const scopeArgs = scope === 'user' ? ['--user'] : []
-  const probe = await ctx.run('systemctl', [...scopeArgs, 'show', '-p', 'FragmentPath', unit])
+  const probe = await ctx.run('systemctl', [...scopeArgs(scope), 'show', '-p', 'FragmentPath', unit])
   const loaded = parseKeyValues(probe.stdout).FragmentPath ?? ''
   if (loaded === '')
     return true
@@ -245,8 +221,7 @@ async function mayCommand(ctx: BootProviderContext, spec: BootSpec, file: string
  * servers.
  */
 async function startVerb(ctx: BootProviderContext, unit: string, scope: Scope): Promise<'start' | 'restart'> {
-  const scopeArgs = scope === 'user' ? ['--user'] : []
-  const probe = await ctx.run('systemctl', [...scopeArgs, 'show', '-p', 'ActiveState', unit])
+  const probe = await ctx.run('systemctl', [...scopeArgs(scope), 'show', '-p', 'ActiveState', unit])
   const active = parseKeyValues(probe.stdout).ActiveState ?? ''
   return ACTIVE_STATES.has(active) ? 'restart' : 'start'
 }
@@ -268,15 +243,6 @@ async function lingerEnabled(ctx: BootProviderContext): Promise<boolean> {
   if (codeOf(probe) !== 0)
     return false
   return /(^|\n)Linger=yes(\n|$)/.test(probe.stdout)
-}
-
-function problem(run: { code: number | null, error?: string | null, stdout: string, stderr: string }, command: string): string | null {
-  const code = codeOf(run)
-  if (code === 0)
-    return null
-  if (code === null)
-    return run.error ? `${command}: ${run.error}` : `${command}: no exit code`
-  return `${command} exited ${code}: ${(run.stderr || run.stdout).trim() || '(no output)'}`
 }
 
 export function createSystemdUserProvider(ctx: BootProviderContext): BootProvider {
@@ -315,7 +281,7 @@ export function createSystemdUserProvider(ctx: BootProviderContext): BootProvide
           return { state: 'not-installed', unitPath: file, detail: own.reason ?? 'foreign file', commands: [] }
         const probe = await readUnit(ctx, unit, 'user')
         const installed = own.owned || probe.installed
-        const state: BootState = bootState(installed, probe.enabled, FAILED_RESULTS.has(probe.result))
+        const state = bootState(installed, probe.enabled, FAILED_RESULTS.has(probe.result))
         const user = currentUser(ctx)
         const linger = await lingerEnabled(ctx)
         const commands: string[] = []
@@ -400,7 +366,7 @@ export function createSystemdUserProvider(ctx: BootProviderContext): BootProvide
         }
         // A unit of the same name can come from anywhere on the search path; with
         // no file of ours, disabling by name would stop somebody else's unit.
-        if (!own.owned && !own.exists && before.installed)
+        if (!own.exists && before.installed)
           return failed(`a unit named ${unit} exists but no unit file of ours is at ${file}; refusing to disable a unit this plugin did not install`)
         if (own.owned && before.reachable) {
           const disableCommand = shellCommand('systemctl', ['--user', 'disable', '--now', unit])
@@ -523,16 +489,7 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
   const mechanism = 'systemd-system' as const
   const unitOf = (spec: BootSpec): string => `${assertUnitName(spec.unitName)}.service`
   const pathOf = (spec: BootSpec): string => posixJoin('/etc', 'systemd', 'system', unitOf(spec))
-  /**
-   * The account the entry runs as — never this process's `$USER`.
-   *
-   * A system unit outlives the shell that wrote it and is restarted by root, so
-   * the only honest answer is the login that asked for root (`SUDO_UID`) or, when
-   * the panel itself is not root, the account it belongs to. A root answer is not
-   * written as `User=root`: omitting the directive *is* running as root, so
-   * naming it only disguises the default this exists to surface.
-   */
-  const contentOf = (spec: BootSpec): string => systemdSystemUnit(spec, bootUserName(ctx))
+  const elevate = (args: string[]): string[] => ctx.isRoot ? args : ['sudo', '-n', ...args]
 
   const installCommands = (staged: string, file: string, unit: string): string[] => [
     shellCommand('sudo', ['install', '-m', '0644', staged, file]),
@@ -576,7 +533,7 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
           return { state: 'not-installed', unitPath: file, detail: own.reason ?? 'foreign file', commands: [] }
         const probe = await readUnit(ctx, unit, 'system')
         const installed = own.owned || probe.installed
-        const state: BootState = bootState(installed, probe.enabled, FAILED_RESULTS.has(probe.result))
+        const state = bootState(installed, probe.enabled, FAILED_RESULTS.has(probe.result))
         const privileged = ctx.isRoot || (await ctx.sudo())
         const commands: string[] = []
         if (installed && !probe.enabled && !privileged)
@@ -584,7 +541,7 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         return {
           state,
           unitPath: file,
-          detail: `${probe.detail}${privileged ? '' : '; needs root to change'}${accountNote(own, ctx)}`
+          detail: `${probe.detail}${privileged ? '' : '; needs root to change'}${accountNote(own)}`
             + (installed ? `; ${journalHint(unit, 'system')}` : ''),
           commands,
         }
@@ -599,7 +556,7 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         validate(spec)
         const unit = unitOf(spec)
         const file = pathOf(spec)
-        const content = contentOf(spec)
+        const content = systemdSystemUnit(spec, bootUserName(ctx))
         const own = inspectOwned(file, spec.marker)
         if (own.exists && !own.owned)
           return failed(own.reason ?? 'foreign file')
@@ -688,7 +645,7 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         const prefix = ctx.isRoot ? [] : ['-n']
         // With no file of ours at the path we write, a same-named unit belongs to
         // somebody else (a vendor unit in /usr/lib/systemd/system): leave it alone.
-        if (!own.exists && !own.owned)
+        if (!own.exists)
           return failed(`no unit file of ours at ${file}; refusing to disable a unit this plugin did not install`)
         const disableCommand = shellCommand('sudo', ['systemctl', 'disable', '--now', unit])
         const disable = await ctx.run('sudo', [...prefix, 'systemctl', 'disable', '--now', unit])
@@ -696,23 +653,18 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
         if (disableCode !== 0 && disableCode !== 1 && disableCode !== 4)
           return failed(problem(disable, disableCommand) ?? 'disable failed', { needsPrivilege: !ctx.isRoot, commands: [disableCommand] })
 
-        if (own.exists) {
-          if (ctx.isRoot) {
-            const remove = removeOwned(file, spec.marker)
-            if (remove.refusal)
-              return failed(remove.refusal)
-          }
-          else {
-            // The check above ran as the invoking user, which cannot read a
-            // root-only file; re-prove ownership before the privileged delete.
-            if (!own.owned)
-              return failed(own.reason ?? 'foreign file')
-            const rmCommand = shellCommand('sudo', ['rm', '-f', file])
-            const rm = await ctx.run('sudo', ['-n', 'rm', '-f', file])
-            const rmProblem = problem(rm, rmCommand)
-            if (rmProblem)
-              return failed(rmProblem, { needsPrivilege: true, commands: [rmCommand] })
-          }
+        // Past here `own.owned` holds, so the privileged delete removes only our own file.
+        if (ctx.isRoot) {
+          const remove = removeOwned(file, spec.marker)
+          if (remove.refusal)
+            return failed(remove.refusal)
+        }
+        else {
+          const rmCommand = shellCommand('sudo', ['rm', '-f', file])
+          const rm = await ctx.run('sudo', ['-n', 'rm', '-f', file])
+          const rmProblem = problem(rm, rmCommand)
+          if (rmProblem)
+            return failed(rmProblem, { needsPrivilege: true, commands: [rmCommand] })
         }
 
         await ctx.run('sudo', [...prefix, 'systemctl', 'daemon-reload'])
@@ -722,8 +674,8 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
 
         return {
           ok: true,
-          changed: own.exists || disableCode === 0,
-          detail: own.exists ? `disabled and removed ${file}` : `${file} was already gone`,
+          changed: true,
+          detail: `disabled and removed ${file}`,
           commands: [],
           needsPrivilege: !ctx.isRoot,
         }
@@ -743,7 +695,6 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
      */
     async activate(spec: BootSpec): Promise<BootStart> {
       const unit = unitOf(spec)
-      const elevate = (args: string[]): string[] => ctx.isRoot ? args : ['sudo', '-n', ...args]
       return {
         commands: [elevate(['systemctl', 'restart', unit])],
         requires: { commands: [elevate(['systemctl', 'is-enabled', unit])], files: [pathOf(spec)] },
@@ -760,7 +711,6 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
       if (!await mayCommand(ctx, spec, pathOf(spec), unitOf(spec), 'system'))
         return null
       const unit = unitOf(spec)
-      const elevate = (args: string[]): string[] => ctx.isRoot ? args : ['sudo', '-n', ...args]
       return {
         commands: [elevate(['systemctl', 'stop', unit])],
         display: [shellCommand('sudo', ['systemctl', 'stop', unit])],
@@ -772,7 +722,6 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
       if (!await mayCommand(ctx, spec, pathOf(spec), unitOf(spec), 'system'))
         return null
       const unit = unitOf(spec)
-      const elevate = (args: string[]): string[] => ctx.isRoot ? args : ['sudo', '-n', ...args]
       const verb = await startVerb(ctx, unit, 'system')
       return {
         commands: [elevate(['systemctl', verb, unit])],
@@ -791,7 +740,6 @@ export function createSystemdSystemProvider(ctx: BootProviderContext): BootProvi
       // Same rule as the user scope: the unit name is not proof of ownership.
       if (!inspectOwned(file, spec.marker).owned)
         return { commands: [], display: [] }
-      const elevate = (args: string[]): string[] => ctx.isRoot ? args : ['sudo', '-n', ...args]
       return {
         commands: [
           elevate(['systemctl', 'disable', unit]),
