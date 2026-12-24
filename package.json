@@ -1,6 +1,6 @@
 {
   "name": "dsh-home-hosted",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "DeepSeek Harness (dsh) plugin for home-hosted: your agents create, start and repair this machine's servers, and a fresh session from any agent finds the same ones running.",
   "type": "module",
   "license": "MIT",

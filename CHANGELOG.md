@@ -1,6 +1,30 @@
 # Changelog
 
 
+## v0.14.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.13.0...v0.14.0)
+
+### 🚀 Enhancements
+
+- **accounts:** ⚠️  Let the shared agent account publish servers by default ([e12803e](https://github.com/NamesMT/dsh-home-hosted/commit/e12803e))
+
+### 🩹 Fixes
+
+- **deps:** Require home-hosted 0.26, whose shared agent account can publish servers ([a8a77e5](https://github.com/NamesMT/dsh-home-hosted/commit/a8a77e5))
+
+### ✅ Tests
+
+- Compare Windows file ids exactly ([6e24c06](https://github.com/NamesMT/dsh-home-hosted/commit/6e24c06))
+
+#### ⚠️ Breaking Changes
+
+- **accounts:** ⚠️  Let the shared agent account publish servers by default ([e12803e](https://github.com/NamesMT/dsh-home-hosted/commit/e12803e))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.13.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.12.8...v0.13.0)
