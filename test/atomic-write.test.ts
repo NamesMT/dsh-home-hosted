@@ -31,14 +31,15 @@ describe('writeFileAtomic', () => {
     const target = path.join(root, 'settings.json')
 
     writeFileAtomic(target, 'ORIGINAL\n')
-    const before = fs.statSync(target).ino
+    // `bigint`: an NTFS file id can exceed what a number holds exactly.
+    const before = fs.statSync(target, { bigint: true }).ino
     writeFileAtomic(target, 'UPDATED\n')
 
     expect(fs.readFileSync(target, 'utf8')).toBe('UPDATED\n')
     // A rename gives the path a **new** inode; opening the target and truncating would keep
     // it. This is the assertion that distinguishes the two implementations, and the reason
     // a concurrent reader never sees a half-written file.
-    expect(fs.statSync(target).ino).not.toBe(before)
+    expect(fs.statSync(target, { bigint: true }).ino).not.toBe(before)
   })
 
   it('leaves no temp file behind, on success or on a failed write', () => {
