@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.15.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.14.0...v0.15.0)
+
+### 🩹 Fixes
+
+- **deps:** Require home-hosted 0.27 ([e656f1c](https://github.com/NamesMT/dsh-home-hosted/commit/e656f1c))
+
+### 📦 Build
+
+- **deps:** Upgrade to typescript 7, vitest 5 and happy-dom 21 ([bdf152f](https://github.com/NamesMT/dsh-home-hosted/commit/bdf152f))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.14.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.13.0...v0.14.0)
