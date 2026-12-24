@@ -314,16 +314,17 @@ poll, an entry write and an agent's tool call never create or replace it. When s
 
 | State | What the button does |
 | --- | --- |
-| No shared account | Creates it with `read`, `logs`, `lifecycle` and `config` |
+| No shared account | Creates it with `read`, `logs`, `lifecycle`, `config` and `proxy` |
 | It exists, but its working secret is not on this machine | Replaces the secret; anything holding the old one stops working. Refused if the account has `admin` or is the only one that can sign in, as it may be yours |
 | It works | Uses it as it is |
 | You disabled it | Nothing; enable it under Global settings → Accounts |
 
 `config` lets this page manage entries, and **an entry can run any command**, so every agent that uses
-the account can too. To allow less, narrow it with
-`home-hosted account edit agents --scope read,logs,lifecycle`, or create it yourself before the plugin's
-first start (`home-hosted account shared --create` grants just those). The plugin never widens an existing account. Without
-`config`, it writes entries to the config file instead, and other changes are refused with the panel's reason.
+the account can too. `proxy` lets them publish a service through the panel's reverse proxy. To allow
+less, narrow it with `home-hosted account edit agents --scope read,logs,lifecycle`, or create it yourself
+before the plugin's first start (`home-hosted account shared --create --scope read,logs,lifecycle`).
+The plugin never widens an existing account; to let an older one publish services, edit it to
+`--scope read,logs,lifecycle,config,proxy`. Without `config`, the plugin writes entries to the config file instead, and other changes are refused with the panel's reason.
 [The agent's CLI tool keeps to the same limits](AGENT-TOOLS.md#what-the-shared-account-may-not-do).
 
 Upgrading from 0.12 or earlier: the plugin's own `dsh-home-hosted` account keeps working and is used

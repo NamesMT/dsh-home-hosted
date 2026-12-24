@@ -231,8 +231,9 @@ a `.cmd` shim, so it uses `onPortConflict: kill`.
 The page and `home_hosted_api` sign in as `agents`, one account shared by every agent and tool you run
 on this machine. home-hosted keeps its credential in the panel's state directory, readable only by you.
 
-The plugin creates it the first time the panel runs, so there is nothing to set up. It gets `read`, `logs`,
-`lifecycle` and `config`; `config` can run any command, so give it less if your agents should not:
+The plugin creates it the first time the panel runs, so there is nothing to set up. It gets every scope
+but `admin`, so agents can install a server and publish it. `config` can run any command and `proxy` can put a
+service on the internet, so give it less if your agents should not:
 `home-hosted account edit agents --scope read,logs,lifecycle`. Remove or disable it and it stays that way.
 `home_hosted_cli` keeps to the same limits, as a guardrail: an agent with a shell can still run the CLI.
 If it stops working, the page says so and offers **Set up shared account**.

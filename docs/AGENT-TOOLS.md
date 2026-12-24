@@ -72,7 +72,7 @@ agent with a shell can run the CLI itself.
 | `config` | every other change |
 | `admin` | `account`, `ui-*`, and `backup restore`, since an archive can replace the accounts |
 
-No command needs `proxy`. `lifecycle` and `config` include `read` and `logs`; `admin` includes everything.
+No command needs `proxy`; it is for `/api/proxy`. `lifecycle` and `config` include `read` and `logs`; `admin` includes everything.
 
 - **A workspace limit** refuses a call about another workspace, or about the default one when it names none.
   What spans every workspace is refused too: `ls --all`, `ls --port`, `usage`, `workspace ls`, the panel's own
@@ -87,7 +87,7 @@ panel's account.
 
 | The account | Agents may |
 | --- | --- |
-| There never was one | What the plugin would grant it: `read`, `logs`, `lifecycle`, `config` |
+| There never was one | What the plugin would grant it: `read`, `logs`, `lifecycle`, `config`, `proxy` |
 | Only the plugin's own from 0.12 or earlier | What that account may do |
 | You disabled or removed it, or the file cannot be read | Read, and start the panel; nothing else |
 

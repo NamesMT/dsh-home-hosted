@@ -49,7 +49,7 @@ export function fakeShared(onSecret: (secret: string) => void = () => {}): FakeS
   }
 
   return {
-    provision: (home, account = {}) => keep(home, { id: 'agents', enabled: true, scopes: ['read', 'logs', 'lifecycle', 'config'], ...account }),
+    provision: (home, account = {}) => keep(home, { id: 'agents', enabled: true, scopes: ['read', 'logs', 'lifecycle', 'config', 'proxy'], ...account }),
     run: (args) => {
       if (args[0] !== 'account' || args[1] !== 'shared')
         return null

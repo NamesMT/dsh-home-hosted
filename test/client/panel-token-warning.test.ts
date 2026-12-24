@@ -77,6 +77,7 @@ describe('panel token warning', () => {
 
   it('says what each state is, and what setting it up grants or ends', () => {
     expect(panelMarkup(status('absent', true, true))).toContain('Configuring a server can run any command')
+    expect(panelMarkup(status('absent', true, true))).toContain('publish them through the reverse proxy')
     expect(panelMarkup(status('present', true, true))).toContain('its secret is not kept on this machine')
     for (const token of ['present', 'stale'] as const)
       expect(panelMarkup(status(token, true, true))).toContain('disconnects anything that uses the old one')

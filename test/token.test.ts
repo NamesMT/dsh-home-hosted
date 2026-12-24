@@ -42,7 +42,7 @@ function cli(respond: (args: string[]) => RunResult | null) {
 const changes = (calls: string[][]): string[] => calls.flatMap(args => args.filter(arg => arg === '--create' || arg === '--rotate'))
 
 describe('setting up the shared account', () => {
-  it('creates it with the page\'s scopes, never proxy or admin, against the named root', async () => {
+  it('creates it with the page\'s scopes, never admin, against the named root', async () => {
     const { home } = dirs()
     const shared = fakeShared()
     const { exec, calls } = cli(shared.run)
@@ -51,7 +51,7 @@ describe('setting up the shared account', () => {
     expect(result.token).toBe('agents:shared-1')
     expect(calls).toEqual([
       ['account', 'shared', '--json', '--home', home],
-      ['account', 'shared', '--create', '--yes', '--scope', 'read,logs,lifecycle,config', '--json', '--home', home],
+      ['account', 'shared', '--create', '--yes', '--scope', 'read,logs,lifecycle,config,proxy', '--json', '--home', home],
     ])
     expect(result.detail).not.toContain('shared-1')
   })

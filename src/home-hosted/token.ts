@@ -26,8 +26,8 @@ export const SHARED_ACCOUNT_ID = 'agents'
 /** Accounts that belong to programs, so never the way in a locked-out person is given back. */
 export const PROGRAM_ACCOUNT_IDS: readonly string[] = [MANAGED_TOKEN_NAME, SHARED_ACCOUNT_ID]
 
-/** What the page needs: entries are `config`. Never `proxy` or `admin` — every agent gets these. */
-export const SHARED_ACCOUNT_SCOPES = ['read', 'logs', 'lifecycle', 'config'] as const
+/** What it takes to install a server and publish it, as the panel's own default. Never `admin` — every agent gets these. */
+export const SHARED_ACCOUNT_SCOPES = ['read', 'logs', 'lifecycle', 'config', 'proxy'] as const
 
 /** A stable, unguessable file name for one state root's credential. */
 export function tokenSlot(home: string): string {

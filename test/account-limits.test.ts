@@ -42,7 +42,7 @@ describe('readAccountLimits', () => {
   })
 
   it('gives the default scopes while there never was an account, and none once one was removed', () => {
-    const fallback = { known: true, scopes: ['read', 'logs', 'lifecycle', 'config'] }
+    const fallback = { known: true, scopes: ['read', 'logs', 'lifecycle', 'config', 'proxy'] }
     expect(readAccountLimits(home, stateDir)).toMatchObject(fallback)
     accounts({ id: 'default', scopes: ['admin'] })
     expect(readAccountLimits(home, stateDir)).toMatchObject(fallback)
