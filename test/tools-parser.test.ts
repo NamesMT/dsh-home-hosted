@@ -29,6 +29,8 @@ const COMMANDS: Record<string, Definitions> = {
   'restart': { port: { type: 'string', alias: 'p' }, host: string, autostart: boolean, open: boolean, foreground: boolean, printConfig: boolean, withPersistent: boolean, id, workspace },
   'import': { 'kind': id, 'file': id, workspace, 'confirm': boolean, 'dry-run': boolean, 'allow-js': boolean, 'env': string, 'id': string, 'json': boolean },
   'migrate': { dryRun: boolean, yes },
+  'snooze': { id, time: id, workspace, json: boolean },
+  'deploy-hook': { id, create: boolean, off: boolean, workspace, yes, json: boolean },
 }
 /** Commands whose next word names what they do: their flags, and the words that change nothing. */
 const GROUPS: Record<string, { definitions: Definitions, reads: string[], words: string[] }> = {
@@ -53,7 +55,7 @@ const GROUPS: Record<string, { definitions: Definitions, reads: string[], words:
     words: ['ls', 'edit', 'edit', 'edit', 'rm', 'run', 'n'],
   },
 }
-const WORDS = ['dsh', 'dsh', ' dsh', 'web', 'x', 'default', ' ', '', '-', '--', '-w', '-w', '--w', '--workspace', '--workspace=x', '--workspace=default', '--w=default', '-wx', '-wdefault', '-yw', '-w=x', '--no-workspace', '--no-w', '--dry-run', '--dry-run', '--dryRun', '--dry-run=false', '--dryRun=false', '--no-dry-run', '--no-dryRun', '--json', '--no-json', '--no-json=1', '-no-json', '--yes', '-y', '-ny', '--set', '--set=a=b', 'a=b', '--unset', '--patch', '--env', '--id', '--id=dsh', '--port', '-p', '--host', '--open', '--no-open=1', '-no-open', '--free-port', '--freePort', '--free-port=true', '--confirm', '--zz', '--lines', 'default/dsh', 'x/dsh', 'default/web', '--port=1', '--all', '--timestamps', '--search', '--since', '--stream', '--events']
+const WORDS = ['dsh', 'dsh', ' dsh', 'web', 'x', 'default', ' ', '', '-', '--', '-w', '-w', '--w', '--workspace', '--workspace=x', '--workspace=default', '--w=default', '-wx', '-wdefault', '-yw', '-w=x', '--no-workspace', '--no-w', '--dry-run', '--dry-run', '--dryRun', '--dry-run=false', '--dryRun=false', '--no-dry-run', '--no-dryRun', '--json', '--no-json', '--no-json=1', '-no-json', '--yes', '-y', '-ny', '--set', '--set=a=b', 'a=b', '--unset', '--patch', '--env', '--id', '--id=dsh', '--port', '-p', '--host', '--open', '--no-open=1', '-no-open', '--free-port', '--freePort', '--free-port=true', '--confirm', '--zz', '--lines', 'default/dsh', 'x/dsh', 'default/web', '--port=1', '--all', '--timestamps', '--search', '--since', '--stream', '--events', '--off', '--create', '2h']
 
 /** A fixed sequence, so a failure repeats. */
 function sequence(seed: number): (below: number) => number {
@@ -100,6 +102,10 @@ function gap(command: string, words: string[]): string | undefined {
     if (need.server !== undefined && need.server !== id)
       return `server ${id}, checked as ${need.server}`
   }
+  if (verdict.kind === 'read' && command === 'snooze')
+    return parsed.time === undefined || !declared(words, COMMANDS[command]!) ? undefined : 'a snooze taken for a read'
+  if (verdict.kind === 'read' && command === 'deploy-hook')
+    return parsed.off === true || parsed.create === true ? 'a write taken for a read' : undefined
   if (verdict.kind === 'read')
     return (parsed['dry-run'] ?? parsed.dryRun) === true ? undefined : 'a write taken for a read'
   const scope = typeof parsed.workspace === 'string' ? parsed.workspace.trim() : ''
@@ -111,9 +117,9 @@ function gap(command: string, words: string[]): string | undefined {
       return 'one server, taken for the whole panel'
   }
   // A release that takes `<workspace>/<id>` resolves it itself; the workspace it names wins over none.
-  if (target === 'default/dsh' && verdict.always === undefined && !['import', 'migrate', 'start'].includes(command))
+  if (target === 'default/dsh' && verdict.always === undefined && !['import', 'migrate', 'start', 'snooze', 'deploy-hook'].includes(command))
     return 'the harness by its full name, without its warning'
-  const reaches = target === 'dsh' && (scope === '' || scope === 'default') && command !== 'import' && command !== 'migrate'
+  const reaches = target === 'dsh' && (scope === '' || scope === 'default') && !['import', 'migrate', 'snooze', 'deploy-hook'].includes(command)
     && (command !== 'start' || parsed['free-port'] === true)
   return reaches && verdict.always === undefined ? 'the harness, without its warning' : undefined
 }

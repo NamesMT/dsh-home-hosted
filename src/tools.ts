@@ -75,7 +75,7 @@ interface Facts {
 }
 
 /** Flags that take the next word as their value, in any command. One the CLI does not know there is refused by it. */
-const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--search', '--stream', '--since', '--events', '--port', '-p', '--host', '--servers', '--token', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule'])
+const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--search', '--stream', '--since', '--events', '--port', '-p', '--host', '--servers', '--token', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule', '--for', '--limit', '--deploy-step', '--server', '--url', '--path', '--tls', '--email', '--http-port', '--https-port'])
 
 /** Flags that never take a value, so a flag after one is surely a flag. */
 const BOOLEAN_FLAGS = new Set(['--json', '--yes', '-y', '--all', '--timestamps'])
@@ -108,7 +108,7 @@ function pairWords(args: readonly string[]): { words: string[], workspace?: stri
 }
 
 /** Commands that name one server or job. Its id is the word after them, or after a group's subcommand. */
-const ID_COMMANDS = new Set(['start', 'stop', 'restart', 'free-port', 'deploy', 'show', 'edit', 'rm', 'logs', 'job', 'secret'])
+const ID_COMMANDS = new Set(['start', 'stop', 'restart', 'free-port', 'deploy', 'show', 'edit', 'rm', 'logs', 'job', 'secret', 'usage', 'snooze', 'deploy-hook'])
 
 /** `<id>` or `<workspace>/<id>`, which later releases take where a command reads. */
 function entryRef(word: string): { id: string, workspace?: string } | null {
@@ -119,7 +119,10 @@ function entryRef(word: string): { id: string, workspace?: string } | null {
 }
 
 /** Commands whose next word names what they do. */
-const SUBCOMMAND_GROUPS = new Set(['job', 'workspace', 'secret', 'backup', 'skills', 'account', 'service'])
+const SUBCOMMAND_GROUPS = new Set(['job', 'workspace', 'secret', 'backup', 'skills', 'account', 'service', 'history', 'proxy'])
+
+const UNDO_WARNING = 'it takes back a configuration change, which can remove or change a server or job'
+const HOOK_SECRET = 'the webhook\'s secret is shown once and this tool withholds it: ask the user to set it up on the server\'s page in the panel, or in their own terminal'
 
 const HARNESS_WARNING = (id: string): string => `"${id}" is the dsh harness running this session: stopping or restarting it ends the session`
 
@@ -211,6 +214,7 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'ls':
     case 'usage':
     case 'logs':
+    case 'doctor':
       return read
     case 'up':
       if (has('--foreground'))
@@ -237,6 +241,19 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'free-port':
     case 'deploy':
       return change('lifecycle', harness ? HARNESS_WARNING(facts.entryId) : undefined)
+    case 'snooze':
+      return named[2] === undefined ? read : change('lifecycle')
+    case 'deploy-hook':
+      if (flags.some(word => /^--?(?:no-)?create/i.test(word)))
+        return refuse(HOOK_SECRET)
+      return flags.some(word => /^--?(?:no-)?off/i.test(word)) ? change('config') : read
+    case 'history':
+      if (second === 'ls' || second === undefined)
+        return read
+      // There it is held to the account's scopes, and looked up first.
+      return refuse('undo a change with home_hosted_api: POST /api/config-history/<id>/undo with its workspace, or POST /api/settings/history/<id>/undo for a panel-wide one')
+    case 'proxy':
+      return second === 'ls' || second === 'status' || second === undefined ? read : change('maintenance')
     case 'job':
       if (second === 'ls' || second === 'runs' || second === 'log' || (second === 'edit' && dryRun))
         return read
@@ -328,10 +345,12 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
     case 'ls':
       return flags.some(word => /^--(?:all|port)(?:=|$)/.test(word)) ? { scope: 'read', reads, spans: true } : { scope: 'read', reads, workspace }
     case 'usage':
+      return target === null ? { scope: 'read', reads, spans: true } : { scope: 'read', reads, workspace }
+    case 'doctor':
       return { scope: 'read', reads, spans: true }
     case 'logs':
       // With no id it is the panel's own console, which names every workspace's servers.
-      return target === null ? { scope: 'logs', reads, spans: true } : { scope: 'logs', reads, workspace }
+      return target === null || flags.some(word => /^--all(?:=|$)/.test(word)) ? { scope: 'logs', reads, spans: true } : { scope: 'logs', reads, workspace }
     case 'show':
       return { scope: 'read', reads, workspace }
     case 'up':
@@ -345,6 +364,16 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
       return target === null ? { scope: 'lifecycle', reads, spans: true } : { scope: 'lifecycle', reads, workspace, server: target.id }
     case 'free-port':
       return { scope: 'lifecycle', reads, workspace }
+    case 'snooze':
+      return reads ? { scope: 'read', reads, workspace } : { scope: 'lifecycle', reads, workspace, ...(target === null ? {} : { server: target.id }) }
+    case 'deploy-hook':
+      return { scope: change, reads, workspace }
+    case 'history':
+      // Its values are what the config held before.
+      return flags.some(word => /^--panel(?:=|$)/.test(word)) ? { scope: 'config', reads, spans: true } : { scope: 'config', reads, workspace }
+    case 'proxy':
+      // A route can lead to any workspace's server, or out of the panel.
+      return { scope: reads ? 'read' : 'proxy', reads, spans: true }
     case 'job':
       return { scope: second === 'log' ? 'logs' : second === 'run' || second === 'stop' ? 'lifecycle' : change, reads, workspace }
     case 'add':
@@ -379,13 +408,14 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
 /** Routes that answer a stream or a file, which this tool cannot return. */
 const NOT_JSON = [/^\/api\/events$/, /^\/api\/servers\/[^/]+\/stream$/, /^\/api\/metrics$/, /\/download$/]
 const LIFECYCLE_API = [
-  /^\/api\/servers\/[^/]+\/(?:start|stop|restart|free-port|deploy|clear-logs)$/,
+  /^\/api\/servers\/[^/]+\/(?:start|stop|restart|free-port|deploy|clear-logs|snooze)$/,
   /^\/api\/servers\/(?:start-all|stop-all)$/,
   /^\/api\/servers\/orphans\/[^/]+\/stop$/,
   /^\/api\/jobs\/[^/]+\/(?:run|stop)$/,
   /^\/api\/logs\/[^/]+$/,
 ]
-const CONFIG_API = [/^\/api\/servers(?:\/|$)/, /^\/api\/jobs(?:\/|$)/, /^\/api\/workspaces(?:\/|$)/, /^\/api\/settings\/workspace$/, /^\/api\/ddns(?:\/|$)/, /^\/api\/notifications(?:\/|$)/]
+const UNDO_API = /^\/api\/(config-history|settings\/history)\/([^/]+)\/undo\/?$/
+const CONFIG_API = [/^\/api\/config-history(?:\/|$)/, /^\/api\/servers(?:\/|$)/, /^\/api\/jobs(?:\/|$)/, /^\/api\/workspaces(?:\/|$)/, /^\/api\/settings\/workspace$/, /^\/api\/ddns(?:\/|$)/, /^\/api\/notifications(?:\/|$)/]
 
 /** Classify an API call. Pure: the tests drive it directly. */
 export function planApi(method: string, apiPath: string, facts: Facts): Verdict {
@@ -414,6 +444,8 @@ export function planApi(method: string, apiPath: string, facts: Facts): Verdict 
   const harness = harnessPath.test(pathname) && (workspace === null || workspace === '' || workspace === 'default')
   if (harness && verb === 'DELETE')
     return { kind: 'refuse', reason: `"${facts.entryId}" is the dsh harness running this session; it is not removed from here` }
+  if (verb === 'PUT' && /^\/api\/servers\/[^/]+\/deploy-hook\/?$/.test(pathname))
+    return { kind: 'refuse', reason: HOOK_SECRET }
   const always = harness ? HARNESS_WARNING(facts.entryId)
     : verb === 'DELETE' && /^\/api\/(servers|jobs|workspaces)\/[^/]+\/?$/.test(pathname)
       ? 'it removes a server, job or workspace'
@@ -421,16 +453,16 @@ export function planApi(method: string, apiPath: string, facts: Facts): Verdict 
         ? 'a restore overwrites the panel state'
         : pathname === '/api/servers/stop-all' && (workspace === null || workspace === '' || workspace === 'default')
           ? HARNESS_WARNING(facts.entryId)
-          : undefined
-  const kind: ApprovalClass = LIFECYCLE_API.some(pattern => pattern.test(pathname)) && verb === (pathname.startsWith('/api/logs/') ? 'DELETE' : 'POST')
+          : UNDO_API.test(pathname) ? UNDO_WARNING : undefined
+  const kind: ApprovalClass = LIFECYCLE_API.some(pattern => pattern.test(pathname)) && (verb === (pathname.startsWith('/api/logs/') ? 'DELETE' : 'POST') || pathname.endsWith('/snooze'))
     ? 'lifecycle'
     : CONFIG_API.some(pattern => pattern.test(pathname)) ? 'config' : 'maintenance'
   return always === undefined ? { kind } : { kind, always }
 }
 
-/** Panel secrets an agent never needs to see: account secrets and tokens. */
+/** Panel secrets an agent never needs to see: account secrets, tokens and webhook secrets. */
 export function redactSecrets(text: string): string {
-  return text.replace(/\bhh_[\w-]{12,}/g, 'hh_…(withheld)')
+  return text.replace(/\b(hhk?_)[\w-]{12,}/g, '$1…(withheld)')
 }
 
 const MAX_OUTPUT = 12_000
@@ -592,10 +624,35 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
   }
 }
 
+/** What an undo would touch, read first: its id says nothing, and taking back "added dsh" removes the harness. */
+async function checkedUndo(service: HomeHostedService, verdict: Verdict, apiPath: string): Promise<Verdict> {
+  const url = new URL(apiPath, 'http://panel')
+  const undo = UNDO_API.exec(decodeURIComponent(url.pathname))
+  if (undo === null || verdict.kind === 'read' || verdict.kind === 'refuse')
+    return verdict
+  const answer = await service.apiRequest('GET', `/api/${undo[1]}${url.search}`)
+  const records = isRecord(answer) && Array.isArray(answer.changes) ? answer.changes.filter(isRecord) : []
+  const record = records.find(entry => entry.id === undo[2])
+  if (record === undefined || !Array.isArray(record.changes))
+    return { kind: 'refuse', reason: `no change "${undo[2]}" in this history` }
+  const changes = record.changes.filter(isRecord)
+  const workspace = url.searchParams.get('workspace') ?? ''
+  const entryId = service.harnessEntryId()
+  if (undo[1] === 'config-history' && (workspace === '' || workspace === 'default') && changes.some(change => change.path === `servers.${entryId}` && !('before' in change)))
+    return { kind: 'refuse', reason: `"${entryId}" is the dsh harness running this session; it is not removed from here` }
+  return { ...verdict, always: `${UNDO_WARNING}: ${changes.map(change => String(change.path)).join(', ').slice(0, 300)}` }
+}
+
 async function runApiTool(ctx: Context, exec: unknown, service: HomeHostedService, settings: SettingsStore, input: Record<string, unknown>): Promise<string> {
   const method = typeof input.method === 'string' ? input.method.toUpperCase() : ''
   const apiPath = typeof input.path === 'string' ? input.path.trim() : ''
-  const verdict = planApi(method, apiPath, { home: service.panelHome(), entryId: service.harnessEntryId() })
+  let verdict = planApi(method, apiPath, { home: service.panelHome(), entryId: service.harnessEntryId() })
+  try {
+    verdict = await checkedUndo(service, verdict, apiPath)
+  }
+  catch (error) {
+    return `failed: ${redactSecrets(errorMessage(error))}`
+  }
   if (verdict.kind === 'refuse')
     return `refused: ${verdict.reason}`
   const denied = await permission(ctx, exec, settings, toolNameFor('api'), verdict, `${method} ${apiPath}`)

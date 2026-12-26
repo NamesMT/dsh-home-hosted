@@ -49,13 +49,25 @@ export type AccountLimits =
 const texts = (value: unknown): string[] | null =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0) : null
 
+/**
+ * What a grant for a while adds. `admin` for a while never reaches what outlives the grant (accounts, a UI),
+ * which is all the CLI asks `admin` for, so here it counts as the rest.
+ */
+function temporaryScopes(value: unknown): string[] {
+  if (!isRecord(value) || typeof value.until !== 'number' || value.until <= Date.now())
+    return []
+  const added = texts(value.scopes) ?? []
+  return added.includes('admin') ? ['read', 'logs', 'lifecycle', 'config', 'proxy'] : added
+}
+
 /** The panel's own reading of a record: no scopes means `read`, no workspaces means every one. */
 function limitsOf(record: Record<string, unknown>, who: string): AccountLimits {
   if (record.enabled === false)
     return { known: false, why: `the user disabled ${who}` }
-  const scopes = texts(record.scopes) ?? []
+  const own = texts(record.scopes) ?? []
+  const scopes = [...new Set([...(own.length === 0 ? ['read'] : own), ...temporaryScopes(record.temporary)])]
   const workspaces = texts(record.workspaces) ?? []
-  return { known: true, who, scopes: scopes.length === 0 ? ['read'] : scopes, workspaces: workspaces.length === 0 ? null : workspaces, servers: texts(record.servers) }
+  return { known: true, who, scopes, workspaces: workspaces.length === 0 ? null : workspaces, servers: texts(record.servers) }
 }
 
 /** The account limits of one state root. `slot` names the credential an earlier release kept for another panel. */

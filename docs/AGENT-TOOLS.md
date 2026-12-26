@@ -21,10 +21,10 @@ Each call is classified before it runs:
 
 | | CLI | API |
 | --- | --- | --- |
-| **read** — never asks | `status`, `ls` (`--all` and `--port` too), `show`, `usage`, `logs`, `job ls/runs/log`, `workspace ls`, `secret ls`, `backup list`, `skills status`, `--help`, a `--dry-run` (after the command's own words or `--json`) | every JSON `GET` |
-| **lifecycle** | `start`, `stop`, `restart <id>`, `free-port`, `deploy`, `job run/stop`, `up`, `down`, `restart` | `POST …/start\|stop\|restart\|free-port\|deploy\|clear-logs`, `POST /api/jobs/<id>/run\|stop` |
-| **config** | `add`, `edit`, `rm`, `import`, `migrate`, `secret set/unset`, `job add/edit/rm/enable/disable`, `workspace add/rename/rm` | writes under `/api/servers`, `/api/jobs`, `/api/workspaces`, DDNS, notifications |
-| **maintenance** | `backup`, `skills`, `account` (a bare `account shared` is a read), `ui-*`, `setup-temp` | everything else (settings, auth, backups, proxy, TLS) |
+| **read** — never asks | `status`, `ls` (`--all` and `--port` too), `show`, `usage`, `logs`, `doctor`, `history ls`, `proxy ls/status`, a bare `snooze <id>` or `deploy-hook <id>`, `job ls/runs/log`, `workspace ls`, `secret ls`, `backup list`, `skills status`, `--help`, a `--dry-run` (after the command's own words or `--json`) | every JSON `GET` |
+| **lifecycle** | `start`, `stop`, `restart <id>`, `free-port`, `deploy`, `snooze`, `job run/stop`, `up`, `down`, `restart` | `POST …/start\|stop\|restart\|free-port\|deploy\|clear-logs`, `…/snooze`, `POST /api/jobs/<id>/run\|stop` |
+| **config** | `add`, `edit`, `rm`, `import`, `migrate`, `secret set/unset`, `job add/edit/rm/enable/disable`, `workspace add/rename/rm`, `deploy-hook --off` | writes under `/api/config-history`, `/api/servers`, `/api/jobs`, `/api/workspaces`, DDNS, notifications |
+| **maintenance** | `proxy`, `backup`, `skills`, `account` (a bare `account shared` is a read), `ui-*`, `setup-temp` | everything else (settings, auth, backups, proxy, TLS) |
 
 A change asks the approval service unless its class is in `agentTools.autoApprove` — or the session
 is already `danger-full-access`, which granted exactly what the prompt would ask (asking anyway fails
@@ -38,6 +38,8 @@ These ask even when their class is auto-approved, because ticking a class does n
 - `edit` of the harness entry: the change applies when it restarts, which ends the session;
 - `rm`, `job rm` and `workspace rm`: each removes something, and `workspace rm` deletes its config,
   secrets and logs;
+- both undo routes: undoing an added server or job removes it. The prompt names what the undo touches, and one that
+  would remove the harness entry is refused;
 - `down` and a bare `restart`: the whole panel and everything it supervises;
 - a CLI call whose `--home` names **another panel**.
 
@@ -52,7 +54,8 @@ replaces or prints the shared credential, even under Full access), an `account` 
 workspace written any way but one `--workspace <id>` or `-w <id>`, joined short flags (`-yw`) and
 `--no-…=…`, which the CLI reads another way, a flag whose value is `--` or `--no-…`, a `--home` after `--`, removing the harness entry (`rm` or the API), `--follow` and
 `up --foreground` (they never return), `mcp`, `init`, `service install/uninstall` (the boot entry is
-this plugin's), `secret set` without `--stdin`, a stream or file route, anything outside `/api/`.
+this plugin's), `secret set` without `--stdin`, making a push webhook (its secret is shown once, and the tool withholds it),
+`history undo` (the API route does it, within the account's scopes), a stream or file route, anything outside `/api/`.
 
 `up`, `down` and a bare `restart` go through whoever supervises the panel (the boot entry, else the
 CLI), exactly as the page's Start and Stop do.
@@ -66,19 +69,20 @@ agent with a shell can run the CLI itself.
 
 | Scope | CLI |
 | --- | --- |
-| `read` | `status`, `ls`, `show`, `usage`, `job ls/runs`, `workspace ls`, `secret ls`, `backup list`, a `--dry-run`, `account shared` |
+| `read` | `status`, `ls`, `show`, `usage`, `doctor`, `proxy ls/status`, a bare `snooze` or `deploy-hook`, `job ls/runs`, `workspace ls`, `secret ls`, `backup list`, a `--dry-run`, `account shared` |
 | `logs` | `logs`, `job log` |
-| `lifecycle` | `start`, `stop`, `restart`, `deploy`, `free-port`, `job run/stop`, `up`, `down` |
-| `config` | every other change |
+| `lifecycle` | `start`, `stop`, `restart`, `deploy`, `free-port`, `snooze`, `job run/stop`, `up`, `down` |
+| `config` | `history ls`, and every other change |
+| `proxy` | `proxy` changes |
 | `admin` | `account`, `ui-*`, and `backup restore`, since an archive can replace the accounts |
 
-No command needs `proxy`; it is for `/api/proxy`. `lifecycle` and `config` include `read` and `logs`; `admin` includes everything.
+A temporary grant counts while it lasts, except that a temporary `admin` allows none of the `admin` row. `lifecycle` and `config` include `read` and `logs`; `admin` includes everything.
 
 - **A workspace limit** refuses a call about another workspace, or about the default one when it names none.
-  What spans every workspace is refused too: `ls --all`, `ls --port`, `usage`, `workspace ls`, the panel's own
-  console (`logs` with no id), `backup`, `migrate`, `down` and a bare `restart`. `status` still runs, without
+  What spans every workspace is refused too: `ls --all`, `ls --port`, `usage` with no id, `doctor`,
+  `workspace ls`, the panel's own console (`logs` with no id), `logs --all`, `history --panel`, `proxy`, `backup`, `migrate`, `down` and a bare `restart`. `status` still runs, without
   the rows about other workspaces; its totals, and the names a plain `ls` ends with, still count them.
-- **A server limit** covers `start`, `stop`, `restart`, `deploy`, `down` and a bare `restart`, as on the API.
+- **A server limit** covers `start`, `stop`, `restart`, `deploy`, `snooze`, `down` and a bare `restart`, as on the API.
 - **`up`** needs only `lifecycle`: it brings back what you declared.
 
 The limits are read from the panel's accounts file on every call, so an edit applies at once and a stopped
@@ -104,7 +108,7 @@ most 12,000 characters:
 its `entries` list every service in every workspace with its state and what is wrong, so it is the place to
 start; `ls` covers one workspace and `ls --all` every one.
 
-Both withhold panel secrets (`hh_…`) and the first-run password.
+Both withhold panel secrets (`hh_…`, `hhk_…`) and the first-run password.
 
 `import … --allow-js` is refused: it runs the file as code, even in a dry run, so only you may start it.
 

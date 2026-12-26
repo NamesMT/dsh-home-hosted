@@ -41,6 +41,17 @@ describe('readAccountLimits', () => {
     expect(readAccountLimits(home, stateDir)).toMatchObject({ known: true, scopes: ['read'], workspaces: null, servers: null })
   })
 
+  it('counts a grant while it lasts, and never as standing `admin`', () => {
+    const until = Date.now() + 60_000
+    accounts({ id: 'agents', scopes: ['read'], temporary: { scopes: ['config'], until } })
+    expect(readAccountLimits(home, stateDir)).toMatchObject({ scopes: ['read', 'config'] })
+    accounts({ id: 'agents', scopes: ['read'], temporary: { scopes: ['config'], until: Date.now() - 1 } })
+    expect(readAccountLimits(home, stateDir)).toMatchObject({ scopes: ['read'] })
+    accounts({ id: 'agents', scopes: ['read'], temporary: { scopes: ['admin'], until } })
+    expect(refusal(['edit', 'web', '--set', 'port=1'], readAccountLimits(home, stateDir))).toBeNull()
+    expect(refusal(['account', 'create', 'bot'], readAccountLimits(home, stateDir))).toContain('admin')
+  })
+
   it('gives the default scopes while there never was an account, and none once one was removed', () => {
     const fallback = { known: true, scopes: ['read', 'logs', 'lifecycle', 'config', 'proxy'] }
     expect(readAccountLimits(home, stateDir)).toMatchObject(fallback)
@@ -89,13 +100,13 @@ describe('limitRefusal', () => {
   })
 
   it('keeps a workspace limit, by flag, by name and by default', () => {
-    const media = limits({ workspaces: ['media'] })
-    for (const args of [['start', 'web', '-w', 'media'], ['logs', 'media/web'], ['status'], ['add', 'x', '--workspace=media', '--', 'node', '-w', 'other'], ['workspace', 'rename', 'media', 'Media']])
+    const media = limits({ scopes: ['lifecycle', 'config', 'proxy'], workspaces: ['media'] })
+    for (const args of [['start', 'web', '-w', 'media'], ['logs', 'media/web'], ['status'], ['add', 'x', '--workspace=media', '--', 'node', '-w', 'other'], ['workspace', 'rename', 'media', 'Media'], ['usage', 'web', '-w', 'media'], ['snooze', 'media/web', '2h']])
       expect(refusal(args, media), args.join(' ')).toBeNull()
     for (const args of [['start', 'web'], ['logs', 'other/web'], ['show', 'web', '-w', 'other'], ['add', 'x', '--', 'node', '-w', 'media'], ['workspace', 'rm', 'other', '--yes'], ['edit', 'web', '--set', '--workspace=media']])
       expect(refusal(args, media), args.join(' ')).toContain('may use only workspace media')
     expect(refusal(['start', 'web'], media, 'media')).toBeNull()
-    for (const args of [['ls', '--all'], ['ls', '--port', '3000'], ['usage'], ['logs'], ['workspace', 'ls'], ['backup', 'list'], ['down'], ['restart'], ['migrate', '--yes']])
+    for (const args of [['ls', '--all'], ['ls', '--port', '3000'], ['usage'], ['logs'], ['workspace', 'ls'], ['backup', 'list'], ['doctor'], ['logs', '--all'], ['history', 'ls', '--panel'], ['proxy', 'off'], ['proxy', 'ls'], ['down'], ['restart'], ['migrate', '--yes']])
       expect(refusal(args, media), args.join(' ')).toContain('every workspace')
     // It brings back what the user declared, and the page's Start does no less.
     expect(refusal(['up'], media)).toBeNull()
@@ -105,7 +116,7 @@ describe('limitRefusal', () => {
     const web = limits({ servers: ['web'] })
     for (const args of [['restart', 'web'], ['stop', 'default/web'], ['free-port', 'db'], ['edit', 'db', '--set', 'port=1'], ['job', 'run', 'nightly'], ['ls', '--all'], ['up']])
       expect(refusal(args, web), args.join(' ')).toBeNull()
-    for (const args of [['restart', 'db'], ['stop', 'db'], ['deploy', 'db'], ['start', 'db', '--free-port'], ['stop', '--', 'db'], ['down'], ['restart']])
+    for (const args of [['restart', 'db'], ['stop', 'db'], ['deploy', 'db'], ['snooze', 'db', '2h'], ['start', 'db', '--free-port'], ['stop', '--', 'db'], ['down'], ['restart']])
       expect(refusal(args, web), args.join(' ')).toContain('only web')
     expect(refusal(['stop', 'web'], limits({ servers: [] }))).toContain('no server')
   })
@@ -165,6 +176,11 @@ describe('parity with the panel\'s API', () => {
     [['ui-revert'], 'DELETE /api/settings/ui'],
     [['account', 'ls'], 'GET /api/auth/accounts'],
     [['account', 'create', 'bot'], 'POST /api/auth/accounts'],
+    [['usage', 'web'], 'GET /api/servers/:id/usage'],
+    [['snooze', 'web', '2h'], 'POST /api/servers/:id/snooze'],
+    [['deploy-hook', 'web', '--off'], 'DELETE /api/servers/:id/deploy-hook'],
+    [['history', 'ls'], 'GET /api/config-history'],
+    [['history', 'ls', '--panel'], 'GET /api/settings/history'],
   ])('%j needs what %s does', (args, route) => {
     const { verdict } = planCli(args, FACTS)
     const need = cliNeed(args, verdict.kind === 'read')!

@@ -52,6 +52,9 @@ export interface PanelClientOptions {
   onRefused?: () => void
 }
 
+/** How long a tool's CLI or API call may take. */
+export const CALL_TIMEOUT_MS = 150_000
+
 export class PanelClient {
   private readonly baseUrl: string
   private readonly token: string
@@ -106,7 +109,7 @@ export class PanelClient {
     return `${path}${path.includes('?') ? '&' : '?'}workspace=${encodeURIComponent(id)}`
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
     let response: Response
     try {
       response = await fetch(`${this.baseUrl}${path}`, {
@@ -120,7 +123,7 @@ export class PanelClient {
         body: body === undefined ? undefined : JSON.stringify(body),
         // The panel's API never redirects; following one would carry the credential along.
         redirect: 'error',
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       })
     }
     catch (error) {
@@ -163,9 +166,12 @@ export class PanelClient {
     return await this.request('GET', '/api/auth/session')
   }
 
-  /** Any `/api` call, answered as the panel's JSON; a refusal throws a `PanelError`. */
+  /**
+   * Any `/api` call, answered as the panel's JSON; a refusal throws a `PanelError`. As long as a CLI call
+   * may take: a deploy waits for its server, and a backup test unpacks the archive.
+   */
   async raw(method: string, path: string, body?: unknown): Promise<unknown> {
-    return await this.request<unknown>(method, path, body)
+    return await this.request<unknown>(method, path, body, CALL_TIMEOUT_MS)
   }
 
   async listServers(workspace?: string): Promise<ServerEntryView[]> {

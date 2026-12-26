@@ -16,7 +16,7 @@ import { BOOT_MECHANISM_NAMES, FOREIGN_MECHANISMS, isBootMechanismName, isWorksp
 import { nullGroupRefusal, schemaRefusal, SERVER_MERGE_KEYS } from './home-hosted/config-file.js'
 import { defaultWorkspace, isLegacyRoot } from './home-hosted/layout.js'
 import { canonicalPath, discoverInstances } from './home-hosted/instances.js'
-import { CLIENT_LABEL, PanelClient, PanelError } from './home-hosted/panel.js'
+import { CALL_TIMEOUT_MS, CLIENT_LABEL, PanelClient, PanelError } from './home-hosted/panel.js'
 import { type HealthReads, readRuntime } from './home-hosted/runtime.js'
 import { defaultAccountId, resetPanelPassword } from './home-hosted/panel-password.js'
 import { readPanelConsole } from './home-hosted/panel-console.js'
@@ -245,7 +245,7 @@ export class HomeHostedService extends Service {
     // The panel's audit log then names dsh. Not on a call that starts the panel: its servers would inherit it.
     const startsPanel = rest[0] === 'up' || (rest[0] === 'restart' && positionals(rest).length === 1)
     const label = startsPanel ? {} : { HHOSTED_CLIENT: CLIENT_LABEL }
-    return await this.cli.exec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }), ...label }, 150_000, stdin)
+    return await this.cli.exec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }), ...label }, CALL_TIMEOUT_MS, stdin)
   }
 
   /** What agents may do on a panel (this one, or the one a call names), read afresh each time. */

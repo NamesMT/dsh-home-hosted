@@ -7,7 +7,7 @@ import type { AccountLimits } from '../src/home-hosted/account-limits.js'
 import type { HomeHostedService } from '../src/service.js'
 import { SettingsStore } from '../src/settings.js'
 import type { RunResult } from '../src/util/exec.js'
-import { planApi, planCli, redactForAgent, redactSecrets, registerAgentTools, toolNameFor } from '../src/tools.js'
+import { cliNeed, planApi, planCli, redactForAgent, redactSecrets, registerAgentTools, toolNameFor } from '../src/tools.js'
 import { tempDir } from './helpers/temp.js'
 
 const FACTS = { home: '/srv/panel', entryId: 'dsh' }
@@ -107,7 +107,7 @@ function harness(options: {
 
 describe('planCli', () => {
   it('reads without asking', () => {
-    for (const args of [['ls'], ['status', '--json'], ['logs', 'web', '--lines', '50'], ['job', 'log', 'nightly'], ['secret', 'ls', 'web'], ['skills', 'status'], ['skills', 'export', '-'], ['migrate', '--dry-run'], ['start', '--help'], ['show', 'web'], ['edit', 'web', '--set', 'port=1', '--dry-run'], ['workspace', 'ls'], ['job', 'edit', 'n', '--set', 'enabled=false', '--dry-run']])
+    for (const args of [['ls'], ['status', '--json'], ['logs', 'web', '--lines', '50'], ['job', 'log', 'nightly'], ['secret', 'ls', 'web'], ['skills', 'status'], ['skills', 'export', '-'], ['migrate', '--dry-run'], ['start', '--help'], ['show', 'web'], ['edit', 'web', '--set', 'port=1', '--dry-run'], ['workspace', 'ls'], ['job', 'edit', 'n', '--set', 'enabled=false', '--dry-run'], ['doctor'], ['usage', 'web', '--since', '24h'], ['history', 'ls'], ['snooze', 'web'], ['deploy-hook', 'web'], ['proxy', 'ls'], ['proxy', 'status']])
       expect(planCli(args, FACTS).verdict, args.join(' ')).toEqual({ kind: 'read' })
   })
 
@@ -124,8 +124,12 @@ describe('planCli', () => {
     expect(kind(['edit', 'web', '--set', 'env.A=1', '--unset', 'env.B'])).toBe('config')
     expect(kind(['job', 'add', 'n', '--schedule', '0 3 * * *', '--', 'node', 'x.js'])).toBe('config')
     expect(kind(['workspace', 'add', 'media'])).toBe('config')
+    expect(kind(['snooze', 'web', 'off'])).toBe('lifecycle')
+    expect(kind(['deploy-hook', 'web', '--off', '--yes'])).toBe('config')
+    expect(kind(['proxy', 'rm', 'blog', '--yes'])).toBe('maintenance')
     // A flag's value is never read as the subcommand or the id.
     expect(planCli(['edit', '--set', 'port=1', 'dsh'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('harness') })
+    expect(cliNeed(['edit', '--deploy-step', 'x', 'media/web'], false)).toMatchObject({ workspace: 'media' })
   })
 
   it('always asks before removing, and never removes the harness', () => {
@@ -157,6 +161,19 @@ describe('planCli', () => {
     }
     expect(planCli(['down', '--home', FACTS.home], FACTS)).toMatchObject({ panel: 'stop' })
     expect(planCli(['up', '--port', '4000', '--home', '/elsewhere'], FACTS).verdict).toMatchObject({ kind: 'lifecycle' })
+  })
+
+  it('always asks before an undo, which can remove a server', () => {
+    expect(planCli(['history', 'undo', 'c1', '--yes'], FACTS).verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('/api/config-history') })
+    expect(planApi('POST', '/api/config-history/c1/undo', FACTS)).toMatchObject({ kind: 'config', always: expect.any(String) })
+    expect(planApi('POST', '/api/settings/history/c1/undo', FACTS)).toMatchObject({ kind: 'maintenance', always: expect.any(String) })
+  })
+
+  it('never makes a webhook secret, which it would have to withhold', () => {
+    expect(planCli(['deploy-hook', 'web', '--create'], FACTS).verdict.kind).toBe('refuse')
+    expect(planApi('PUT', '/api/servers/web/deploy-hook', FACTS).kind).toBe('refuse')
+    expect(planApi('DELETE', '/api/servers/web/deploy-hook', FACTS)).toEqual({ kind: 'config' })
+    expect(redactSecrets('secret hhk_abcdefghijklmnopqrstuvwxyz')).toBe('secret hhk_…(withheld)')
   })
 
   it('refuses what a tool call cannot finish, saying what to do instead', () => {
@@ -208,6 +225,8 @@ describe('planApi', () => {
   it('classes a change by its route', () => {
     expect(planApi('POST', '/api/servers/web/restart', FACTS)).toEqual({ kind: 'lifecycle' })
     expect(planApi('POST', '/api/jobs/nightly/run', FACTS)).toEqual({ kind: 'lifecycle' })
+    for (const method of ['POST', 'DELETE'])
+      expect(planApi(method, '/api/servers/web/snooze', FACTS)).toEqual({ kind: 'lifecycle' })
     expect(planApi('PATCH', '/api/servers/web', FACTS)).toEqual({ kind: 'config' })
     expect(planApi('DELETE', '/api/servers/web?workspace=staging', FACTS)).toMatchObject({ kind: 'config', always: expect.any(String) })
     expect(planApi('PATCH', '/api/settings', FACTS)).toEqual({ kind: 'maintenance' })
@@ -335,6 +354,22 @@ describe('the agent tools', () => {
 
     const failing = harness({ api: async () => { throw new PanelError('unknown server "x"', 'UNKNOWN_SERVER', 404) } })
     expect(await failing.run('api', { method: 'GET', path: '/api/servers/x' })).toBe('failed: unknown server "x"')
+  })
+
+  it('looks an undo up first: says what it touches, and never removes the harness with it', async () => {
+    const changes = [
+      { id: 'c1', changes: [{ path: 'servers.dsh', after: {} }] },
+      { id: 'c2', changes: [{ path: 'servers.web.port', before: 1, after: 2 }] },
+    ]
+    const h = harness({ autoApprove: ['config'], approval: () => 'allowed-once', api: async method => method === 'GET' ? { changes } : { ok: true } })
+    const undo = async (id: string, query = ''): Promise<string> => await h.run('api', { method: 'POST', path: `/api/config-history/${id}/undo${query}` })
+    expect(await undo('c1')).toMatch(/^refused: "dsh" is the dsh harness/)
+    expect(await undo('c1', '?workspace=default')).toMatch(/^refused/)
+    expect(await undo('nope')).toMatch(/^refused: no change/)
+    expect(h.api.some(call => call.method === 'POST')).toBe(false)
+    expect(await undo('c2', '?workspace=media')).toBe('{"ok":true}')
+    expect(h.approvals).toEqual([expect.stringContaining('servers.web.port')])
+    expect(h.api.at(-2)).toEqual({ method: 'GET', path: '/api/config-history?workspace=media' })
   })
 
   it('never makes, replaces or prints the shared credential, whatever the session may do', async () => {
