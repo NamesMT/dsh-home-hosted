@@ -1,6 +1,27 @@
 # Changelog
 
 
+## v0.17.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.16.0...v0.17.0)
+
+### 🚀 Enhancements
+
+- **tools:** ⚠️  Hold logs, usage and `show` to an account's servers, and ask before a route opens to everyone ([256ff81](https://github.com/NamesMT/dsh-home-hosted/commit/256ff81))
+
+### 🩹 Fixes
+
+- **tools:** Always ask before a proxy route opens to everyone, however it is written ([2d70a41](https://github.com/NamesMT/dsh-home-hosted/commit/2d70a41))
+- **deps:** Require home-hosted 0.30 ([71cfc4e](https://github.com/NamesMT/dsh-home-hosted/commit/71cfc4e))
+
+#### ⚠️ Breaking Changes
+
+- **tools:** ⚠️  Hold logs, usage and `show` to an account's servers, and ask before a route opens to everyone ([256ff81](https://github.com/NamesMT/dsh-home-hosted/commit/256ff81))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.16.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.15.0...v0.16.0)
