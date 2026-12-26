@@ -15,7 +15,7 @@ import { secretsFile } from './layout.js'
 import { readStoredToken, rememberShared, sharedWasSeen, SHARED_ACCOUNT_ID, SHARED_ACCOUNT_SCOPES } from './token.js'
 
 /** The panel's scopes. `admin` is every one; `lifecycle` and `config` include reading. */
-export type Scope = 'read' | 'logs' | 'lifecycle' | 'config' | 'proxy' | 'admin'
+export type Scope = 'read' | 'logs' | 'lifecycle' | 'config' | 'proxy' | 'apps' | 'admin'
 
 /** What one CLI call needs, as the panel's API would ask for the same act. */
 export interface CliNeed {
@@ -26,8 +26,10 @@ export interface CliNeed {
   workspace?: string
   /** It reaches every workspace, which a workspace limit cannot narrow. */
   spans?: boolean
-  /** The server a start, stop, restart or deploy names: all that a server limit covers. */
+  /** The server it names, when a server limit covers the act. */
   server?: string
+  /** It shows what servers or jobs printed or used, which a server limit covers too. With no `server`, nobody can say whose. */
+  shows?: boolean
   /** It starts the panel itself. */
   startsPanel?: boolean
 }
@@ -127,6 +129,10 @@ export function limitRefusal(need: CliNeed, limits: AccountLimits, defaultWorksp
       if (!workspaces.includes(target))
         return `this acts on workspace ${target}, and ${only}. ${ask}`
     }
+  }
+  if (servers !== null && need.shows === true && (need.server === undefined || !servers.includes(need.server))) {
+    const only = servers.length === 0 ? 'no server' : `only ${servers.join(', ')}`
+    return `this shows what a server printed or used, and ${who} may read that of ${only}. ${ask}`
   }
   if (servers !== null && need.scope === 'lifecycle') {
     const only = `${who} may start, stop, restart or deploy ${servers.length === 0 ? 'no server' : `only ${servers.join(', ')}`}`

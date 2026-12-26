@@ -82,7 +82,8 @@ A temporary grant counts while it lasts, except that a temporary `admin` allows 
   What spans every workspace is refused too: `ls --all`, `ls --port`, `usage` with no id, `doctor`,
   `workspace ls`, the panel's own console (`logs` with no id), `logs --all`, `history --panel`, `proxy`, `backup`, `migrate`, `down` and a bare `restart`. `status` still runs, without
   the rows about other workspaces; its totals, and the names a plain `ls` ends with, still count them.
-- **A server limit** covers `start`, `stop`, `restart`, `deploy`, `snooze`, `down` and a bare `restart`, as on the API.
+- **A server limit** covers `start`, `stop`, `restart`, `deploy`, `snooze`, `down` and a bare `restart`, as on the API. It also
+  covers what shows a server's output or usage: `logs`, `usage`, `show`, and every `job log`.
 - **`up`** needs only `lifecycle`: it brings back what you declared.
 
 The limits are read from the panel's accounts file on every call, so an edit applies at once and a stopped

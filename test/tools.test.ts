@@ -127,6 +127,8 @@ describe('planCli', () => {
     expect(kind(['snooze', 'web', 'off'])).toBe('lifecycle')
     expect(kind(['deploy-hook', 'web', '--off', '--yes'])).toBe('config')
     expect(kind(['proxy', 'rm', 'blog', '--yes'])).toBe('maintenance')
+    expect(planCli(['proxy', 'edit', 'blog', '--open'], FACTS).verdict).toMatchObject({ kind: 'maintenance', always: expect.stringContaining('no sign-in') })
+    expect(planCli(['proxy', 'edit', 'blog', '--networks', '10.0.0.0/8', '--sign-in'], FACTS).verdict).toEqual({ kind: 'maintenance' })
     // A flag's value is never read as the subcommand or the id.
     expect(planCli(['edit', '--set', 'port=1', 'dsh'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('harness') })
     expect(cliNeed(['edit', '--deploy-step', 'x', 'media/web'], false)).toMatchObject({ workspace: 'media' })

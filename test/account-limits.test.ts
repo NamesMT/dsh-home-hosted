@@ -114,9 +114,9 @@ describe('limitRefusal', () => {
 
   it('keeps a server limit to what the panel keeps it to', () => {
     const web = limits({ servers: ['web'] })
-    for (const args of [['restart', 'web'], ['stop', 'default/web'], ['free-port', 'db'], ['edit', 'db', '--set', 'port=1'], ['job', 'run', 'nightly'], ['ls', '--all'], ['up']])
+    for (const args of [['restart', 'web'], ['stop', 'default/web'], ['free-port', 'db'], ['edit', 'db', '--set', 'port=1'], ['job', 'run', 'nightly'], ['ls', '--all'], ['up'], ['logs', 'web'], ['usage', 'default/web'], ['show', 'web'], ['job', 'ls']])
       expect(refusal(args, web), args.join(' ')).toBeNull()
-    for (const args of [['restart', 'db'], ['stop', 'db'], ['deploy', 'db'], ['snooze', 'db', '2h'], ['start', 'db', '--free-port'], ['stop', '--', 'db'], ['down'], ['restart']])
+    for (const args of [['restart', 'db'], ['stop', 'db'], ['deploy', 'db'], ['snooze', 'db', '2h'], ['start', 'db', '--free-port'], ['stop', '--', 'db'], ['down'], ['restart'], ['logs', 'db'], ['logs'], ['logs', '--all'], ['usage'], ['usage', 'db'], ['show', 'db'], ['job', 'log', 'nightly']])
       expect(refusal(args, web), args.join(' ')).toContain('only web')
     expect(refusal(['stop', 'web'], limits({ servers: [] }))).toContain('no server')
   })
@@ -188,7 +188,8 @@ describe('parity with the panel\'s API', () => {
     expect(need.scope).toBe(rule.scope)
     expect(need.spans === true).toBe(rule.workspaceScoped === 'all')
     expect(need.workspace !== undefined).toBe(['true', 'path'].includes(rule.workspaceScoped))
-    expect(need.server !== undefined).toBe(rule.server)
+    // The API answers `show` without what another server printed; the CLI cannot, so it is refused.
+    expect(need.server !== undefined).toBe(rule.server || args[0] === 'show')
   })
 
   it('counts scopes as the panel does', async () => {

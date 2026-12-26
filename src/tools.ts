@@ -75,7 +75,7 @@ interface Facts {
 }
 
 /** Flags that take the next word as their value, in any command. One the CLI does not know there is refused by it. */
-const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--search', '--stream', '--since', '--events', '--port', '-p', '--host', '--servers', '--token', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule', '--for', '--limit', '--deploy-step', '--server', '--url', '--path', '--tls', '--email', '--http-port', '--https-port'])
+const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--search', '--stream', '--since', '--events', '--port', '-p', '--host', '--servers', '--token', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule', '--for', '--limit', '--deploy-step', '--server', '--url', '--path', '--tls', '--email', '--http-port', '--https-port', '--networks'])
 
 /** Flags that never take a value, so a flag after one is surely a flag. */
 const BOOLEAN_FLAGS = new Set(['--json', '--yes', '-y', '--all', '--timestamps'])
@@ -253,7 +253,9 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
       // There it is held to the account's scopes, and looked up first.
       return refuse('undo a change with home_hosted_api: POST /api/config-history/<id>/undo with its workspace, or POST /api/settings/history/<id>/undo for a panel-wide one')
     case 'proxy':
-      return second === 'ls' || second === 'status' || second === undefined ? read : change('maintenance')
+      return second === 'ls' || second === 'status' || second === undefined
+        ? read
+        : change('maintenance', has('--open') ? 'it opens the app to everyone who can reach its hostname, with no sign-in' : undefined)
     case 'job':
       if (second === 'ls' || second === 'runs' || second === 'log' || (second === 'edit' && dryRun))
         return read
@@ -345,14 +347,14 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
     case 'ls':
       return flags.some(word => /^--(?:all|port)(?:=|$)/.test(word)) ? { scope: 'read', reads, spans: true } : { scope: 'read', reads, workspace }
     case 'usage':
-      return target === null ? { scope: 'read', reads, spans: true } : { scope: 'read', reads, workspace }
+      return target === null ? { scope: 'read', reads, spans: true, shows: true } : { scope: 'read', reads, workspace, server: target.id, shows: true }
     case 'doctor':
       return { scope: 'read', reads, spans: true }
     case 'logs':
       // With no id it is the panel's own console, which names every workspace's servers.
-      return target === null || flags.some(word => /^--all(?:=|$)/.test(word)) ? { scope: 'logs', reads, spans: true } : { scope: 'logs', reads, workspace }
+      return target === null || flags.some(word => /^--all(?:=|$)/.test(word)) ? { scope: 'logs', reads, spans: true, shows: true } : { scope: 'logs', reads, workspace, server: target.id, shows: true }
     case 'show':
-      return { scope: 'read', reads, workspace }
+      return { scope: 'read', reads, workspace, shows: true, ...(target === null ? {} : { server: target.id }) }
     case 'up':
       return { scope: 'lifecycle', reads, startsPanel: true }
     case 'down':
@@ -375,7 +377,9 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
       // A route can lead to any workspace's server, or out of the panel.
       return { scope: reads ? 'read' : 'proxy', reads, spans: true }
     case 'job':
-      return { scope: second === 'log' ? 'logs' : second === 'run' || second === 'stop' ? 'lifecycle' : change, reads, workspace }
+      return second === 'log'
+        ? { scope: 'logs', reads, workspace, shows: true }
+        : { scope: second === 'run' || second === 'stop' ? 'lifecycle' : change, reads, workspace }
     case 'add':
     case 'edit':
     case 'rm':
