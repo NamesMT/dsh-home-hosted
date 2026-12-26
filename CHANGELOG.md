@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.16.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.15.0...v0.16.0)
+
+### 🚀 Enhancements
+
+- **tools:** Run `doctor`, `history`, `snooze`, `deploy-hook` and `proxy`, and count an account's temporary scopes ([ea9db14](https://github.com/NamesMT/dsh-home-hosted/commit/ea9db14))
+
+### 🩹 Fixes
+
+- **deps:** Require home-hosted 0.29 ([a168649](https://github.com/NamesMT/dsh-home-hosted/commit/a168649))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.15.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.14.0...v0.15.0)
