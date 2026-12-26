@@ -129,6 +129,10 @@ describe('planCli', () => {
     expect(kind(['proxy', 'rm', 'blog', '--yes'])).toBe('maintenance')
     expect(planCli(['proxy', 'edit', 'blog', '--open'], FACTS).verdict).toMatchObject({ kind: 'maintenance', always: expect.stringContaining('no sign-in') })
     expect(planCli(['proxy', 'edit', 'blog', '--networks', '10.0.0.0/8', '--sign-in'], FACTS).verdict).toEqual({ kind: 'maintenance' })
+    for (const args of [['edit', 'blog', '--open=true'], ['add', 'blog', '--host', 'a.b', '--server', 'web'], ['edit', 'blog', '--networks', '10.0.0.0/8,0.0.0.0/0'], ['edit', 'blog', '--networks=::/0'], ['edit', 'blog', '--networks', '0.0.0.0/1, 128.0.0.0/1']])
+      expect(planCli(['proxy', ...args], FACTS).verdict, args.join(' ')).toMatchObject({ always: expect.stringContaining('no sign-in') })
+    for (const args of [['add', 'blog', '--host', 'a.b', '--server', 'web', '--sign-in'], ['add', 'blog', '--host', 'a.b', '--server', 'web', '--networks', '192.168.1.0/24'], ['edit', 'blog', '--path', '/1']])
+      expect(planCli(['proxy', ...args], FACTS).verdict, args.join(' ')).toEqual({ kind: 'maintenance' })
     // A flag's value is never read as the subcommand or the id.
     expect(planCli(['edit', '--set', 'port=1', 'dsh'], FACTS).verdict).toMatchObject({ always: expect.stringContaining('harness') })
     expect(cliNeed(['edit', '--deploy-step', 'x', 'media/web'], false)).toMatchObject({ workspace: 'media' })
@@ -232,6 +236,18 @@ describe('planApi', () => {
     expect(planApi('PATCH', '/api/servers/web', FACTS)).toEqual({ kind: 'config' })
     expect(planApi('DELETE', '/api/servers/web?workspace=staging', FACTS)).toMatchObject({ kind: 'config', always: expect.any(String) })
     expect(planApi('PATCH', '/api/settings', FACTS)).toEqual({ kind: 'maintenance' })
+  })
+
+  it('always asks before a route opens to everyone', () => {
+    const plan = (method: string, path: string, body?: unknown) => planApi(method, `/api/proxy${path}`, FACTS, body)
+    const asks = { kind: 'maintenance', always: expect.stringContaining('no sign-in') }
+    expect(plan('PATCH', '/routes/blog', { access: null })).toMatchObject(asks)
+    expect(plan('PATCH', '/routes/blog', { access: { signIn: true, networks: ['0.0.0.0/0'] } })).toMatchObject(asks)
+    expect(plan('POST', '/routes', { id: 'blog', host: 'a.b' })).toMatchObject(asks)
+    expect(plan('POST', '/routes')).toMatchObject(asks)
+    expect(plan('PATCH', '', { routes: [{ id: 'blog', access: { signIn: true } }, { id: 'x' }] })).toMatchObject(asks)
+    for (const [method, path, body] of [['PATCH', '/routes/blog', { tls: 'off' }], ['PATCH', '/routes/blog', { access: { signIn: true } }], ['POST', '/routes', { id: 'blog', access: { networks: ['10.0.0.0/8'] } }], ['PATCH', '', { httpPort: 80 }], ['DELETE', '/routes/blog', undefined], ['POST', '/start', undefined]] as const)
+      expect(plan(method, path, body), `${method} ${path}`).toEqual({ kind: 'maintenance' })
   })
 
   it('never removes the harness entry, and always asks before stopping it', () => {

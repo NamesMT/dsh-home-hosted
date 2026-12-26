@@ -255,7 +255,7 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'proxy':
       return second === 'ls' || second === 'status' || second === undefined
         ? read
-        : change('maintenance', has('--open') ? 'it opens the app to everyone who can reach its hostname, with no sign-in' : undefined)
+        : change('maintenance', flags.some(word => /^--open(?:=|$)/.test(word) || WIDE_NETWORK.test(word)) || (second === 'add' && !has('--sign-in') && !flags.some(word => /^--networks(?:=|$)/.test(word))) ? OPEN_WARNING : undefined)
     case 'job':
       if (second === 'ls' || second === 'runs' || second === 'log' || (second === 'edit' && dryRun))
         return read
@@ -421,8 +421,33 @@ const LIFECYCLE_API = [
 const UNDO_API = /^\/api\/(config-history|settings\/history)\/([^/]+)\/undo\/?$/
 const CONFIG_API = [/^\/api\/config-history(?:\/|$)/, /^\/api\/servers(?:\/|$)/, /^\/api\/jobs(?:\/|$)/, /^\/api\/workspaces(?:\/|$)/, /^\/api\/settings\/workspace$/, /^\/api\/ddns(?:\/|$)/, /^\/api\/notifications(?:\/|$)/]
 
+const OPEN_WARNING = 'it can open an app to everyone who reaches its hostname, with no sign-in'
+
+/** A range so wide that naming it is letting everyone in: `0.0.0.0/0`, or its two halves. */
+const WIDE_NETWORK = /(?:^|[=,\s])(?:[\d.]+|[\da-f:]*:[\da-f:.]*)\/0*[0-7](?=[,\s]|$)/i
+
+/** Whether a proxy change leaves a route without a sign-in or a network limit. A route without `access` is open. */
+function opensRoute(verb: string, pathname: string, body: unknown): boolean {
+  const route = /^\/api\/proxy(?:\/routes(\/[^/]+)?)?\/?$/.exec(pathname)
+  if (route === null || verb === 'DELETE')
+    return false
+  const isOpen = (value: unknown): boolean => {
+    if (!isRecord(value))
+      return true
+    if (value.access === undefined && route[1] !== undefined)
+      return false
+    if (!isRecord(value.access))
+      return true
+    const networks = Array.isArray(value.access.networks) ? value.access.networks : []
+    return networks.some(network => WIDE_NETWORK.test(String(network))) || (value.access.signIn !== true && networks.length === 0)
+  }
+  if (isRecord(body) && !pathname.includes('/routes'))
+    return body.routes !== undefined && (!Array.isArray(body.routes) || body.routes.some(isOpen))
+  return isOpen(body)
+}
+
 /** Classify an API call. Pure: the tests drive it directly. */
-export function planApi(method: string, apiPath: string, facts: Facts): Verdict {
+export function planApi(method: string, apiPath: string, facts: Facts, body?: unknown): Verdict {
   const verb = method.toUpperCase()
   if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(verb))
     return { kind: 'refuse', reason: 'method must be GET, POST, PUT, PATCH or DELETE' }
@@ -457,7 +482,8 @@ export function planApi(method: string, apiPath: string, facts: Facts): Verdict 
         ? 'a restore overwrites the panel state'
         : pathname === '/api/servers/stop-all' && (workspace === null || workspace === '' || workspace === 'default')
           ? HARNESS_WARNING(facts.entryId)
-          : UNDO_API.test(pathname) ? UNDO_WARNING : undefined
+          : UNDO_API.test(pathname) ? UNDO_WARNING
+            : opensRoute(verb, pathname, body) ? OPEN_WARNING : undefined
   const kind: ApprovalClass = LIFECYCLE_API.some(pattern => pattern.test(pathname)) && (verb === (pathname.startsWith('/api/logs/') ? 'DELETE' : 'POST') || pathname.endsWith('/snooze'))
     ? 'lifecycle'
     : CONFIG_API.some(pattern => pattern.test(pathname)) ? 'config' : 'maintenance'
@@ -650,7 +676,7 @@ async function checkedUndo(service: HomeHostedService, verdict: Verdict, apiPath
 async function runApiTool(ctx: Context, exec: unknown, service: HomeHostedService, settings: SettingsStore, input: Record<string, unknown>): Promise<string> {
   const method = typeof input.method === 'string' ? input.method.toUpperCase() : ''
   const apiPath = typeof input.path === 'string' ? input.path.trim() : ''
-  let verdict = planApi(method, apiPath, { home: service.panelHome(), entryId: service.harnessEntryId() })
+  let verdict = planApi(method, apiPath, { home: service.panelHome(), entryId: service.harnessEntryId() }, input.body)
   try {
     verdict = await checkedUndo(service, verdict, apiPath)
   }

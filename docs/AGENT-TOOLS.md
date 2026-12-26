@@ -84,6 +84,7 @@ A temporary grant counts while it lasts, except that a temporary `admin` allows 
   the rows about other workspaces; its totals, and the names a plain `ls` ends with, still count them.
 - **A server limit** covers `start`, `stop`, `restart`, `deploy`, `snooze`, `down` and a bare `restart`, as on the API. It also
   covers what shows a server's output or usage: `logs`, `usage`, `show`, and every `job log`.
+  `status`, `ls` and `doctor` still say why another server stopped, such as its exit code.
 - **`up`** needs only `lifecycle`: it brings back what you declared.
 
 The limits are read from the panel's accounts file on every call, so an edit applies at once and a stopped
