@@ -15,6 +15,7 @@ export const OUT_OF_SCOPE_FIELDS = [
   'enabled',
   'bind',
   'persistent',
+  'onDemand',
   'env',
   'dataEnvs',
   'envFile',
