@@ -1,6 +1,22 @@
 # Changelog
 
 
+## v0.18.0
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.17.0...v0.18.0)
+
+### 🚀 Enhancements
+
+- **deps:** Support dsh 0.4 and require home-hosted 0.30.3 ([7dfa613](https://github.com/NamesMT/dsh-home-hosted/commit/7dfa613))
+
+### 🩹 Fixes
+
+- **boot:** Treat a stored mechanism absent from this platform as Automatic ([219b053](https://github.com/NamesMT/dsh-home-hosted/commit/219b053))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.17.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.16.0...v0.17.0)
