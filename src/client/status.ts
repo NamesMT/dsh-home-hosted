@@ -9,6 +9,7 @@ import type { BootState, HomeHostedStatus, ServerEntryView } from '../shared/con
 import type { TranslateFn } from './context.js'
 import { BOOT_STATE_KEYS, dash } from './format.js'
 import type { Tone } from './ui.js'
+import { effectiveBootMechanism } from './boot.js'
 
 export interface Signal {
   key: 'panel' | 'autostart' | 'entry'
@@ -67,7 +68,8 @@ function autostartSignal(status: HomeHostedStatus, t: TranslateFn): Signal {
   // Asked for but nothing installed is the one boot state worth flagging: the
   // checkbox below says one thing and the machine says another.
   const tone = requested && boot.state === 'not-installed' ? 'warn' : BOOT_TONES[boot.state] ?? 'idle'
-  const mechanism = boot.mechanism ?? (status.settings.autostart.mechanism === 'auto' ? null : status.settings.autostart.mechanism)
+  const selected = effectiveBootMechanism(boot.candidates ?? [], status.settings.autostart.mechanism)
+  const mechanism = boot.mechanism ?? (selected === 'auto' ? null : selected)
   return {
     key: 'autostart',
     tone,

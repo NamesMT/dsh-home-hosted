@@ -138,6 +138,21 @@ describe('autostart signal', () => {
     })
     expect(byKey(chosen, 'autostart').meta).toBe('launchd-agent')
   })
+
+  it('does not name a stored mechanism this platform does not offer', () => {
+    const stale = status({
+      boot: {
+        ...status().boot,
+        platform: 'win32',
+        mechanism: null,
+        recommended: 'windows-run',
+        state: 'not-installed',
+        candidates: [{ mechanism: 'windows-run', available: true, bootCapable: false, privileged: true, reason: '' }],
+      },
+      settings: { ...DEFAULT_SETTINGS, autostart: { enabled: false, mechanism: 'launchd-daemon' } },
+    })
+    expect(byKey(stale, 'autostart').meta).toBe('')
+  })
 })
 
 describe('entry signal', () => {

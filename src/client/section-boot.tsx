@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Envelope } from '../shared/contracts.js'
 import { rpc } from './api.js'
 import type { FreshBootAttempt } from './boot.js'
-import { bootAttemptView, bootMechanisms, bootRefusal, isSwitchingMechanism, visibleBootAttempt } from './boot.js'
+import { bootAttemptView, bootMechanisms, bootRefusal, effectiveBootMechanism, isSwitchingMechanism, visibleBootAttempt } from './boot.js'
 import { BOOT_STATE_KEYS, dash } from './format.js'
 import type { SectionProps } from './props.js'
 import { Button, Code, CommandBox, Details, FailureNote, Hint, Note, Spec } from './ui.js'
@@ -12,7 +12,8 @@ import { Button, Code, CommandBox, Details, FailureNote, Hint, Note, Spec } from
  * selector.
  */
 export function bootMechanismOptions(status: SectionProps['status'], t: SectionProps['t']): Array<{ value: string, label: string }> {
-  return bootMechanisms(status.boot.candidates ?? [], status.settings.autostart.mechanism).map(mechanism => ({
+  const candidates = status.boot.candidates ?? []
+  return bootMechanisms(candidates, status.settings.autostart.mechanism).map(mechanism => ({
     value: mechanism,
     label: mechanism === 'auto' ? t('bootMechanismAuto') : mechanism,
   }))
@@ -23,11 +24,12 @@ export function BootSettingsBody({ t, status, run, busy, uiStyle }: SectionProps
   const boot = status.boot
   const autostart = status.settings.autostart
   const candidates = boot.candidates ?? []
+  const selected = effectiveBootMechanism(candidates, autostart.mechanism)
   const commands = boot.commands ?? []
   const [freshFailure, setFreshFailure] = useState<FreshBootAttempt | null>(null)
   const installing = busy === 'boot.install' || busy === 'boot.uninstall'
 
-  const switching = autostart.mechanism !== 'auto' && isSwitchingMechanism(boot.mechanism, autostart.mechanism)
+  const switching = selected !== 'auto' && isSwitchingMechanism(boot.mechanism, selected)
 
   // The option values are internal names (`systemd-system`), so the page shows the host's own
   // sentence for each: under the picker for the selected one, in `Details` for the installed one.
@@ -43,9 +45,9 @@ export function BootSettingsBody({ t, status, run, busy, uiStyle }: SectionProps
   const autoNote = autoTarget === null
     ? t('bootMechanismAutoHint')
     : `${t('bootMechanismAutoHint')} ${t('bootMechanismAutoPicks', { mechanism: autoTarget })}`
-  const mechanismNote = autostart.mechanism === 'auto'
+  const mechanismNote = selected === 'auto'
     ? autoNote
-    : reasonFor(autostart.mechanism)
+    : reasonFor(selected)
   const installedNote = boot.mechanism === null ? null : reasonFor(boot.mechanism)
   const installed = boot.mechanism !== null
 
@@ -61,7 +63,7 @@ export function BootSettingsBody({ t, status, run, busy, uiStyle }: SectionProps
 
   const attempt = async (action: 'install' | 'uninstall'): Promise<void> => {
     const envelope = await run(`boot.${action}`, async (): Promise<Envelope<unknown>> => action === 'install'
-      ? rpc('boot.install', autostart.mechanism === 'auto' ? {} : { mechanism: autostart.mechanism })
+      ? rpc('boot.install', selected === 'auto' ? {} : { mechanism: selected })
       : rpc('boot.uninstall', {}))
     if (!envelope.ok) {
       setFreshFailure(null)
@@ -76,7 +78,7 @@ export function BootSettingsBody({ t, status, run, busy, uiStyle }: SectionProps
   // A persisted failure the live state contradicts is history, not news; a fresh
   // one stops being news as soon as that state moves.
   const persisted = bootAttemptView(autostart.lastAttempt)
-  const shown = visibleBootAttempt(freshFailure, persisted, boot.state, boot.mechanism, autostart.mechanism)
+  const shown = visibleBootAttempt(freshFailure, persisted, boot.state, boot.mechanism, selected)
 
   return (
     <>
@@ -87,7 +89,7 @@ export function BootSettingsBody({ t, status, run, busy, uiStyle }: SectionProps
       <div className="hh-btn-row">
         <Button
           variant={installed ? 'default' : 'primary'}
-          disabled={installing || busy === 'settings' || autostart.mechanism === 'unsupported' || (installed && !switching && boot.state === 'enabled-running')}
+          disabled={installing || busy === 'settings' || selected === 'unsupported' || (installed && !switching && boot.state === 'enabled-running')}
           busy={busy === 'boot.install'}
           onClick={() => { void attempt('install') }}
         >

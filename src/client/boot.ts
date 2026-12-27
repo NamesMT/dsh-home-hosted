@@ -63,9 +63,27 @@ export function bootAttemptView(attempt: BootAttempt | null | undefined): BootAt
 const INSTALLED_STATES: readonly BootState[] = ['enabled-running', 'enabled-failing', 'installed-disabled']
 
 /**
+ * The stored mechanism as this machine should treat it.
+ *
+ * A settings file can come from another platform, or from a previous release that offered a
+ * mechanism this one does not. With candidates present, a value absent from them is not a choice
+ * here: treat it as Automatic, and keep the stored text out of the page's picker. A candidate
+ * that exists but is unavailable stays explicit, so the host can explain why it cannot be used.
+ */
+export function effectiveBootMechanism(
+  candidates: readonly BootCandidate[],
+  selected: 'auto' | BootMechanism,
+): 'auto' | BootMechanism {
+  if (selected === 'auto') return 'auto'
+  if (candidates.length === 0) return selected
+  return candidates.some(candidate => candidate.mechanism === selected) ? selected : 'auto'
+}
+
+/**
  * Dropdown choices: `auto`, then every available mechanism. The `unsupported`
  * placeholder is hidden unless it is the only thing this platform offers. The
- * currently selected value always stays selectable.
+ * currently selected value stays selectable while the host can still describe
+ * this platform; a stale value from another platform is not one of its options.
  */
 export function bootMechanisms(
   candidates: readonly BootCandidate[],
@@ -74,7 +92,10 @@ export function bootMechanisms(
   const available = candidates.filter(candidate => candidate.available).map(candidate => candidate.mechanism)
   const supported = available.filter(mechanism => mechanism !== 'unsupported')
   const mechanisms: Array<'auto' | BootMechanism> = ['auto', ...(supported.length > 0 ? supported : available)]
-  if (!mechanisms.includes(selected)) mechanisms.push(selected)
+  const effective = effectiveBootMechanism(candidates, selected)
+  // An older host (or a status that could not build a spec) sends no candidates; keep the
+  // stored value selectable there rather than silently rewriting what the person chose.
+  if (effective !== 'auto' && !mechanisms.includes(effective)) mechanisms.push(effective)
   return mechanisms
 }
 

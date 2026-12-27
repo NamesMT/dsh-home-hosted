@@ -247,6 +247,40 @@ describe('ladder selection', () => {
     expect(installed.ok).toBe(false)
     expect(installed.detail).toMatch(/no boot mechanism/)
   })
+
+  it('names a mechanism this platform has no provider for, instead of denying any exists', async () => {
+    const runner = fakeRun(() => ({ code: 1 }))
+    const ladder = createBootLadder({
+      platform: 'win32',
+      home,
+      passwd: TEST_PASSWD,
+      env: { USER: 'tester', LOCALAPPDATA: path.join(home, 'AppData', 'Local') },
+      uid: 1000,
+      run: runner.run,
+      sudo: async () => false,
+      exists: () => false,
+    })
+    const result = await ladder.install(winSpec(), 'launchd-daemon')
+    expect(result.ok).toBe(false)
+    expect(result.mechanism).toBeNull()
+    expect(result.detail).toContain('launchd-daemon')
+    expect(result.detail).toContain('win32')
+    expect(result.detail).toContain('windows-run')
+    // Only mechanisms this host can really offer are listed.
+    expect(result.detail).not.toContain('windows-task')
+    expect(result.detail).not.toContain('windows-boot')
+    expect(result.detail).not.toMatch(/no boot mechanism is available/)
+  })
+
+  it('names an unavailable mechanism on a platform with no providers of its own', async () => {
+    const ladder = createBootLadder({ platform: 'freebsd', home, run: fakeRun().run, exists: () => false })
+    const result = await ladder.install(spec(), 'launchd-daemon')
+    expect(result.ok).toBe(false)
+    expect(result.detail).toContain('launchd-daemon')
+    expect(result.detail).toContain('freebsd')
+    expect(result.detail).toContain('no boot mechanism for freebsd')
+    expect(result.detail).not.toMatch(/no boot mechanism is available/)
+  })
 })
 
 describe('ladder install and uninstall', () => {

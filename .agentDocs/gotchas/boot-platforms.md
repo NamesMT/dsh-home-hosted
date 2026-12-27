@@ -189,6 +189,11 @@ write the artifact.
 - **A choice the host can already resolve should not be left to the reader to guess** —
   `mechanism: 'auto'` is resolved by `recommend()`, whose answer is already `BootStatus.recommended`
   (`src/boot/ladder.ts`).
+- **A stored mechanism is not a mechanism on every platform.** `settings.autostart.mechanism` can
+  move with a profile or survive an upgrade, so when the host reports candidates the page treats a
+  value absent from them as `Automatic` and does not send it; an explicit request naming a
+  mechanism this platform has no provider for is refused with that name and the available ones,
+  never "no boot mechanism is available".
 - **A hint that can be wrong is worse than no hint**, so every such hint is gated on the entry
   actually being installed.
 

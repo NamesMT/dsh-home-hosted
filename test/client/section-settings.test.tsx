@@ -90,6 +90,21 @@ describe('panel settings', () => {
     expect(installed).not.toMatch(/<select[^>]*disabled/)
     expect(installed).toMatch(/<button[^>]*disabled[^>]*>Enable autostart<\/button>/)
   })
+
+  it('does not offer a stored mechanism this platform does not have', () => {
+    const html = panelSettings(status({
+      boot: {
+        ...status().boot,
+        platform: 'win32',
+        recommended: 'windows-run',
+        candidates: [{ mechanism: 'windows-run', available: true, bootCapable: false, privileged: true, reason: '' }],
+      },
+      settings: { ...DEFAULT_SETTINGS, autostart: { enabled: false, mechanism: 'launchd-daemon' } },
+    }))
+    expect(html).not.toContain('launchd-daemon')
+    expect(html).toContain('windows-run')
+    expect(html).toMatch(/<option[^>]*value="auto"[^>]*>Automatic<\/option>/)
+  })
 })
 
 describe('plugin settings', () => {

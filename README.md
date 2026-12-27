@@ -161,6 +161,10 @@ asks the panel what servers exist and what state they are in, instead of redisco
 When the process cannot elevate, the page prints the exact commands instead — including the
 `launchd-daemon` that starts a Mac **before** login.
 
+`Automatic` only chooses from mechanisms this platform has; when the host reports its candidates, a
+stored choice from another platform is treated as `Automatic` on the page rather than offered as a
+broken option.
+
 A boot entry runs the panel as the person who installed it: the account comes from the login that
 elevated (`SUDO_UID`) or from the panel root's owner, not from `$USER`.
 <sub>An entry with no account to name runs the panel as root — that is the default, and the page

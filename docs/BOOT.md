@@ -321,6 +321,12 @@ for it on this machine, such as "a LaunchAgent loads at login, not at boot". "Au
 also names the mechanism the next install would use, unless that one is already installed. `Details` describes the mechanism that is
 actually **installed**, which differs while a switch is pending.
 
+A settings file can carry a mechanism chosen on another platform (for example `launchd-daemon` after
+moving a profile to Windows). With the host's candidates present, the page treats a mechanism absent
+from them as **Automatic** instead of offering it, and an install then uses the platform's recommended
+entry, or the installed one when one already exists. An explicit API request that names a mechanism this platform has no provider for is still
+refused, naming that mechanism and the ones the platform does have.
+
 ## Privilege
 
 Boot scope needs privilege somewhere on every platform: a system unit, or `loginctl enable-linger` on

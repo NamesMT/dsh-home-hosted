@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bootAttemptView, bootMechanisms, bootRefusal, isStaleAttempt, isSwitchingMechanism, visibleBootAttempt } from '../../src/client/boot.js'
+import { bootAttemptView, bootMechanisms, bootRefusal, effectiveBootMechanism, isStaleAttempt, isSwitchingMechanism, visibleBootAttempt } from '../../src/client/boot.js'
 import type { BootAttemptView, FreshBootAttempt } from '../../src/client/boot.js'
 import type { BootCandidate, BootMechanism } from '../../src/shared/contracts.js'
 
@@ -117,6 +117,32 @@ describe('bootMechanisms', () => {
   it('keeps the selected value selectable even when hidden', () => {
     expect(bootMechanisms([candidate('unsupported'), candidate('systemd-system')], 'unsupported'))
       .toEqual(['auto', 'systemd-system', 'unsupported'])
+  })
+
+  it('drops a stored mechanism this platform does not offer at all', () => {
+    expect(bootMechanisms([candidate('windows-run'), candidate('unsupported')], 'launchd-daemon'))
+      .toEqual(['auto', 'windows-run'])
+  })
+
+  it('keeps the selected value when the host sent no candidates', () => {
+    expect(bootMechanisms([], 'systemd-user')).toEqual(['auto', 'systemd-user'])
+  })
+})
+
+describe('effectiveBootMechanism', () => {
+  const windows = [candidate('windows-run'), candidate('windows-task'), candidate('unsupported')]
+
+  it('falls back to automatic for a mechanism this platform does not offer', () => {
+    expect(effectiveBootMechanism(windows, 'launchd-daemon')).toBe('auto')
+  })
+
+  it('keeps a mechanism the platform knows, even while unavailable', () => {
+    const unavailable = [candidate('systemd-user', false), candidate('xdg-autostart')]
+    expect(effectiveBootMechanism(unavailable, 'systemd-user')).toBe('systemd-user')
+  })
+
+  it('keeps a choice when the host sent no candidates', () => {
+    expect(effectiveBootMechanism([], 'systemd-user')).toBe('systemd-user')
   })
 })
 

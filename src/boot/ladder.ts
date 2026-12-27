@@ -287,10 +287,19 @@ export function createBootLadder(options: BootLadderOptions = {}): BootLadder {
 
     async install(spec: BootSpec, mechanism?: BootMechanism) {
       const before = await buildStatus(spec, mechanism)
-      const target = pick(mechanism ?? before.mechanism ?? before.recommended)
+      const chosen = mechanism ?? before.mechanism ?? before.recommended
+      const target = pick(chosen)
       if (!target) {
+        const offered = before.candidates
+          .filter(candidate => candidate.available && candidate.mechanism !== 'unsupported' && candidate.mechanism !== 'container')
+          .map(candidate => candidate.mechanism)
+        const detail = chosen === undefined
+          ? `no boot mechanism is available on ${platform}`
+          : offered.length > 0
+            ? `${chosen} is not available on ${platform}; choose one of ${offered.join(', ')}, or Automatic`
+            : `${chosen} is not available on ${platform}; this plugin has no boot mechanism for ${platform}`
         return {
-          ...failed(`no boot mechanism is available on ${platform}`),
+          ...failed(detail),
           mechanism: null,
           status: before,
         }

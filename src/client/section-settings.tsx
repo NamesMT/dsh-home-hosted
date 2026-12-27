@@ -8,6 +8,7 @@
  */
 import type { BootMechanism } from '../shared/contracts.js'
 import { IconPower, IconTerminal } from './icons.js'
+import { effectiveBootMechanism } from './boot.js'
 import type { SectionProps } from './props.js'
 import { AgentsSettingsBody } from './section-agents.js'
 import { BootSettingsBody, bootMechanismOptions } from './section-boot.js'
@@ -17,6 +18,7 @@ import { Hint, Section, Select, Subsection, Switch } from './ui.js'
 
 export function PanelSettingsSection({ t, status, run, updateSettings, busy, uiStyle }: SectionProps) {
   const autostart = status.settings.autostart
+  const mechanism = effectiveBootMechanism(status.boot.candidates ?? [], autostart.mechanism)
   const installing = busy === 'boot.install' || busy === 'boot.uninstall'
 
   return (
@@ -29,7 +31,7 @@ export function PanelSettingsSection({ t, status, run, updateSettings, busy, uiS
         note={t('bootSubsectionNote')}
         action={(
           <Select
-            value={autostart.mechanism}
+            value={mechanism}
             options={bootMechanismOptions(status, t)}
             label={t('bootMechanism')}
             disabled={busy === 'settings' || installing}

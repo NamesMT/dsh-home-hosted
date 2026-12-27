@@ -7,11 +7,12 @@
  */
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { englishTranslator as t } from '../../src/client/locales.js'
+import type { SectionProps } from '../../src/client/props.js'
 import { BootSettingsBody } from '../../src/client/section-boot.js'
 import type { HomeHostedStatus } from '../../src/shared/contracts.js'
-import { DEFAULT_SETTINGS } from '../../src/shared/contracts.js'
+import { DEFAULT_SETTINGS, RPC_VERSION } from '../../src/shared/contracts.js'
 
 function status(state: HomeHostedStatus['boot']['state'], mechanism: HomeHostedStatus['boot']['mechanism'], recorded: HomeHostedStatus['boot']['mechanism'] = mechanism): HomeHostedStatus {
   return {
@@ -40,6 +41,8 @@ afterEach(() => {
   host?.remove()
   host = null
   root = null
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 function render(state: HomeHostedStatus['boot']['state'], mechanism: HomeHostedStatus['boot']['mechanism'], recorded: HomeHostedStatus['boot']['mechanism'] = mechanism): HTMLDivElement {
@@ -174,6 +177,59 @@ describe('the mechanism a person picked explains itself', () => {
     next.boot.candidates = []
     const text = mount(next).textContent ?? ''
     expect(text).not.toContain('what this machine can actually use')
+  })
+
+  it('installs Automatic rather than sending a mechanism this platform does not have', async () => {
+    const next = status('not-installed', null)
+    next.boot.platform = 'win32'
+    next.boot.recommended = 'windows-run'
+    next.boot.candidates = [
+      { mechanism: 'windows-run', available: true, bootCapable: false, privileged: true, reason: 'Run key' },
+      { mechanism: 'windows-task', available: false, bootCapable: false, privileged: false, reason: 'needs admin' },
+    ]
+    next.settings.autostart = { enabled: false, mechanism: 'launchd-daemon' }
+    const requests: unknown[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)))
+      return new Response(JSON.stringify({ v: RPC_VERSION, result: { ok: true, value: { result: { ok: true }, status: next.boot } } }))
+    })
+    const props: SectionProps = { t, status: next, run: async (_key, call) => await call(), updateSettings: () => {}, busy: null, uiStyle: 'detailed' }
+    if (root === null) {
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    act(() => root!.render(<BootSettingsBody {...props} />))
+    const button = Array.from(host!.querySelectorAll('button')).find(candidate => candidate.textContent === 'Enable autostart')
+    expect(button).toBeDefined()
+    await act(async () => { button!.click() })
+    expect(requests).toContainEqual({ v: RPC_VERSION, endpoint: 'boot.install', payload: {} })
+    expect(JSON.stringify(requests)).not.toContain('launchd-daemon')
+  })
+
+  it('keeps a known but unavailable mechanism explicit, so the host explains the refusal', async () => {
+    const next = status('not-installed', null)
+    next.boot.candidates = [
+      { mechanism: 'systemd-user', available: false, bootCapable: false, privileged: false, reason: 'systemd is not the init system here' },
+      { mechanism: 'xdg-autostart', available: true, bootCapable: false, privileged: true, reason: 'runs at login' },
+    ]
+    next.settings.autostart = { enabled: false, mechanism: 'systemd-user' }
+    const requests: unknown[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)))
+      return new Response(JSON.stringify({ v: RPC_VERSION, result: { ok: true, value: { result: { ok: true }, status: next.boot } } }))
+    })
+    const props: SectionProps = { t, status: next, run: async (_key, call) => await call(), updateSettings: () => {}, busy: null, uiStyle: 'detailed' }
+    if (root === null) {
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    act(() => root!.render(<BootSettingsBody {...props} />))
+    expect(host!.textContent).toContain('systemd is not the init system here')
+    const button = Array.from(host!.querySelectorAll('button')).find(candidate => candidate.textContent === 'Enable autostart')
+    await act(async () => { button!.click() })
+    expect(requests).toContainEqual({ v: RPC_VERSION, endpoint: 'boot.install', payload: { mechanism: 'systemd-user' } })
   })
 })
 
