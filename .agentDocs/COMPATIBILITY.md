@@ -10,7 +10,7 @@ reason.** The rules are in `AGENTS.md`; this is the reasoning and the exact pin.
 the bundled version. The page offers `EXPECTED_RANGE` to install and warns when a global copy is older; bumping one
 alone makes it recommend a range the plugin is not built against.
 
-The plugin ships `home-hosted@^0.30.0`. Global installs remain supported from `0.22.3`.
+The plugin ships `home-hosted@^0.30.3`. Global installs remain supported from `0.22.3`.
 The plugin resolves the active profile's skills directory and passes it to `skills install --dir` or
 `skills uninstall --dir`. The panel tracks custom directories and refreshes the portable skill.
 Keep harness-specific tools and session lifecycle guidance in this plugin.
@@ -103,8 +103,9 @@ validate the servers file, so a probe built on it reports every case as safe; us
 (`@deepseek-ai/dsh-app-boot`'s `evaluatePluginCompatibility`) reads `engines.dsh` alone and never
 looks at `peerDependencies` while that field is present, and a missed range is not a warning: the
 row is denied and the plugin is simply absent. So the range is load-bearing in both directions, and
-it names **every** line this plugin serves — `^0.2.0-rc.1 || ^0.3.0-rc.2` is the 0.2 line the
-client's pre-0.2.2 fallbacks still answer for, plus the 0.3 line the pin is built against.
+it names **every** line this plugin serves — `^0.2.0-rc.1 || ^0.3.0-rc.2 || ^0.4.0-rc.1` is the 0.2
+line the client's pre-0.2.2 fallbacks still answer for, plus the 0.3 and 0.4 lines the pin is built
+against.
 
 **A caret on a prerelease stops at the next minor's `-0`, so a new line is a new clause.** The
 preflight evaluates with `includePrerelease: true`, which is not enough on its own: `^0.2.0-rc.1`
@@ -112,13 +113,25 @@ expands to `>=0.2.0-rc.1 <0.3.0-0`, so it excludes `0.3.0-rc.2` as well as `0.3.
 caret is never the edit; adding the clause is.
 
 **The devDependency pin is the line compiled and tested against; the peer ranges are the lines
-claimed.** `engines.node` follows dsh's own requirement.
+claimed.** `engines.node` follows dsh's own requirement. 0.4.0-rc.1 moved `@deepseek-ai/cordis` to
+`~4.3.0` and every `@deepseek-ai/dsh-*` pin to `0.4.0-rc.1`; `schemastery` stays `^3.18.1`, which
+still admits the `3.21.0` that 0.4 uses.
 
 **What this plugin uses of dsh**, to re-check on a bump: `ctx.tools.register`; `approval`,
 `sandboxPolicy`, `systemPrompt`, `connection`, `profileContext` and `webServer`, read
 structurally through `ctx.get`/`ctx.inject` with an absent one treated as absent; the
 `settings.section` and `settings.section.icon` slots; `exec.agent.session`; and the argv of the
 generated entry (`dsh web --port … --host … --no-open --trusted-host …`).
+
+**0.4's breaking changes do not reach this plugin's code, and that was checked by use.** They are the
+associated Cordis service keys moving from `.` to `:` (`connection.authentication`, `uiSession.*`,
+`remote.*`), the timer service moving to `std:timer`, `agentLoop.create` moving to `ctx.agents`,
+the tool-registry selector removal, workspace environments, client-command composition ordering, and
+LLM type-map declarations. This plugin names none of those surfaces: it registers through
+`ctx.tools.register`, reads its services structurally, registers `settings.section` with
+`settings.section.icon`, and the shipped web composition still supplies `client-commands` before
+`ui-commands`. The generated `dsh web --port … --host … --no-open --trusted-host …` argv is still
+accepted by the 0.4 CLI.
 
 **Re-check a dsh bump with the harness's own verdict, and revert the range to prove the check
 bites.** `evaluatePluginCompatibility(manifest, {}, runtimeVersion)` is importable from a local dsh
