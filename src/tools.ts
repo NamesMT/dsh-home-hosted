@@ -446,11 +446,18 @@ function opensRoute(verb: string, pathname: string, body: unknown): boolean {
   return isOpen(body)
 }
 
+/** The panel's list of paths and methods, the one readable document outside `/api/`. */
+const ROUTE_INDEX = '/openapi/index.json'
+
 /** Classify an API call. Pure: the tests drive it directly. */
 export function planApi(method: string, apiPath: string, facts: Facts, body?: unknown): Verdict {
   const verb = method.toUpperCase()
   if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(verb))
     return { kind: 'refuse', reason: 'method must be GET, POST, PUT, PATCH or DELETE' }
+  if (verb === 'GET' && apiPath === ROUTE_INDEX)
+    return { kind: 'read' }
+  if (/^\/(?:api\/)?openapi(?:\/|$)/.test(apiPath))
+    return { kind: 'refuse', reason: `GET ${ROUTE_INDEX} lists the routes. The rest of the OpenAPI document is too large here: the panel skill names the docs with the bodies.` }
   if (!apiPath.startsWith('/api/') || /[\\#\r\n\t]/.test(apiPath))
     return { kind: 'refuse', reason: 'Use a panel-relative /api/ path with an optional query.' }
   const url = new URL(apiPath, 'http://panel')
@@ -563,7 +570,7 @@ export function redactForAgent(result: unknown): unknown {
 
 const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
   cli: 'Manage servers and jobs through the host, within what the shared agent account may do. Pass command words. Start with ["status"]: always JSON, and on current releases its `entries` list every service in every workspace with what is wrong. Then ["show","web"], ["logs","web","--lines","100"]; ["ls"] covers one workspace, ["ls","--all"] every one. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
-  api: 'Call the managed panel with this machine\'s shared agent account. Read /api/meta first. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
+  api: 'Call the managed panel\'s HTTP API, for what home_hosted_cli does not offer: panel settings, DNS, notifications. Sign-in is automatic, and a 403 names a missing scope, so look up neither. The panel skill has the common routes and bodies; GET /openapi/index.json lists every route. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
 }
 
 const TOOL_PARAMETERS: Record<AgentToolName, ParameterSchemaSpec> = {

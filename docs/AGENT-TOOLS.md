@@ -55,7 +55,7 @@ workspace written any way but one `--workspace <id>` or `-w <id>`, joined short 
 `--no-…=…`, which the CLI reads another way, a flag whose value is `--` or `--no-…`, a `--home` after `--`, removing the harness entry (`rm` or the API), `--follow` and
 `up --foreground` (they never return), `mcp`, `init`, `service install/uninstall` (the boot entry is
 this plugin's), `secret set` without `--stdin`, making a push webhook (its secret is shown once, and the tool withholds it),
-`history undo` (the API route does it, within the account's scopes), a stream or file route, anything outside `/api/`.
+`history undo` (the API route does it, within the account's scopes), a stream or file route, anything outside `/api/` except `GET /openapi/index.json` (the list of routes).
 
 `up`, `down` and a bare `restart` go through whoever supervises the panel (the boot entry, else the
 CLI), exactly as the page's Start and Stop do.

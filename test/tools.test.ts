@@ -228,6 +228,13 @@ describe('planApi', () => {
       expect(planApi(method!, path!, FACTS).kind, `${method} ${path}`).toBe('refuse')
   })
 
+  it('reads the route list outside /api, and names it when asked for the rest of the document', () => {
+    expect(planApi('GET', '/openapi/index.json', FACTS)).toEqual({ kind: 'read' })
+    for (const path of ['/openapi/spec.json', '/openapi/ui', '/api/openapi/index.json', '/openapi/index.json?x=//evil.example'])
+      expect(planApi('GET', path, FACTS), path).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('GET /openapi/index.json') })
+    expect(planApi('POST', '/openapi/index.json', FACTS).kind).toBe('refuse')
+  })
+
   it('classes a change by its route', () => {
     expect(planApi('POST', '/api/servers/web/restart', FACTS)).toEqual({ kind: 'lifecycle' })
     expect(planApi('POST', '/api/jobs/nightly/run', FACTS)).toEqual({ kind: 'lifecycle' })

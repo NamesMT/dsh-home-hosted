@@ -114,6 +114,7 @@ describe.skipIf(cli === '')('against a real panel (set HOME_HOSTED_SMOKE_CLI to 
     expect(await call(['account', 'shared', '--json'])).toMatch(/"state":"ready"/)
     // The account, and not merely an open loopback port.
     expect(await api('GET', '/api/meta')).toContain('"actor":"agent"')
+    expect(JSON.parse(await api('GET', '/openapi/index.json'))).toMatchObject({ '/api/state': ['GET'] })
 
     const port = await freePort(6950)
     const listen = `require('node:http').createServer((_, answer) => answer.end('ok')).listen(${port}, '127.0.0.1')`
