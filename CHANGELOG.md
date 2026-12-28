@@ -1,6 +1,19 @@
 # Changelog
 
 
+## v0.18.1
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.18.0...v0.18.1)
+
+### 🩹 Fixes
+
+- **tools:** Stop sending agents to the large /api/meta, and let them list the routes ([9561be8](https://github.com/NamesMT/dsh-home-hosted/commit/9561be8))
+- **deps:** Require home-hosted 0.30.4 ([2a25ba5](https://github.com/NamesMT/dsh-home-hosted/commit/2a25ba5))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.18.0
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.17.0...v0.18.0)
