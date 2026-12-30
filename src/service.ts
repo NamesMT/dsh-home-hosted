@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import type { BootInstallResult, BootMechanism, BootStatus, EntryIntent, ForeignMechanism, HomeHostedStatus, InstanceView, PanelControlResult, PanelStatus, RpcEndpoint, ServerEntry, ServerEntryPatch, ServerEntryView, UiAction, UiResult, SkillsAction, SkillsResult } from './shared/contracts.js'
+import type { CliSource, BootInstallResult, BootMechanism, BootStatus, EntryIntent, ForeignMechanism, HomeHostedStatus, InstanceView, PanelControlResult, PanelStatus, RpcEndpoint, ServerEntry, ServerEntryPatch, ServerEntryView, UiAction, UiResult, SkillsAction, SkillsResult } from './shared/contracts.js'
 import { BOOT_MECHANISM_NAMES, FOREIGN_MECHANISMS, isBootMechanismName, isWorkspaceId, RPC_ENDPOINT_NAMES } from './shared/contracts.js'
 import { nullGroupRefusal, schemaRefusal, SERVER_MERGE_KEYS } from './home-hosted/config-file.js'
 import { defaultWorkspace, isLegacyRoot } from './home-hosted/layout.js'
@@ -23,7 +23,7 @@ import { readPanelConsole } from './home-hosted/panel-console.js'
 import { positionals } from './tools.js'
 import { peelDirFlags } from './util/args.js'
 import type { AccountLimits } from './home-hosted/account-limits.js'
-import { readAccountLimits } from './home-hosted/account-limits.js'
+import { limitRefusal, readAccountLimits } from './home-hosted/account-limits.js'
 import { PROGRAM_ACCOUNT_IDS, tokenSlot } from './home-hosted/token.js'
 import type { SettingsStore } from './settings.js'
 import { bootUnitName } from './util/paths.js'
@@ -104,15 +104,20 @@ export class HomeHostedService extends Service {
     return this.instanceCache.list
   }
 
-  /**
-   * The inventory for a caller that cannot await — a prompt provider runs
-   * synchronously before a model step. Discovery is synchronous too, so this
-   * re-measures a stale cache in place and never blocks the step.
-   */
+  private refreshQueued = false
+
+  /** Prompt assembly reads only the snapshot. Coalesce stale reads until the next event-loop turn. */
   instancesNow(): InstanceView[] {
-    if (this.instanceCache !== null && Date.now() - this.instanceCache.at < INSTANCES_CACHE_MS)
-      return this.instanceCache.list
-    return this.measureInstances()
+    const cache = this.instanceCache
+    if (!this.refreshQueued && (!cache || Date.now() - cache.at >= INSTANCES_CACHE_MS)) {
+      this.refreshQueued = true
+      setImmediate(() => {
+        this.refreshQueued = false
+        if (this.instanceCache === cache)
+          this.measureInstances()
+      })
+    }
+    return cache?.list ?? []
   }
 
   private measureInstances(): InstanceView[] {
@@ -235,7 +240,7 @@ export class HomeHostedService extends Service {
    * Run a CLI command for an agent, against this panel. `--home` is added unless the caller named
    * another panel. A tool, not the page, is the caller: the tool asked whatever needed asking.
    */
-  async runCli(args: readonly string[], stdin?: string): Promise<RunResult> {
+  async runCli(args: readonly string[], stdin?: string): Promise<RunResult & { cliSource?: CliSource }> {
     const home = this.options.home
     // Only a `--home` of the CLI's own counts, in either spelling; one after `--` is the server's.
     const { home: other, rest } = peelDirFlags(args)
@@ -245,13 +250,14 @@ export class HomeHostedService extends Service {
     // The panel's audit log then names dsh. Not on a call that starts the panel: its servers would inherit it.
     const startsPanel = rest[0] === 'up' || (rest[0] === 'restart' && positionals(rest).length === 1)
     const label = startsPanel ? {} : { HHOSTED_CLIENT: CLIENT_LABEL }
-    return await this.cli.exec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }), ...label }, CALL_TIMEOUT_MS, stdin)
+    return await this.cli.exec(words, { ...process.env, ...(named ? {} : { HHOSTED_HOME: home }), ...label }, CALL_TIMEOUT_MS, stdin, rest[0] === 'status' ? 4 * 1024 * 1024 : undefined)
   }
 
   /** What agents may do on a panel (this one, or the one a call names), read afresh each time. */
   agentLimits(named?: string): { limits: AccountLimits, defaultWorkspace: string } {
-    const home = path.resolve(named ?? this.options.home)
-    const slot = home === path.resolve(this.options.home) ? undefined : tokenSlot(home)
+    const managed = named === undefined || canonicalPath(named) === canonicalPath(this.options.home)
+    const home = managed ? this.options.home : named
+    const slot = managed ? undefined : tokenSlot(home, this.options.stateDir)
     return { limits: readAccountLimits(home, this.options.stateDir, slot), defaultWorkspace: defaultWorkspace(home) }
   }
 
@@ -263,6 +269,18 @@ export class HomeHostedService extends Service {
   /** The entry the running harness is, in the managed workspace: a tool never stops it unasked. */
   harnessEntryId(): string {
     return this.options.defaultEntryId
+  }
+
+  /** Discovery only uses existing connections, including on the managed home. */
+  async locateServer(home: string, id: string, signal?: AbortSignal) {
+    const target = await this.targetHome(home)
+    const { limits, defaultWorkspace } = this.agentLimits(target.home)
+    if (!limits.known || limitRefusal({ scope: 'read', reads: true }, limits, defaultWorkspace))
+      return null
+    const client = target.foreign
+      ? await this.connection.storedForeignClient(target.home)
+      : await this.connection.tryClient()
+    return client === null || signal?.aborted ? null : await client.findServer(id, limits.workspaces, signal)
   }
 
   /** One call on the managed panel's `/api`, with the credential this plugin holds. */
@@ -366,7 +384,7 @@ export class HomeHostedService extends Service {
       lanAddress: detectLanAddress(),
       surface: this.options.surface ?? 'web',
       workspace: managedWorkspace(),
-      workspaces: await workspaceSummaries(this.options.home, client, managedCount).catch(() => []),
+      workspaces: await workspaceSummaries(this.options.home, client, { managedCount }).catch(() => []),
       legacyRoot: isLegacyRoot(this.options.home),
       panel,
       panelRoot: this.options.home,
@@ -510,7 +528,7 @@ export class HomeHostedService extends Service {
         const target = await this.targetHome(input.home)
         if (target.foreign) {
           this.mechanismFor(endpoint, input.via)
-          return await workspaceSummaries(target.home, input.via === 'file' ? null : await this.connection.storedForeignClient(target.home))
+          return await workspaceSummaries(target.home, input.via === 'file' ? null : await this.connection.storedForeignClient(target.home), { foreign: true })
         }
         return await workspaceSummaries(target.home, await this.connection.tryClient().catch(() => null))
       }

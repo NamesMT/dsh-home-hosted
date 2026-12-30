@@ -68,6 +68,16 @@ describe('config file fallback', () => {
    * string in the list threw a raw `TypeError` — a crash where the panel reports
    * `servers[i]: …` and keeps the rest of the file running.
    */
+  it('rejects malformed display fields in file-backed server lists', () => {
+    const dir = home()
+    const file = serversFile(dir, 'default')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    for (const row of [{ id: {} }, { id: 'web', port: {} }]) {
+      fs.writeFileSync(file, JSON.stringify({ servers: [row] }))
+      expect(readConfig(dir)).toMatchObject({ raw: null, error: expect.stringContaining('servers[0]') })
+    }
+  })
+
   it('refuses an entry that is not an object instead of crashing on it', () => {
     const dir = home()
     const file = serversFile(dir, 'default')

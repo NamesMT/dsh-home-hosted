@@ -270,6 +270,13 @@ describe('the entry editor', () => {
     expect(createBodyFromDraft({ ...EMPTY_DRAFT, id: 'web', command: '  ' })).toBeNull()
   })
 
+  it('keeps unusual arguments unchanged when editing persistence and respects explicit off', () => {
+    const stored = { id: 'web', command: 'node', args: ['', ' a ', 'b\nc'] }
+    expect(patchFromDraft(stored, { ...draftFromEntry(stored), persistent: 'on' })).toEqual({ persistent: true })
+    expect(createBodyFromDraft({ ...EMPTY_DRAFT, id: 'web', command: 'node', persistent: 'off', autostart: 'off' }))
+      .toEqual({ id: 'web', command: 'node', persistent: false, autostart: false })
+  })
+
   it('sends only the fields an edit changed', () => {
     const stored = { id: 'web', command: 'node', args: ['server.js'], port: 8080, autostart: true }
     const draft = draftFromEntry(stored)

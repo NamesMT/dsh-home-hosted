@@ -4,7 +4,7 @@
  * `credentials: 'same-origin'` — the page's own session cookie authorises
  * it, and the harness fence rejects anything cross-origin.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BootControlResult,
   EndpointPayloads,
@@ -91,6 +91,7 @@ export function parseResponse(json: unknown): Envelope<unknown> {
 export interface RpcOptions {
   /** Injectable fetch (tests, alternative transports). */
   fetch?: typeof fetch
+  signal?: AbortSignal
 }
 
 /** Call one endpoint and resolve its envelope; transport failures stay in-band. */
@@ -107,6 +108,7 @@ export async function rpc<E extends RpcEndpoint>(
     response = await doFetch(`${API_BASE}${RPC_PATH}`, {
       method: 'POST',
       credentials: 'same-origin',
+      signal: options.signal,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(request),
     })
@@ -139,8 +141,21 @@ export const STATUS_POLL_MS = 5000
 export interface StatusState {
   data: HomeHostedStatus | null
   error: RpcError | null
+  refreshing: boolean
   loading: boolean
   refresh: (force?: boolean) => Promise<void>
+}
+
+function pollWhileVisible(pollMs: number, read: () => void) {
+  const poll = () => {
+    if (document.visibilityState !== 'hidden') read()
+  }
+  const timer = setInterval(poll, pollMs)
+  document.addEventListener('visibilitychange', poll)
+  return () => {
+    document.removeEventListener('visibilitychange', poll)
+    clearInterval(timer)
+  }
 }
 
 /**
@@ -151,15 +166,18 @@ export function useStatus(pollMs: number = STATUS_POLL_MS): StatusState {
   const [data, setData] = useState<HomeHostedStatus | null>(null)
   const [error, setError] = useState<RpcError | null>(null)
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const sequence = useRef(0)
   const pending = useRef(false)
 
   const refresh = useCallback(async (force = false) => {
     const request = ++sequence.current
     pending.current = true
+    setRefreshing(true)
     const envelope = await rpc('status', force ? { refresh: true } : {})
     if (request !== sequence.current) return
     pending.current = false
+    setRefreshing(false)
     if (envelope.ok) {
       setData(envelope.value)
       setError(null)
@@ -172,36 +190,56 @@ export function useStatus(pollMs: number = STATUS_POLL_MS): StatusState {
 
   useEffect(() => {
     void refresh()
-    const poll = () => {
-      if (!pending.current && document.visibilityState !== 'hidden') void refresh()
-    }
-    const timer = setInterval(poll, pollMs)
-    document.addEventListener('visibilitychange', poll)
+    const stop = pollWhileVisible(pollMs, () => {
+      if (!pending.current) void refresh()
+    })
     return () => {
       sequence.current++
-      document.removeEventListener('visibilitychange', poll)
-      clearInterval(timer)
+      stop()
     }
   }, [refresh, pollMs])
 
-  return { data, error, loading, refresh }
+  return { data, error, loading, refresh, refreshing }
 }
 
 /** A list is usable only in the workspace that answered the request. */
 export function useWorkspaceServers(workspace: string | null, revision: number) {
-  const [snapshot, setSnapshot] = useState<{ workspace: string, result: Envelope<ServerEntryView[]> } | null>(null)
+  // Returning to the same workspace is a new visit, even at the same revision.
+  const visit = useMemo(() => ({ workspace }), [workspace])
+  const [snapshot, setSnapshot] = useState<{ visit: typeof visit, revision: number, servers: ServerEntryView[], error: RpcError | null } | null>(null)
+  const [pending, setPending] = useState(false)
   useEffect(() => {
-    if (workspace === null) return
-    let current = true
-    void rpc('servers.list', { workspace }).then(result => {
-      if (current) setSnapshot({ workspace, result })
-    })
-    return () => { current = false }
-  }, [workspace, revision])
-  const result = snapshot?.workspace === workspace ? snapshot.result : null
+    if (visit.workspace === null) return
+    const selected = visit.workspace
+    const controller = new AbortController()
+    let reading = false
+    const read = async () => {
+      if (reading) return
+      reading = true
+      setPending(true)
+      const result = await rpc('servers.list', { workspace: selected }, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      reading = false
+      setSnapshot(previous => ({
+        visit,
+        revision,
+        servers: result.ok ? result.value : previous?.visit === visit ? previous.servers : [],
+        error: result.ok ? null : result.error,
+      }))
+      setPending(false)
+    }
+    void read()
+    const stop = pollWhileVisible(STATUS_POLL_MS, () => { void read() })
+    return () => {
+      stop()
+      controller.abort()
+    }
+  }, [visit, revision])
+  const result = snapshot?.visit === visit ? snapshot : null
   return {
-    servers: result?.ok ? result.value : [],
-    serversError: result?.ok === false ? result.error : null,
+    servers: result?.servers ?? [],
+    serversError: result?.error ?? null,
+    refreshingServers: workspace !== null && (pending || result === null || snapshot?.revision !== revision),
     loadingServers: workspace !== null && result === null,
   }
 }

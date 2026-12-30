@@ -88,6 +88,9 @@ export function readConfig(home: string, workspace: string = DEFAULT_WORKSPACE):
     const index = raw.servers.findIndex(entry => !isRecord(entry))
     if (index >= 0)
       return { raw: null, exists: true, error: `the workspace config file has an entry at servers[${index}] that is not an object` }
+    const malformed = raw.servers.findIndex(entry => typeof entry.id !== 'string' || (entry.port != null && typeof entry.port !== 'number'))
+    if (malformed >= 0)
+      return { raw: null, exists: true, error: `invalid id or port at servers[${malformed}]` }
   }
   return { raw, exists: true, error: null }
 }

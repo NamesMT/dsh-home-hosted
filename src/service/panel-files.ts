@@ -4,7 +4,7 @@
  */
 import type { ServerEntry, ServerEntryPatch, ServerEntryView, WorkspaceSummary } from '../shared/contracts.js'
 import { findEntry, patchEntry, readConfig, removeEntry as removeConfigEntry, upsertEntry, writeConfig } from '../home-hosted/config-file.js'
-import { defaultWorkspace, readWorkspaces, serversFile } from '../home-hosted/layout.js'
+import { defaultWorkspace, migrationRefusal, readWorkspaces, serversFile } from '../home-hosted/layout.js'
 import type { ConfigReadResult, RawConfig } from '../home-hosted/config-file.js'
 import { PanelClient } from '../home-hosted/panel.js'
 import { HomeHostedError } from './error.js'
@@ -30,23 +30,28 @@ export function readForeignConfig(home: string, workspace: string = defaultWorks
  * live numbers; otherwise the registry plus each workspace's config file is
  * enough to name them and count their entries.
  */
-export async function workspaceSummaries(home: string, client: PanelClient | null, managedCount?: number): Promise<WorkspaceSummary[]> {
+export async function workspaceSummaries(home: string, client: PanelClient | null, { managedCount, foreign }: { managedCount?: number, foreign?: boolean } = {}): Promise<WorkspaceSummary[]> {
   try {
     if (client !== null) {
       const live = await client.listWorkspaces()
-      return live.map(entry => ({ id: entry.id, label: entry.label, servers: entry.serverCount, running: entry.runningCount, source: 'api' as const }))
+      return live.map(entry => ({ id: entry.id, label: entry.label, servers: entry.serverCount, running: entry.runningCount, incomplete: entry.configError ? true : undefined, source: 'api' as const }))
     }
   }
   catch {
     // The files remain the best available truth.
   }
   const registry = readWorkspaces(home)
+  if (foreign) {
+    const error = migrationRefusal(home) ?? registry.error
+    if (error)
+      throw new HomeHostedError(error, 'CONFIG_UNREADABLE')
+  }
   return registry.workspaces.map(entry => ({
     id: entry.id,
     label: entry.label,
     servers: managedCount !== undefined && entry.id === managedWorkspace()
       ? managedCount
-      : (readConfig(home, entry.id).raw?.servers ?? []).length,
+      : ((foreign ? readForeignConfig(home, entry.id) : readConfig(home, entry.id).raw)?.servers ?? []).length,
     running: 0,
     source: 'file',
   }))

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** The skill section reads its state after mount, so a failed dsh install is asserted on the mounted component. */
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot } from '../helpers/react-root.js'
 import { expect, it, vi } from 'vitest'
 import { rpc } from '../../src/client/api.js'
 import { englishTranslator as t } from '../../src/client/locales.js'

@@ -259,6 +259,7 @@ export interface ServerEntry {
   label?: string | null
   enabled?: boolean
   autostart?: boolean
+  persistent?: boolean
   command?: string
   args?: string[]
   cwd?: string
@@ -268,6 +269,7 @@ export interface ServerEntry {
   bind?: string
   onPortConflict?: OnPortConflict
   stop?: { killPortHolders?: boolean, [key: string]: unknown }
+  dependsOn?: string[]
   health?: Record<string, unknown>
   restart?: Record<string, unknown>
   [key: string]: unknown
@@ -296,6 +298,17 @@ export interface ServerEntryView {
   pid: number | null
   url: string | null
   config: ServerEntry
+  health?: string
+  exitCode?: number | null
+  exitSignal?: string | null
+  nextRetryAt?: number | null
+  unhealthySince?: number | null
+  recentEvents?: Array<{ ts: number, type: string, outcome?: 'ok' | 'failed', actor?: string, via?: string }>
+  restartRequired?: boolean
+  recoveryPaused?: boolean
+  snoozedUntil?: number
+  panelStopAction?: 'stop' | 'leave-running'
+  restartFields?: string[]
   /**
    * The panel stopped this entry because it could not serve, rather than someone asking.
    *
@@ -499,10 +512,12 @@ export interface CliStatus {
  * project, or run several panels from one install with different `--home`
  * roots. The plugin drives exactly one of them — the root it resolved.
  */
-export type InstanceSource = 'managed' | 'env' | 'sibling' | 'configured'
+export type InstanceSource = 'managed' | 'env' | 'sibling' | 'configured' | 'registry'
 
 /** One home-hosted panel: its state root, and the facts readable from it. */
 export interface InstanceView {
+  /** Launch context only. Never a routing or authorization decision. */
+  parent?: { home: string, workspaceId: string, serverId: string }
   /** The state root itself: what `--home` / `$HHOSTED_HOME` names. */
   home: string
   /** The panel this plugin drives. */
@@ -700,6 +715,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
 
 /** One workspace a panel serves, as the page lists them. */
 export interface WorkspaceSummary {
+  incomplete?: boolean
   id: string
   label: string
   servers: number

@@ -4,7 +4,7 @@
  * A plugin that owns one panel must not look like the only one on the machine.
  * When discovery finds more than one, the inventory is contributed as dynamic
  * runtime context (`ctx.systemPrompt.context`), so every model step knows the
- * managed panel, the others, and that this plugin cannot write to them.
+ * managed panel, the others, and how to target one explicitly.
  *
  * The contribution reads the service's cached inventory: assembly happens
  * before a model step and must never block on the disk.
@@ -35,11 +35,6 @@ export interface InstancesNoticeDeps {
  */
 export const INSTANCES_CONTEXT_ORDER = 130
 
-/** The exact text one assembly contributes, or `''` for nothing. */
-export function instancesContextText(instances: readonly InstanceView[], enabled: boolean): string {
-  return enabled ? instancesNoticeText(instances) ?? '' : ''
-}
-
 export function registerInstancesNotice(ctx: Context, deps: InstancesNoticeDeps): void {
   ctx.inject(['systemPrompt'], (scoped) => {
     const prompt = (scoped as unknown as { systemPrompt?: SystemPromptLike }).systemPrompt
@@ -48,7 +43,7 @@ export function registerInstancesNotice(ctx: Context, deps: InstancesNoticeDeps)
     scoped.effect(() => prompt.context({
       name: 'dsh-home-hosted:instances',
       order: INSTANCES_CONTEXT_ORDER,
-      text: () => instancesContextText(deps.instances(), deps.enabled()),
+      text: () => deps.enabled() ? instancesNoticeText(deps.instances()) ?? '' : '',
     }), 'dsh-home-hosted: instance notice')
   })
 }

@@ -35,6 +35,27 @@ async function listenPlain(body: string, contentType = 'text/plain'): Promise<st
 }
 
 describe('panel client', () => {
+  it('projects only matches in allowed workspaces and distinguishes malformed inventories', async () => {
+    const servers = [{ id: 'web', status: 'running', config: { command: 'private' }, restartRequired: true }, { id: 'db' }]
+    const state = { workspaces: ['prod', 'hidden', 'media'].map(id => ({ id, servers, configError: id === 'media' ? null : 'private details' })) }
+    const client = new PanelClient({ baseUrl: await listenPlain(JSON.stringify(state), 'application/json'), token: 'test' })
+    expect(await client.findServer('web', ['media', 'prod'])).toEqual({ incompleteWorkspaces: ['prod'], matches: [
+      { workspaceId: 'prod', status: 'running', restartRequired: true },
+      { workspaceId: 'media', status: 'running', restartRequired: true },
+    ] })
+    expect(await client.findServer('missing', null)).toEqual({ matches: [], incompleteWorkspaces: ['prod', 'hidden'] })
+    const broken = new PanelClient({ baseUrl: await listenPlain('{}', 'application/json'), token: 'test' })
+    await expect(broken.findServer('web', null)).rejects.toThrow('inventory')
+  })
+
+  it('rejects blank inventory identities and an empty list caused by a configuration error', async () => {
+    const client = async (body: object) => new PanelClient({ baseUrl: await listenPlain(JSON.stringify(body), 'application/json'), token: 'test' })
+    for (const workspace of [{ id: ' ', servers: [] }, { id: 'dev', servers: [{ id: '' }] }])
+      await expect((await client({ workspaces: [workspace] })).findServer('web', null)).rejects.toThrow('inventory')
+    const invalid = await client({ servers: [], fileError: 'broken workspace' })
+    await expect(invalid.listServers()).rejects.toMatchObject({ code: 'CONFIG_UNREADABLE' })
+  })
+
   it('reads, creates, patches, acts on and deletes entries', async () => {
     const panel = await stub({ token: 'secret' })
     const client = new PanelClient({ baseUrl: panel.url, token: 'acct:secret' })
@@ -135,6 +156,7 @@ describe('panel client', () => {
           ...(withWorkspaceId ? { workspaceId: 'alpha' } : {}),
           status: 'running',
           pid: 12,
+          history: { events: Array.from({ length: 6 }, (_, ts) => ({ ts, type: 'start', actor: 'agent', via: 'cli', client: 'private label', account: 'private account', detail: 'private args' })) },
           url: null,
           config: { id: 'worker', command: 'node' },
         }],
@@ -149,6 +171,9 @@ describe('panel client', () => {
 
     expect(servers[0]?.workspace).toBe('alpha')
     expect(servers[0]?.status).toBe('running')
+    expect(servers[0]?.recentEvents?.map(event => event.ts)).toEqual([5, 4, 3, 2, 1])
+    expect(servers[0]?.recentEvents?.[0]).toMatchObject({ actor: 'agent', via: 'cli' })
+    expect(JSON.stringify(servers)).not.toContain('private ')
     expect(seen[0]).toBe('/api/servers?workspace=alpha')
 
     // A payload with no workspace at all falls back to the client's own.

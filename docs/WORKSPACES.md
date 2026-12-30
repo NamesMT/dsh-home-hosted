@@ -23,6 +23,15 @@ The page and the agent tools are not limited to it. They list every workspace th
 not), and act on any of them by naming it: `workspace` on the payload, `?workspace=` on the API,
 `.hh/<workspace>/…` on disk.
 
+A workspace with a configuration error can show stale or missing services. The combined inventory keeps that warning visible during searches. Refresh the panel after repairing the configuration.
+
+In **Servers**, **Depends on** and **Required by** jump to related services in the selected
+workspace. Detailed mode shows direct relationships. Compact mode flags only dependency
+problems. A missing target is marked **not listed** and has no link.
+
+While the page is visible, the selected workspace refreshes every five seconds. A failed list
+refresh preserves the current draft and disables writes until the list loads again.
+
 An RPC call or CLI command that names no workspace means `default`.
 
 A pre-0.7 root is not read or written at all. It is recognised (`legacyRoot` on the status), refused on
@@ -34,12 +43,19 @@ state into `.hh/` — before installing 0.8. Nothing is changed or deleted by th
 `home-hosted` can be installed per project, and one install can run several panels from different
 `--home` roots. This plugin drives exactly one — the state root it resolved.
 
+Under **Panel → panels found**, choose **Browse workspaces** on another panel, then select
+a workspace to see its servers. These snapshots refresh on demand. The plugin uses an existing
+credential when available and otherwise shows saved configuration. Browsing creates no account
+and leaves the managed target unchanged.
+
 Discovery is bounded, never a scan of the disk: the managed root (always listed, even before its first
-start), `$HHOSTED_HOME`, the operator's `instanceRoots`, and the `~/.home-hosted*` siblings. Another
+start), `$HHOSTED_HOME`, the operator's `instanceRoots`, the `~/.home-hosted*` siblings and project panels registered in
+`~/.home-hosted/panels` (override with an absolute `HHOSTED_DISCOVERY_DIR` path). DSH includes this override
+in new boot entries. Registry entries must match the
+root, PID and start time in the runtime file. A live PID alone cannot prove the panel answers or exclude PID reuse. Declare stopped project panels in `instanceRoots`. Another
 root counts only when it holds a 0.7 `.hh`, a pre-0.7 `servers.config.json`, or a `run.json` with a
-live pid. The inventory is cached (`INSTANCES_CACHE_MS`); the prompt path re-measures a stale cache in
-place (`instancesNow()`), because a provider that only read a snapshot would never notice a panel
-started while this dsh was already running.
+live pid. Prompts use the last snapshot. After ten seconds the next prompt schedules a refresh
+and still uses the previous list. Use Refresh or the plugin tool below for an immediate scan.
 
 The agent is told rather than left to guess: with more than one panel found, `instancesNotice` adds one
 runtime-context line naming the managed panel and the others (`ctx.systemPrompt.context`). The agent
@@ -78,3 +94,8 @@ Machine-wide and self-referential endpoints are the exception: `status` describe
 this plugin manages (its payload already lists the others), and the OS boot entry is one entry for that
 same panel. Those refuse a `home` rather than ignoring it, so a caller is never left believing it aimed
 a boot entry at a panel it did not.
+
+In **Panel → Show all discovered servers**, search by panel path, workspace, service id
+or port. Up to four panels load at once. A panel can finish while another is still
+loading. Errors stay visible during search. Retrying a workspace preserves the other
+results. Refresh to take a new snapshot.

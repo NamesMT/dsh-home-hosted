@@ -53,7 +53,7 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
   // Wrapped: a seat without our namespace returns the raw key, which must
   // never reach the page — the bundled English copy takes over instead.
   const t = resolveTranslator(props.t)
-  const { data, error, loading, refresh } = useStatus()
+  const { data, error, loading, refresh, refreshing } = useStatus()
   const [actionError, setActionError] = useState<RpcError | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
@@ -65,7 +65,7 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
   const [serversVersion, setServersVersion] = useState(0)
   const activeWorkspace = viewing ?? data?.workspace ?? null
   const managed = activeWorkspace === data?.workspace
-  const { servers, serversError, loadingServers } = useWorkspaceServers(managed ? null : activeWorkspace, serversVersion)
+  const { servers, serversError, loadingServers, refreshingServers } = useWorkspaceServers(managed ? null : activeWorkspace, serversVersion)
 
   const run = useCallback<Runner>((key, call) => {
     setBusy(key)
@@ -191,7 +191,7 @@ export function HomeHostedPage(props: HomeHostedPageProps) {
       />
       {loadingServers
         ? <Hint>{t('loading')}</Hint>
-        : <ServersSection {...sectionProps} workspace={viewedWorkspace} servers={managed ? data.servers : servers} serversError={serversError} />}
+        : <ServersSection {...sectionProps} refreshing={managed ? refreshing || error !== null : refreshingServers} workspace={viewedWorkspace} servers={managed ? data.servers : servers} serversError={serversError} />}
     </div>
   )
 }

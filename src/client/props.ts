@@ -35,6 +35,7 @@ export interface WorkspacesSectionProps extends SectionProps {
  * own entries.
  */
 export interface ServersSectionProps extends SectionProps {
+  refreshing?: boolean
   /** The workspace these entries were read from. */
   workspace: string
   /** Its entries, as `servers.list` answered for it. */

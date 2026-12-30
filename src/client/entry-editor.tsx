@@ -8,13 +8,12 @@
  * and the panel's own `serverSchema` disagree, so a field the panel grows is never silently
  * missing here.
  */
-export const EDITOR_FIELDS = ['id', 'command', 'args', 'cwd', 'label', 'port', 'autostart', 'onPortConflict'] as const
+export const EDITOR_FIELDS = ['id', 'command', 'args', 'cwd', 'label', 'port', 'autostart', 'persistent', 'onPortConflict'] as const
 
 /** Panel fields no control here sets, on purpose — edit them in the panel. */
 export const OUT_OF_SCOPE_FIELDS = [
   'enabled',
   'bind',
-  'persistent',
   'onDemand',
   'env',
   'dataEnvs',
@@ -64,6 +63,7 @@ export interface EntryDraft {
   cwd: string
   /** Empty means the entry has no port. */
   port: string
+  persistent: TriState
   autostart: TriState
   /** Empty means the workspace default policy. */
   onPortConflict: '' | OnPortConflict
@@ -76,6 +76,7 @@ export const EMPTY_DRAFT: EntryDraft = {
   args: '',
   cwd: '',
   port: '',
+  persistent: 'inherit',
   autostart: 'inherit',
   onPortConflict: '',
 }
@@ -88,6 +89,7 @@ export function draftFromEntry(entry: ServerEntry): EntryDraft {
     args: (entry.args ?? []).join('\n'),
     cwd: entry.cwd ?? '',
     port: entry.port === null || entry.port === undefined ? '' : String(entry.port),
+    persistent: entry.persistent === undefined ? 'inherit' : entry.persistent ? 'on' : 'off',
     autostart: entry.autostart === undefined ? 'inherit' : entry.autostart ? 'on' : 'off',
     onPortConflict: entry.onPortConflict ?? '',
   }
@@ -130,7 +132,9 @@ export function createBodyFromDraft(draft: EntryDraft): ServerEntry | null {
   if (cwd.length > 0) entry.cwd = cwd
   const port = parsePort(draft.port)
   if (port !== 'invalid' && port !== null) entry.port = port
-  if (draft.autostart === 'on') entry.autostart = true
+  for (const key of ['autostart', 'persistent'] as const) {
+    if (draft[key] !== 'inherit') entry[key] = draft[key] === 'on'
+  }
   if (draft.onPortConflict !== '') entry.onPortConflict = draft.onPortConflict
   return entry
 }
@@ -146,18 +150,17 @@ export function patchFromDraft(entry: ServerEntry, draft: EntryDraft): ServerEnt
   const label = draft.label.trim()
   // Clearing sends `null`, which deletes the key; `''` would store an empty label, which
   // every `label ?? id` fallback reads as a label that is there and blank.
-  if (label !== (entry.label ?? '')) patch.label = label.length > 0 ? label : null
+  if (draft.label !== (entry.label ?? '') && label !== (entry.label ?? '')) patch.label = label.length > 0 ? label : null
   const command = draft.command.trim()
-  if (command.length > 0 && command !== (entry.command ?? '')) patch.command = command
+  if (draft.command !== entry.command && command.length > 0 && command !== (entry.command ?? '')) patch.command = command
   const args = parseArgs(draft.args)
-  if (!sameList(args, entry.args ?? [])) patch.args = args
+  if (draft.args !== (entry.args ?? []).join('\n') && !sameList(args, entry.args ?? [])) patch.args = args
   const cwd = draft.cwd.trim()
-  if (cwd.length > 0 && cwd !== (entry.cwd ?? '')) patch.cwd = cwd
+  if (draft.cwd !== entry.cwd && cwd.length > 0 && cwd !== (entry.cwd ?? '')) patch.cwd = cwd
   const port = parsePort(draft.port)
   if (port !== 'invalid' && port !== (entry.port ?? null)) patch.port = port
-  if (draft.autostart !== 'inherit') {
-    const enabled = draft.autostart === 'on'
-    if (entry.autostart !== enabled) patch.autostart = enabled
+  for (const key of ['autostart', 'persistent'] as const) {
+    if (draft[key] !== 'inherit' && entry[key] !== (draft[key] === 'on')) patch[key] = draft[key] === 'on'
   }
   if (draft.onPortConflict !== '' && draft.onPortConflict !== entry.onPortConflict)
     patch.onPortConflict = draft.onPortConflict
@@ -176,9 +179,13 @@ function Field({ label, hint, children }: { label: string, hint?: string, childr
   )
 }
 
-export function EntryEditor({ t, title, initial, submitLabel, busy, lockId, onSubmit, onCancel }: {
+export function EntryEditor({ t, title, initial, stored, managed, refreshing, offline, submitLabel, busy, lockId, onSubmit, onCancel }: {
   t: TranslateFn
   title: string
+  stored?: ServerEntry
+  managed?: boolean
+  refreshing?: boolean
+  offline?: boolean
   initial: EntryDraft
   submitLabel: string
   busy: boolean
@@ -187,6 +194,11 @@ export function EntryEditor({ t, title, initial, submitLabel, busy, lockId, onSu
   onSubmit: (draft: EntryDraft) => void
   onCancel: () => void
 }) {
+  const [baseline] = useState(initial)
+  const [wasManaged] = useState(managed)
+  const [originalArgs] = useState(() => [...(stored?.args ?? [])])
+  const stale = lockId && !offline && (wasManaged !== managed || !sameList(originalArgs, stored?.args ?? [])
+    || EDITOR_FIELDS.some(key => initial[key] !== baseline[key]))
   const [draft, setDraft] = useState<EntryDraft>(initial)
   const set = <K extends keyof EntryDraft>(key: K, value: EntryDraft[K]): void =>
     setDraft(current => ({ ...current, [key]: value }))
@@ -196,6 +208,9 @@ export function EntryEditor({ t, title, initial, submitLabel, busy, lockId, onSu
   const port = parsePort(draft.port)
   const missing = !lockId && idValue.length === 0
   const commandMissing = draft.command.trim().length === 0
+  const patch = stored && !stale && !offline ? patchFromDraft(stored, draft) : null
+  const changed = Object.keys(patch ?? {})
+  const nextStart = changed.filter(key => ['command', 'args', 'port', 'cwd', 'persistent', 'onPortConflict'].includes(key))
   const blocked = busy || missing || commandMissing || idInvalid || port === 'invalid'
 
   const invalidHint = missing || commandMissing
@@ -258,38 +273,51 @@ export function EntryEditor({ t, title, initial, submitLabel, busy, lockId, onSu
             onChange={event => set('port', event.target.value)}
           />
         </Field>
-        <Field label={t('fieldAutostart')}>
-          <Select
-            value={draft.autostart}
-            label={t('fieldAutostart')}
-            disabled={busy}
-            options={[
-              { value: 'inherit', label: t('fieldInherit') },
-              { value: 'on', label: t('yes') },
-              { value: 'off', label: t('no') },
-            ]}
-            onChange={value => set('autostart', value as TriState)}
-          />
-        </Field>
+        {(['autostart', 'persistent'] as const).map(key => {
+          const label = t(key === 'autostart' ? 'fieldAutostart' : 'fieldPersistent')
+          return (
+            <Field key={key} label={label}>
+              <Select
+                value={draft[key]}
+                label={label}
+                disabled={busy || managed}
+                options={[
+                  { value: 'inherit', label: t(lockId ? 'fieldUnchanged' : 'fieldInherit') },
+                  { value: 'on', label: t('yes') },
+                  { value: 'off', label: t('no') },
+                ]}
+                onChange={value => set(key, value as TriState)}
+              />
+            </Field>
+          )
+        })}
+        {managed && <Hint>{t('fieldManagedPolicy')}</Hint>}
         <Field label={t('fieldOnPortConflict')}>
           <Select
             value={draft.onPortConflict}
             label={t('fieldOnPortConflict')}
-            disabled={busy}
+            disabled={busy || managed}
             options={[
-              { value: '', label: t('fieldInherit') },
+              { value: '', label: t(lockId ? 'fieldUnchanged' : 'fieldInherit') },
               ...ON_PORT_CONFLICT_POLICIES.map(policy => ({ value: policy, label: policy })),
             ]}
             onChange={value => set('onPortConflict', value as EntryDraft['onPortConflict'])}
           />
         </Field>
         <Hint>{t('serversEditorHint')}</Hint>
+        <div aria-live="polite">
+          {offline && <Hint>{t('editOffline')}</Hint>}
+          {lockId && baseline.cwd && !draft.cwd.trim() && <Hint>{t('editCwdUnchanged')}</Hint>}
+          {stale && <Hint>{t('editStale')}</Hint>}
+          {changed.length > 0 && <Hint>{t('editChanges', { fields: changed.join(', ') })}</Hint>}
+          {nextStart.length > 0 && <Hint>{t('editNextStart', { fields: nextStart.join(', ') })}</Hint>}
+        </div>
         {blocked && !busy ? <Hint>{invalidHint}</Hint> : null}
         <div className="hh-btn-row">
           <Button
             variant="primary"
             busy={busy}
-            disabled={blocked}
+            disabled={blocked || refreshing || stale || (lockId && patch === null)}
             onClick={() => onSubmit(draft)}
           >
             {submitLabel}

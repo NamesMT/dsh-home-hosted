@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ApprovalClass, RpcEndpoint } from '../src/shared/contracts.js'
+import type { ApprovalClass, CliSource, RpcEndpoint } from '../src/shared/contracts.js'
 import { AGENT_TOOL_NAMES } from '../src/shared/contracts.js'
 import { PanelError } from '../src/home-hosted/panel.js'
 import type { AccountLimits } from '../src/home-hosted/account-limits.js'
@@ -30,7 +32,11 @@ function harness(options: {
   approval?: (reason: string) => string
   stopOk?: boolean
   limits?: AccountLimits
+  cliSource?: CliSource
   stdout?: string
+  timedOut?: boolean
+  panels?: { home: string, running: boolean, parent?: { home: string, workspaceId: string, serverId: string } }[]
+  locateServer?: (home: string, id: string, signal: AbortSignal) => Promise<unknown>
   api?: (method: string, path: string, body: unknown) => Promise<unknown>
 } = {}) {
   const scratch = tempDir()
@@ -71,6 +77,8 @@ function harness(options: {
   }
   const ctx = { inject: (_deps: string[], callback: (scopedContext: unknown) => void) => callback(scoped) }
   const service = {
+    locateServer: options.locateServer,
+    instances: async (refresh: boolean) => refresh ? options.panels ?? [{ home: FACTS.home, managed: true, url: null, running: false, servers: 8 }] : [],
     panelHome: () => FACTS.home,
     harnessEntryId: () => FACTS.entryId,
     agentLimits: (home?: string) => {
@@ -79,7 +87,7 @@ function harness(options: {
     },
     runCli: async (args: string[], stdin?: string) => {
       cli.push({ args, ...(stdin === undefined ? {} : { stdin }) })
-      return result(options.stdout ?? `ran ${args.join(' ')}`)
+      return { ...result(options.stdout ?? `ran ${args.join(' ')}`), cliSource: options.cliSource, timedOut: options.timedOut ?? false }
     },
     apiRequest: async (method: string, path: string, body: unknown) => {
       api.push({ method, path })
@@ -105,7 +113,49 @@ function harness(options: {
   return { tools, cli, api, calls, approvals, limited, settings, run }
 }
 
+it('redirects misplaced status filters before returning an unfiltered inventory', async () => {
+  const h = harness()
+  for (const flags of [['--status', 'stopped'], ['--status=stopped']])
+    expect(await h.run('cli', { args: ['status', '--server', 'web', ...flags] })).toMatch(/^refused: .*panels/)
+  expect(h.cli).toEqual([])
+})
+
+it('refreshes only shared panel metadata without launching a CLI', async () => {
+  const h = harness()
+  h.settings.update({ instancesNotice: true })
+  expect(JSON.parse(await h.run('cli', { args: ['panels'] }))).toEqual([
+    { home: FACTS.home, managed: true, url: null, running: false },
+  ])
+  for (const args of [['panels', '--json'], ['discover', '--json']])
+    expect(await h.run('cli', { args })).toBe(await h.run('cli', { args: ['panels'] }))
+  h.settings.update({ instancesNotice: false })
+  expect(await h.run('cli', { args: ['panels'] })).toContain('refused')
+  expect(h.cli).toEqual([])
+})
+
+it('shares parent launch hints only for a visible parent entry', async () => {
+  const parent = { home: FACTS.home, workspaceId: 'media', serverId: 'nested' }
+  const panels = [{ home: FACTS.home, running: true }, { home: '/child', running: true, parent }]
+  const list = async (workspaces: string[], servers: string[]) => {
+    const h = harness({ panels, limits: { known: true, who: 'account', scopes: ['read'], workspaces, servers } })
+    h.settings.update({ instancesNotice: true })
+    return JSON.parse(await h.run('cli', { args: ['panels'] }))[1]
+  }
+  expect(await list(['media'], ['nested'])).toMatchObject({ parent })
+  expect(await list(['other'], ['nested'])).not.toHaveProperty('parent')
+  expect(await list(['media'], ['other'])).not.toHaveProperty('parent')
+})
+
 describe('planCli', () => {
+  it('routes a resolved managed alias through the panel supervisor', () => {
+    const root = tempDir().path
+    const home = path.join(root, 'alias')
+    const real = path.join(root, 'real')
+    fs.mkdirSync(real)
+    fs.symlinkSync(real, home, 'junction')
+    expect(planCli(['--home', real, 'down'], { ...FACTS, home }).panel).toBe('stop')
+  })
+
   it('reads without asking', () => {
     for (const args of [['ls'], ['status', '--json'], ['logs', 'web', '--lines', '50'], ['job', 'log', 'nightly'], ['secret', 'ls', 'web'], ['skills', 'status'], ['skills', 'export', '-'], ['migrate', '--dry-run'], ['start', '--help'], ['show', 'web'], ['edit', 'web', '--set', 'port=1', '--dry-run'], ['workspace', 'ls'], ['job', 'edit', 'n', '--set', 'enabled=false', '--dry-run'], ['doctor'], ['usage', 'web', '--since', '24h'], ['history', 'ls'], ['snooze', 'web'], ['deploy-hook', 'web'], ['proxy', 'ls'], ['proxy', 'status']])
       expect(planCli(args, FACTS).verdict, args.join(' ')).toEqual({ kind: 'read' })
@@ -166,10 +216,15 @@ describe('planCli', () => {
       expect(plan.panel, args.join(' ')).toBeUndefined()
     }
     expect(planCli(['down', '--home', FACTS.home], FACTS)).toMatchObject({ panel: 'stop' })
-    expect(planCli(['up', '--port', '4000', '--home', '/elsewhere'], FACTS).verdict).toMatchObject({ kind: 'lifecycle' })
+    expect(planCli(['up', '--port', '4000', '--home', '/elsewhere'], FACTS).verdict.kind).toBe('refuse')
+    expect(planCli(['--home', '/elsewhere', 'restart'], FACTS).verdict.kind).toBe('refuse')
+    expect(planCli(['--home', '/elsewhere', 'restart', 'web'], FACTS).verdict.kind).toBe('lifecycle')
   })
 
   it('always asks before an undo, which can remove a server', () => {
+    const external = planCli(['--home', '/srv/other', 'history', 'undo', 'c1', '--yes'], FACTS).verdict
+    expect(external).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('another panel') })
+    expect(JSON.stringify(external)).not.toContain('/api/')
     expect(planCli(['history', 'undo', 'c1', '--yes'], FACTS).verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('/api/config-history') })
     expect(planApi('POST', '/api/config-history/c1/undo', FACTS)).toMatchObject({ kind: 'config', always: expect.any(String) })
     expect(planApi('POST', '/api/settings/history/c1/undo', FACTS)).toMatchObject({ kind: 'maintenance', always: expect.any(String) })
@@ -278,12 +333,32 @@ describe('the agent tools', () => {
 
   it('asks before a change, and runs nothing when the answer is not yes', async () => {
     const refused = harness({ approval: () => 'rejected' })
-    expect(await refused.run('cli', { args: ['start', 'web'] })).toContain('refused')
+    const denial = await refused.run('cli', { args: ['start', 'web'] })
+    expect(denial).toContain('refused')
+    expect(denial).not.toMatch(/Full access|auto-approve/i)
     expect(refused.cli).toEqual([])
     expect(refused.approvals[0]).toContain('lifecycle')
+    expect(refused.approvals[0]).toContain('{"home":"/srv/panel","workspace":"default"}')
 
     const allowed = harness({ approval: () => 'allowed-once' })
     expect(await allowed.run('cli', { args: ['start', 'web'] })).toContain('ran start web')
+  })
+
+  it('names the selected target before CLI and API changes', async () => {
+    const h = harness({ approval: () => 'rejected' })
+    await h.run('cli', { args: ['--home', '/srv/other', 'start', 'web', '-w', 'media'] })
+    await h.run('api', { method: 'POST', path: '/api/servers/web/restart?workspace=prod' })
+    await h.run('api', { method: 'POST', path: '/api/servers/web/restart' })
+    await h.run('api', { method: 'PUT', path: '/api/ddns' })
+    await h.run('cli', { args: ['down'] })
+    expect(h.approvals).toEqual([
+      expect.stringContaining('{"home":"/srv/other","workspace":"media"}'),
+      expect.stringContaining('{"home":"/srv/panel","workspace":"prod"}'),
+      expect.stringContaining('{"home":"/srv/panel","workspace":"default"}'),
+      expect.stringContaining('{"home":"/srv/panel","workspace":"default"} PUT /api/ddns'),
+      expect.stringContaining('{"home":"/srv/panel"}'),
+    ])
+    expect([h.cli, h.api, h.calls]).toEqual([[], [], []])
   })
 
   it('fails closed without an approval service, and skips asking under Full access or an auto-approved class', async () => {
@@ -294,6 +369,20 @@ describe('the agent tools', () => {
     expect(await auto.run('cli', { args: ['restart', 'web'] })).toContain('ran restart web')
     // Auto-approving lifecycle says nothing about the harness: that still asks.
     expect(await auto.run('cli', { args: ['stop', 'dsh'] })).toContain('no approval service')
+  })
+
+  it('never redirects an ambiguous service restart to the panel supervisor', async () => {
+    const h = harness({ sandbox: 'danger-full-access' })
+    for (const args of [['restart', '--server', 'web'], ['--home', '/other', 'restart', '--server=web']]) {
+      const result = await h.run('cli', { args })
+      expect(result).toMatch(/^refused:/)
+      expect(result).toContain('["restart","<id>","--workspace","<workspace>"]')
+    }
+    expect(await h.run('cli', { args: ['--home', 'default', 'restart', 'web'] })).toMatch(/^refused: .*absolute home/)
+    const repeated = ['--home', '/srv/other', '--home=/srv/panel', 'restart', 'web']
+    expect(await h.run('cli', { args: repeated })).toMatch(/^refused: .*--home only once/)
+    expect(h.calls).toEqual([])
+    expect(h.cli).toEqual([])
   })
 
   it('sends the panel itself through its supervisor, not the CLI', async () => {
@@ -313,6 +402,8 @@ describe('the agent tools', () => {
     const h = harness()
     await h.run('cli', { args: ['status'] })
     expect(h.cli[0]?.args).toEqual(['status', '--json'])
+    await h.run('cli', { args: ['status', '--json', '--upgrade'] })
+    expect(h.cli[1]?.args).toEqual(['status', '--upgrade', '--json'])
     expect(planCli(['add', 'web', '--', 'node', '--help'], FACTS).verdict.kind).toBe('config')
     expect(planApi('GET', 'https://example.org/api/state', FACTS).kind).toBe('refuse')
     expect(planApi('GET', '/api/%zz', FACTS).kind).toBe('refuse')
@@ -325,7 +416,7 @@ describe('the agent tools', () => {
     expect(await small.run('cli', { args: ['ls', '--json'] })).toBe('exit 0\n{"servers":[{"id":"web"}]}')
 
     const servers = Array.from({ length: 900 }, (_, index) => ({ id: `server-${index}`, status: 'running' }))
-    const document = await harness({ stdout: pretty({ servers }) }).run('cli', { args: ['status'] })
+    const document = await harness({ stdout: pretty({ servers }) }).run('cli', { args: ['ls', '--json'] })
     expect(document).toMatch(/^exit 0\n\(cut: the first 12000 of \d+ characters/)
     expect(document).toContain('{"servers":[{"id":"server-0"')
     expect(document.length).toBeLessThan(12_200)
@@ -352,10 +443,12 @@ describe('the agent tools', () => {
       const h = harness({ sandbox, limits, approval: () => 'allowed-once' })
       expect(await h.run('cli', { args: ['start', 'web', '-w', 'media'] })).toMatch(/^refused: this needs the lifecycle scope/)
       expect(await h.run('cli', { args: ['down'] })).toMatch(/^refused/)
+      expect(await h.run('cli', { args: ['diagnose', 'web', '-w', 'other'] })).toContain('may use only workspace media')
       expect(await h.run('cli', { args: ['show', 'web', '--home', '/elsewhere'] })).toContain('may use only workspace media')
       expect([h.approvals, h.cli, h.calls]).toEqual([[], [], []])
       expect(h.limited.at(-1)).toBe('/elsewhere')
       expect(await h.run('cli', { args: ['show', 'web', '-w', 'media'] })).toContain('ran show')
+      expect(await h.run('cli', { args: ['diagnose', 'web', '-w', 'media'] })).toContain('ran diagnose')
     }
   })
 
@@ -383,6 +476,8 @@ describe('the agent tools', () => {
 
   it('looks an undo up first: says what it touches, and never removes the harness with it', async () => {
     const changes = [
+      { id: 'conflict', changedSince: ['servers.web.port'], changes: [{ path: 'servers.web.port' }] },
+      { id: 'reordered', changes: [{ path: 'servers', before: [], after: [{ id: 'dsh' }] }] },
       { id: 'c1', changes: [{ path: 'servers.dsh', after: {} }] },
       { id: 'c2', changes: [{ path: 'servers.web.port', before: 1, after: 2 }] },
     ]
@@ -390,6 +485,9 @@ describe('the agent tools', () => {
     const undo = async (id: string, query = ''): Promise<string> => await h.run('api', { method: 'POST', path: `/api/config-history/${id}/undo${query}` })
     expect(await undo('c1')).toMatch(/^refused: "dsh" is the dsh harness/)
     expect(await undo('c1', '?workspace=default')).toMatch(/^refused/)
+    expect(await undo('conflict')).toContain('changed again since')
+    expect(await undo('reordered')).toContain('whole-list')
+    expect(h.approvals).toEqual([])
     expect(await undo('nope')).toMatch(/^refused: no change/)
     expect(h.api.some(call => call.method === 'POST')).toBe(false)
     expect(await undo('c2', '?workspace=media')).toBe('{"ok":true}')
@@ -492,7 +590,7 @@ describe('the agent tools', () => {
   it('asks for a restore and a stop-all in every spelling the panel accepts', () => {
     for (const path of ['/api/backups/restore?confirm=1', '/api/backups/restore?confirm=0&confirm=true', '/api/servers/stop-all', '/api/servers/stop-all?workspace=default'])
       expect(planApi('POST', path, FACTS), path).toMatchObject({ always: expect.any(String) })
-    expect(planApi('POST', '/api/servers/stop-all?workspace=staging', FACTS)).toEqual({ kind: 'lifecycle' })
+    expect(planApi('POST', '/api/servers/stop-all?workspace=staging', FACTS)).toMatchObject({ kind: 'lifecycle', always: expect.stringContaining('every server') })
   })
 
   it('refuses malformed arguments before anything runs', async () => {
@@ -513,6 +611,25 @@ describe('redactForAgent', () => {
     const plain = { servers: [] }
     expect(redactForAgent(plain)).toBe(plain)
   })
+
+  it('redacts webhook authorization headers in workspace settings and state payloads', () => {
+    const settings = {
+      notifications: {
+        destinations: [
+          { id: 'hook', kind: 'webhook', url: 'https://example.invalid', headers: { Authorization: 'Bearer top-secret', 'X-Key': 'abc' } },
+          { id: 'tg', kind: 'telegram' },
+        ],
+      },
+    }
+    expect(redactForAgent(settings)).toEqual({
+      notifications: {
+        destinations: [
+          { id: 'hook', kind: 'webhook', url: 'https://example.invalid', headers: { Authorization: '[redacted]', 'X-Key': '[redacted]' } },
+          { id: 'tg', kind: 'telegram' },
+        ],
+      },
+    })
+  })
 })
 
 describe('the declared parameters', () => {
@@ -521,4 +638,257 @@ describe('the declared parameters', () => {
     expect(schemaOf('api').properties.body?.type).toBe('object')
     expect(schemaOf('cli').properties.args?.type).toBe('array')
   })
+})
+
+it('warns on a bulk stop of this session and distinguishes a preview', () => {
+  const plan = ['bulk', 'stop', 'web,dsh', '--workspace', 'default']
+  expect(planCli(plan, FACTS).verdict.kind).toBe('read')
+  expect(planCli([...plan, '--apply'], FACTS).verdict).toMatchObject({ kind: 'lifecycle', always: expect.any(String) })
+  expect(planCli([...plan.slice(0, 4), 'media', '--apply'], FACTS).verdict).toEqual({ kind: 'lifecycle' })
+  expect(planCli([...plan, '--apply=true'], FACTS).verdict.kind).toBe('refuse')
+})
+
+it('protects the active session from maintenance and policy changes', () => {
+  for (const action of ['edit', 'maintenance'])
+    expect(planCli(['bulk', action, 'web,dsh', '-w', 'default', '--apply'], FACTS).verdict).toHaveProperty('always')
+  for (const flag of ['--compare', '--check-path', '--checkPath'])
+    expect(planCli(['show', 'web', flag, 'db'], FACTS).verdict.kind).toBe('refuse')
+})
+
+it('pages large inventories without losing service or problem rows', async () => {
+  const entries = Array.from({ length: 420 }, (_, i) => ({ workspaceId: 'prod', id: 'app-' + i, status: 'running' }))
+  const problems = Array.from({ length: 23 }, (_, i) => ({ workspaceId: 'prod', id: 'job-' + i, kind: 'job-failed' }))
+  const h = harness({ stdout: JSON.stringify({ entries, problems }) })
+  const seen = []
+  let offset: number | null = 0
+  do {
+    const output = await h.run('cli', { args: offset ? ['status', '--offset', String(offset)] : ['status'] })
+    const body = output.slice('exit 0\n'.length)
+    expect(body.length).toBeLessThanOrEqual(12000)
+    const page = JSON.parse(body)
+    expect(page.offset).toBe(offset)
+    expect(page.total).toBe(443)
+    seen.push(...page.entries, ...page.problems)
+    if (page.nextOffset !== null) expect(page.nextOffset).toBeGreaterThan(offset)
+    offset = page.nextOffset
+  } while (offset !== null)
+  expect(seen).toEqual([...entries, ...problems])
+})
+
+it('filters duplicate ids after applying workspace limits and omits unrelated metadata', async () => {
+  const entries = ['prod', 'media', 'hidden'].map(workspaceId => ({ workspaceId, id: 'web', attention: workspaceId !== 'prod' }))
+  const limits: AccountLimits = { known: true, who: 'a', scopes: ['read'], workspaces: ['prod', 'media'], servers: null }
+  const problems = entries.map(({ workspaceId }) => ({ workspaceId, id: 'sync', kind: 'job-failed', runId: 'run-' + workspaceId }))
+  const h = harness({ limits, stdout: JSON.stringify({ entries, unrelated: 'large', problems }) })
+  const read = async (...flags: string[]) => JSON.parse((await h.run('cli', { args: ['status', ...flags] })).slice('exit 0\n'.length))
+  expect(await read('--server', 'web')).toEqual({ entries: entries.slice(0, 2), problems: [], total: 2, nextOffset: null, offset: 0, limitedToWorkspaces: limits.workspaces })
+  expect(await read('--attention')).toMatchObject({ entries: [entries[1]], problems: problems.slice(0, 2), total: 3 })
+  expect(await read('--attention', '-w', 'media', '--offset', '1')).toMatchObject({ entries: [], problems: [problems[1]], total: 2 })
+  for (const flags of [['--workspace', 'media'], ['-w', 'media'], ['--workspace=media']])
+    expect(await read('--server', 'web', ...flags)).toMatchObject({ entries: [entries[1]], total: 1 })
+  expect(await read('--workspace', 'hidden')).toMatchObject({ entries: [], total: 0 })
+  expect((await read('--server', 'absent')).entries).toEqual([])
+  expect(h.cli[0]?.args).toEqual(['status', '--json'])
+  expect(await h.run('cli', { args: ['status', '--offset', '-1'] })).toMatch(/^refused:/)
+})
+
+it('distinguishes unavailable inventory and oversized rows from no matches', async () => {
+  const old = harness({ stdout: '{"running":true}' })
+  expect(await old.run('cli', { args: ['status', '--server', 'web'] })).toContain('"inventoryAvailable":false')
+  const big = harness({ stdout: JSON.stringify({ entries: [{ id: 'web', lastError: 'x'.repeat(14000) }, { id: 'db' }] }) })
+  const result = await big.run('cli', { args: ['status'] })
+  expect(JSON.parse(result.slice('exit 0\n'.length))).toMatchObject({ oversized: { id: 'web' }, nextOffset: 1 })
+})
+
+it('discards incomplete status before any unfiltered output reaches the agent', async () => {
+  const limits: AccountLimits = { known: true, who: 'a', scopes: ['read'], workspaces: ['prod'], servers: null }
+  const h = harness({ limits, stdout: '{"entries":[{"workspaceId":"hidden","id":"private"}' })
+  const output = await h.run('cli', { args: ['status'] })
+  expect(output).not.toContain('private')
+  expect(JSON.parse(output.slice('exit 0\n'.length))).toMatchObject({ inventoryAvailable: false, error: expect.any(String) })
+})
+
+it('keeps upgrade comparison and shutdown impact on continuation pages', async () => {
+  const entries = Array.from({ length: 500 }, (_, i) => ({ id: 'web-' + i, panelStopAction: 'stop' }))
+  const h = harness({ stdout: JSON.stringify({ comparison: 'same', inventoryAvailable: true, entries }) })
+  const read = async (...flags: string[]) => JSON.parse((await h.run('cli', { args: ['status', '--upgrade', ...flags] })).slice('exit 0\n'.length))
+  const first = await read()
+  expect(first.nextOffset).toBeGreaterThan(0)
+  const next = await read('--offset', String(first.nextOffset))
+  expect(next).toMatchObject({ comparison: 'same', inventoryAvailable: true, total: 500 })
+  expect(next.entries[0]).toEqual(entries[first.nextOffset])
+  expect(next.plugin).toEqual(first.plugin)
+  expect(next.plugin.target).toBe('managed')
+  expect(h.cli[1]?.args).toEqual(['status', '--upgrade', '--json'])
+})
+
+it('warns about a potentially active job on timeout without rerunning it', async () => {
+  const h = harness({ autoApprove: ['lifecycle'], timedOut: true, stdout: '' })
+  const args = ['job', 'run', 'sync', '--workspace', 'media', '--json']
+  expect(await h.run('cli', { args })).toMatch(/timed out.*job may still be running.*job runs/)
+  expect(h.cli).toEqual([{ args }])
+})
+
+it('distinguishes a checked panel from a matched service when the workspace name was supplied as the ID', async () => {
+  const panels = [{ home: 'main', running: true }, { home: 'other', running: true }]
+  const h = harness({ panels, locateServer: async (home, id) => ({ matches: id === 'web' || (home === 'main' && id === 'db') ? [{ workspaceId: 'default', status: 'running' }] : [] }) })
+  h.settings.update({ instancesNotice: true })
+  const lookup = async (id: string) => JSON.parse(await h.run('cli', { args: ['panels', '--server', id] }))
+  const single = await lookup('db')
+  expect(single).toMatchObject({ partial: false, matchingHomes: ['main'] })
+  expect(single).not.toHaveProperty('guidance')
+  expect(await lookup('default')).toMatchObject({ matchCount: 0, matchingHomes: [], guidance: expect.stringContaining('Do not select') })
+  expect(await lookup('web')).toMatchObject({ matchCount: 2, matchingHomes: ['main', 'other'], guidance: expect.stringContaining('ambiguous') })
+})
+
+it('matches workspace and service status without treating stopped panels as stopped services', async () => {
+  const panels = ['one', 'two', 'offline', 'unknown'].map(home => ({ home, running: home !== 'offline' }))
+  const locateServer = vi.fn(async (home: string) => home === 'unknown' ? null : { matches: [
+    { workspaceId: 'default', status: home === 'one' ? 'running' : 'stopped' },
+    { workspaceId: 'media', status: 'stopped' },
+  ] })
+  const h = harness({ panels, locateServer })
+  const lookup = (...filters: string[]) => h.run('cli', { args: ['panels', '--server', 'web', ...filters] })
+  for (const flags of [['--status'], ['--status', 'typo'], ['--workspace', 'a', '--workspace', 'b'], ['--apply']])
+    expect(await lookup(...flags)).toMatch(/^refused:/)
+  expect(locateServer).not.toHaveBeenCalled()
+  expect(JSON.parse(await lookup('--status', 'stopped', '--workspace', 'default'))).toMatchObject({
+    matchCount: 1, matchingHomes: ['two'], partial: true, guidance: expect.stringContaining('Confirm'), panels: [
+      { state: 'checked', matches: [] }, { state: 'checked', matches: [{ workspaceId: 'default', status: 'stopped' }] },
+      { state: 'stopped' }, { state: 'unavailable' },
+    ],
+  })
+})
+
+it('flags only configuration errors relevant to the requested workspace', async () => {
+  const h = harness({
+    panels: [{ home: 'main', running: true }],
+    locateServer: async () => ({ matches: [{ workspaceId: 'media', status: 'running' }], incompleteWorkspaces: ['other'] }),
+  })
+  const lookup = async (...flags: string[]) => JSON.parse(await h.run('cli', { args: ['panels', '--server', 'web', ...flags] }))
+  expect(await lookup()).toMatchObject({ partial: true, matchCount: 1, panels: [{ incompleteWorkspaces: ['other'] }] })
+  expect(await lookup('--workspace', 'media')).toMatchObject({ partial: false, matchCount: 1 })
+  expect(await lookup('--workspace', 'other')).toMatchObject({ partial: true, matchCount: 0, guidance: expect.stringContaining('Do not select') })
+})
+
+it('returns partial matches by the deadline, without checking stopped panels or starting more reads', async () => {
+  vi.useFakeTimers()
+  try {
+    const panels = ['main', 'offline', 'refused', 'slow', 'two', 'three', 'four', 'queued'].map(home => ({ home, running: home !== 'offline' }))
+    const locateServer = vi.fn(async (home: string, id: string, signal: AbortSignal) => {
+      if (home === 'main') return { matches: [{ workspaceId: 'media', status: 'running' }] }
+      if (home === 'refused') throw new Error('private error')
+      return await new Promise(resolve => signal.addEventListener('abort', () => resolve(null)))
+    })
+    const h = harness({ panels, locateServer })
+    const args = ['panels', '--server', 'web']
+    h.settings.update({ instancesNotice: false })
+    expect(await h.run('cli', { args })).toContain('refused')
+    expect(locateServer).not.toHaveBeenCalled()
+    h.settings.update({ instancesNotice: true })
+    const pending = h.run('cli', { args })
+    await vi.advanceTimersByTimeAsync(10_000)
+    const report = JSON.parse(await pending)
+    expect(report.id).toBe('web')
+    expect(report.panels[0]).toEqual({ home: 'main', state: 'checked', matches: [{ workspaceId: 'media', status: 'running' }] })
+    expect(report.panels[1].state).toBe('stopped')
+    expect(report.panels.slice(2).every((panel: { state: string }) => panel.state === 'unavailable')).toBe(true)
+    expect(locateServer.mock.calls.map(call => call[0])).toEqual(['main', 'refused', 'slow', 'two', 'three', 'four'])
+    expect(locateServer.mock.calls.every(([, id, signal]) => id === 'web' && signal.aborted)).toBe(true)
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
+it('distinguishes failed discovery from a checked panel with no matches', async () => {
+  const h = harness({ panels: [] })
+  h.settings.update({ instancesNotice: true })
+  expect(await h.run('cli', { args: ['panels', '--server', 'web'] })).toContain('discovery unavailable')
+})
+
+it.each(['dependency', 'path', 'config'] as const)('distinguishes the selected %s CLI from the running release', async (cliSource) => {
+  const h = harness({ cliSource, stdout: JSON.stringify({
+    cliVersion: '0.30.4', panelVersion: '0.22.3-rc.1', comparison: 'cli-newer', inventoryAvailable: true, entries: [],
+  }) })
+  const read = async (...prefix: string[]) => JSON.parse((await h.run('cli', { args: [...prefix, 'status', '--upgrade'] })).slice('exit 0\n'.length))
+  expect((await read()).plugin).toMatchObject({ target: 'managed', cliSource, cliMeetsMinimum: true, panelMeetsMinimum: false })
+  expect((await read('--home', '/srv/other')).plugin).toMatchObject({ target: 'external', guidance: expect.stringContaining('own installer') })
+})
+
+it('does not silently accept verification ignored by an older CLI', async () => {
+  const h = harness({ stdout: '{"comparison":"same","panelVersion":"0.30.4","entries":[]}' })
+  const args = ['status', '--upgrade', '--verify-version', '0.30.4']
+  expect(await h.run('cli', { args })).toMatch(/^failed: .*did not verify/)
+  const incomplete = harness({ stdout: JSON.stringify({ verification: { expected: '0.30.4', result: 'verified' }, panelVersion: '0.30.4', panelHealth: 'ok', inventoryAvailable: true }) })
+  expect(await incomplete.run('cli', { args })).toMatch(/^failed: .*did not verify/)
+  expect(h.cli[0]?.args).toEqual([...args, '--json'])
+  for (const flags of [['--verify-version', '0.30.4'], ['--upgrade', '--verify-version', 'latest'], ['--upgrade', '--verify-version=0.30.4']])
+    expect(await h.run('cli', { args: ['status', ...flags] })).toMatch(/^refused:/)
+  expect(h.cli).toHaveLength(1)
+})
+
+it('classifies and scopes settings, workspace settings, notify, ddns, host, proxy certs, logs clear and backup rm', () => {
+  expect(planCli(['host', '--json'], FACTS).verdict).toEqual({ kind: 'read' })
+  expect(planCli(['settings', 'show'], FACTS).verdict).toEqual({ kind: 'read' })
+  expect(planCli(['settings', 'set', 'host.diskUsedPercent=90'], FACTS).verdict).toMatchObject({ kind: 'maintenance', always: expect.stringContaining('panel-wide') })
+  expect(planCli(['settings', 'set', 'control.auth.enabled=false'], FACTS).verdict).toMatchObject({ kind: 'maintenance', always: expect.stringContaining('authentication') })
+  expect(planCli(['settings', 'patch', '--file', '-'], FACTS).verdict).toMatchObject({ kind: 'maintenance', always: expect.stringContaining('panel-wide') })
+  expect(planCli(['settings', 'patch', '--file', '/etc/passwd'], FACTS).verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('sandbox') })
+  expect(planCli(['settings', 'tls', 'clear', '--yes'], FACTS).verdict).toMatchObject({ kind: 'maintenance', always: expect.stringContaining('TLS') })
+  expect(planCli(['workspace', 'settings', 'show', '-w', 'media'], FACTS).verdict).toEqual({ kind: 'read' })
+  expect(planCli(['workspace', 'settings', 'set', 'defaults.autostart=true', '-w', 'media'], FACTS).verdict).toEqual({ kind: 'config' })
+  expect(planCli(['workspace', 'settings', 'patch', '--file', '-', '-w', 'media'], FACTS).verdict).toEqual({ kind: 'config' })
+  expect(planCli(['workspace', 'settings', 'patch', '--file', '/etc/passwd', '-w', 'media'], FACTS).verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('sandbox') })
+  expect(planCli(['workspace', 'stop-all'], FACTS).verdict).toMatchObject({ kind: 'lifecycle', always: expect.stringContaining(FACTS.entryId) })
+  expect(planCli(['notify', 'ls', '-w', 'media'], FACTS).verdict).toEqual({ kind: 'read' })
+  expect(planCli(['notify', 'preview'], FACTS).verdict).toEqual({ kind: 'read' })
+  expect(planCli(['notify', 'token', 'ops'], FACTS).verdict).toMatchObject({ kind: 'refuse' })
+  expect(planCli(['notify', 'token', 'ops', '--stdin'], FACTS).verdict).toEqual({ kind: 'config' })
+  expect(planCli(['notify', 'test', 'ops', '--yes'], FACTS).verdict).toMatchObject({ kind: 'config', always: expect.stringContaining('live test') })
+  expect(planCli(['ddns', 'status', '-w', 'media'], FACTS).verdict).toEqual({ kind: 'read' })
+  expect(planCli(['ddns', 'credentials', 'cf'], FACTS).verdict).toMatchObject({ kind: 'refuse' })
+  expect(planCli(['ddns', 'check', '--yes'], FACTS).verdict).toMatchObject({ kind: 'config', always: expect.stringContaining('DNS') })
+  expect(planCli(['proxy', 'cert', 'ls'], FACTS).verdict).toEqual({ kind: 'read' })
+  expect(planCli(['proxy', 'cert', 'rm', 'c1', '--yes'], FACTS).verdict).toMatchObject({ kind: 'maintenance', always: expect.stringContaining('TLS') })
+  expect(planCli(['logs', 'web', '--clear', '--persisted', '--yes'], FACTS).verdict).toMatchObject({ kind: 'lifecycle', always: expect.stringContaining('persisted') })
+  expect(planCli(['backup', 'ls'], FACTS).verdict).toEqual({ kind: 'read' })
+  expect(planCli(['backup', 'rm', 'old.zip', '--yes'], FACTS).verdict).toMatchObject({ kind: 'maintenance', always: expect.stringContaining('deletes') })
+
+  expect(cliNeed(['settings', 'show'], true)).toEqual({ scope: 'read', reads: true, spans: true })
+  expect(cliNeed(['settings', 'set', 'control.auth.enabled=false'], false)).toEqual({ scope: 'admin', reads: false, spans: true })
+  expect(cliNeed(['settings', 'patch', '--file', '-'], false)).toEqual({ scope: 'admin', reads: false, spans: true })
+  expect(cliNeed(['settings', 'tls', 'clear'], false)).toEqual({ scope: 'admin', reads: false, spans: true })
+  expect(cliNeed(['workspace', 'settings', 'set', 'logs.keep=2', '-w', 'media'], false)).toEqual({ scope: 'config', reads: false, workspace: 'media' })
+  expect(cliNeed(['workspace', 'stop-all', '-w', 'media'], false)).toEqual({ scope: 'lifecycle', reads: false, workspace: 'media', allServers: true })
+  expect(cliNeed(['notify', 'add', 'tg', '--kind', 'telegram', '-w', 'ops'], false)).toEqual({ scope: 'config', reads: false, workspace: 'ops' })
+  expect(cliNeed(['ddns', 'on', '-w', 'media'], false)).toEqual({ scope: 'config', reads: false, workspace: 'media' })
+
+  // API always-ask parity with CLI destructive and external-trigger actions.
+  for (const [method, path] of [
+    ['DELETE', '/api/backups/old.zip'],
+    ['DELETE', '/api/logs/web'],
+    ['DELETE', '/api/settings/tls'],
+    ['DELETE', '/api/proxy/certificates/c1'],
+    ['DELETE', '/api/ddns/credentials/cf'],
+    ['DELETE', '/api/notifications/destinations/ops/token'],
+    ['POST', '/api/ddns/check'],
+    ['POST', '/api/notifications/destinations/ops/test'],
+    ['POST', '/api/notifications/test-webhook'],
+  ] as const) {
+    expect(planApi(method, path, FACTS), `${method} ${path}`).toMatchObject({ always: expect.any(String) })
+  }
+
+  // Security guards: no host-side file export via logs --out, no boolean =value bypass,
+  // nested subcommands must precede flags, and notify detect-chats requires config scope.
+  expect(planCli(['logs', 'web', '--file', 'web.log', '--out', '/tmp/pwn'], FACTS).verdict).toMatchObject({ kind: 'refuse' })
+  expect(planCli(['logs', 'web', '--clear=true'], FACTS).verdict).toMatchObject({ kind: 'refuse' })
+  expect(planCli(['logs', 'web', '--clear', '--persisted=true'], FACTS).verdict).toMatchObject({ kind: 'refuse' })
+  expect(planCli(['workspace', 'settings', '-w', 'media', 'show'], FACTS).verdict).toMatchObject({ kind: 'refuse' })
+  expect(planCli(['settings', 'tls', '--yes', 'clear'], FACTS).verdict).toMatchObject({ kind: 'refuse' })
+  expect(planCli(['proxy', 'cert', '--json', 'ls'], FACTS).verdict).toMatchObject({ kind: 'refuse' })
+  expect(planCli(['notify', 'detect-chats', 'ops', '-w', 'media'], FACTS).verdict).toEqual({ kind: 'config' })
+  expect(cliNeed(['notify', 'detect-chats', 'ops', '-w', 'media'], false)).toEqual({ scope: 'config', reads: false, workspace: 'media' })
+  const hex = 'a'.repeat(64)
+  expect(planCli(['bulk', 'edit', 'web,api', '-w', 'media', '--set', 'autostart=true', '--if-preview', `web=${hex},api=${hex}`, '--apply'], FACTS).verdict).toEqual({ kind: 'config' })
 })

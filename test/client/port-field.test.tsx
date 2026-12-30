@@ -7,7 +7,7 @@
  * component only a test wants.
  */
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot } from '../helpers/react-root.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { englishTranslator as t } from '../../src/client/locales.js'
 import { PanelSection } from '../../src/client/section-panel.js'

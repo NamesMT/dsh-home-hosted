@@ -62,10 +62,14 @@ specific IP you select. dsh rejects wildcard addresses. On a multi-interface hos
 IP you want. The plugin updates its original loopback arguments on managed entries and preserves
 adopted or customized arguments.
 
-## The page's editor covers the common fields on purpose
+## Editing a server
 
-The page edits eight fields: id, command, args, working directory, label, port, autostart and
-port-conflict policy. The panel's own editor, which the page links to, sets every field.
+The page edits command, args, working directory, label, port, autostart, persistence and
+port-conflict policy. Choose the id at creation. For plugin-managed entries the last three
+policies are read-only. The preview lists changed fields and which apply at the next start.
+Saving an edit does not restart a server. Reopen the form if a refresh detects a newer edit.
+If the panel disconnects, leave the form open until it reconnects. Use the linked panel editor
+for other fields.
 
 An edit sends only the fields that differ from the stored entry, so a `bootstrap`, `envFile` or
 `restart` policy the page does not show is left exactly as it was.
@@ -131,3 +135,15 @@ Recovery runs from a read, which the page polls, so it is throttled (`ENTRY_RECO
 claims its attempt before its first await: a panel that refuses the create must not be hit once per
 poll, and two status calls racing each other must not both create the same entry. Desktop skips all of
 this — see **Desktop is a second surface**.
+
+When a service fails, **Servers** shows a troubleshooting hint and a link to its
+workspace logs. Exit codes, retry times and the start of a health failure appear
+when the panel reports them. A paused retry has no countdown during maintenance.
+
+### Troubleshooting a service
+
+A failed service card links to its workspace logs and shows the reported exit signal or code when
+available. Detailed view lists up to five recent events, newest first. An event such as
+`deploy · failed · agent · cli` identifies the actor category and channel recorded by the panel.
+It does not establish which individual initiated the action. The timeline omits launch arguments,
+account names and client labels.

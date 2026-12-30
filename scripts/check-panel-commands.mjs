@@ -15,9 +15,15 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
-/** Each answers one JSON document that has this key, on a home no panel has started in. */
+/** Each answers either a JSON document with `key`, or help text containing `text`, on a home no panel has started in. */
 const NEEDED = [
   { args: ['account', 'shared', '--json'], key: 'state' },
+  { args: ['diagnose', '--help'], text: 'home-hosted diagnose' },
+  { args: ['bulk', '--help'], text: 'home-hosted bulk' },
+  { args: ['host', '--help'], text: 'home-hosted host' },
+  { args: ['settings', '--help'], text: 'home-hosted settings' },
+  { args: ['ddns', '--help'], text: 'home-hosted ddns' },
+  { args: ['notify', '--help'], text: 'home-hosted notify' },
 ]
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -42,15 +48,20 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-home-hosted-panel-'))
 try {
   const env = { ...process.env, HHOSTED_HOME: scratch }
   delete env.HHOSTED_TOKEN
-  for (const { args, key } of NEEDED) {
+  for (const { args, key, text } of NEEDED) {
     const result = spawnSync(process.execPath, [cli, '--home', scratch, ...args], { env, encoding: 'utf8', timeout: 60_000 })
-    let answer = null
-    try {
-      answer = JSON.parse(result.stdout)
+    if (key !== undefined) {
+      let answer = null
+      try {
+        answer = JSON.parse(result.stdout)
+      }
+      catch {}
+      if (result.status !== 0 || typeof answer?.[key] !== 'string')
+        problems.push(`\`home-hosted ${args.join(' ')}\` does not answer: ${(result.stderr || result.error?.message || result.stdout || `exit ${result.status}`).trim()}`)
     }
-    catch {}
-    if (result.status !== 0 || typeof answer?.[key] !== 'string')
+    else if (result.status !== 0 || !result.stdout.includes(text)) {
       problems.push(`\`home-hosted ${args.join(' ')}\` does not answer: ${(result.stderr || result.error?.message || result.stdout || `exit ${result.status}`).trim()}`)
+    }
   }
 }
 finally {

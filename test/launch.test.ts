@@ -214,6 +214,14 @@ describe('resolveShimmedCli', () => {
  * and the `HOME=` line came to describe two different people.
  */
 describe('the environment a boot entry is written with', () => {
+  it('persists only absolute discovery directories from the boot account', () => {
+    const registry = path.resolve('project panels')
+    const entry = (dir?: string) => homeHostedEnv({ home: '/srv/hh', env: { HHOSTED_DISCOVERY_DIR: dir } }, launch)
+    expect(entry(registry).HHOSTED_DISCOVERY_DIR).toBe(registry)
+    expect(entry('relative')).not.toHaveProperty('HHOSTED_DISCOVERY_DIR')
+    expect(entry()).not.toHaveProperty('HHOSTED_DISCOVERY_DIR')
+  })
+
   it('reads PATH and HOME from the injected environment, not this process', () => {
     const env = homeHostedEnv(
       { home: '/srv/hh', env: { PATH: '/opt/injected/bin', HOME: '/home/injected' } },

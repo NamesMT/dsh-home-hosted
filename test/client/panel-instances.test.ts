@@ -97,8 +97,7 @@ describe('the agent notice toggle', () => {
   it('shows the setting and its explanation', () => {
     const markup = renderToStaticMarkup(createElement(AgentsSettingsBody, props(status([managed, other]))))
     expect(markup).toContain(en.instancesNoticeLabel)
-    // The apostrophe is escaped in the markup, so match the stable fragment.
-    expect(markup).toContain('Adds the panel inventory to the agent')
+    expect(markup).toContain(en.instancesNoticeHint)
   })
 })
 

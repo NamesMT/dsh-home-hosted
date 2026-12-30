@@ -12,12 +12,15 @@ export interface StubServerRecord {
   workspace?: string
   status?: string
   pid?: number | null
+  panelStopAction?: string
+  restartRequired?: boolean
   url?: string | null
   config: Record<string, unknown>
 }
 
 export interface StubWorkspaceRecord {
   id: string
+  configError?: string
   label?: string
 }
 
@@ -58,6 +61,8 @@ function view(record: StubServerRecord) {
     workspace: workspaceOf(record),
     status: record.status ?? 'stopped',
     pid: record.pid ?? null,
+    panelStopAction: record.panelStopAction,
+    restartRequired: record.restartRequired,
     url: record.url ?? null,
     config: record.config,
   }
@@ -140,6 +145,12 @@ export async function startStubPanel(options: { token?: string, acceptAnyToken?:
 
       const idMatch = /^\/api\/servers\/([^/]+)(?:\/(start|stop|restart|free-port))?$/.exec(path)
 
+      if (path === '/api/state' && method === 'GET') {
+        const ids = new Set([DEFAULT_WORKSPACE, ...servers.map(workspaceOf)])
+        send(200, { workspaces: [...ids].map(id => ({ id, servers: servers.filter(row => workspaceOf(row) === id).map(view) })) })
+        return
+      }
+
       if (path === '/api/workspaces' && method === 'GET') {
         const ids = new Set<string>([DEFAULT_WORKSPACE, ...workspaces.map(entry => entry.id), ...servers.map(workspaceOf)])
         const labels = new Map(workspaces.map(entry => [entry.id, entry.label ?? entry.id]))
@@ -149,6 +160,7 @@ export async function startStubPanel(options: { token?: string, acceptAnyToken?:
             return {
               id,
               label: labels.get(id) ?? id,
+              configError: workspaces.find(entry => entry.id === id)?.configError,
               serverCount: inWorkspace.length,
               runningCount: inWorkspace.filter(record => (record.status ?? 'stopped') === 'running').length,
               crashedCount: 0,

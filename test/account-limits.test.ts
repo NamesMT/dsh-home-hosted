@@ -201,3 +201,12 @@ describe('parity with the panel\'s API', () => {
     }
   })
 })
+
+it('checks every target of a bulk change and scopes the preview to its workspace', () => {
+  const plan = ['bulk', 'stop', 'web,db', '-w', 'media']
+  expect(refusal(plan, limits({ scopes: ['read'] }))).toBeNull()
+  expect(refusal(plan, limits({ workspaces: ['default'] }))).toContain('workspace media')
+  expect(refusal([...plan, '--apply'], limits({ scopes: ['read'] }))).toContain('lifecycle')
+  expect(refusal([...plan, '--apply'], limits({ servers: ['web'] }))).toContain('only web')
+  expect(refusal([...plan, '--apply'], limits({ servers: ['web', 'db'] }))).toBeNull()
+})

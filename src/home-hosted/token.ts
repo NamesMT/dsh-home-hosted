@@ -13,6 +13,7 @@ import process from 'node:process'
 import { errorMessage } from '../util/error.js'
 import type { RunResult } from '../util/exec.js'
 import { readJson, readText } from '../util/fsx.js'
+import { canonicalPath } from './instances.js'
 import { secretsFile, sharedCredentialFile } from './layout.js'
 
 export type CliExecutor = (args: string[], env: Record<string, string | undefined>) => Promise<RunResult>
@@ -30,7 +31,17 @@ export const PROGRAM_ACCOUNT_IDS: readonly string[] = [MANAGED_TOKEN_NAME, SHARE
 export const SHARED_ACCOUNT_SCOPES = ['read', 'logs', 'lifecycle', 'config', 'proxy'] as const
 
 /** A stable, unguessable file name for one state root's credential. */
-export function tokenSlot(home: string): string {
+export function tokenSlot(home: string, stateDir?: string): string {
+  const slot = slotForPath(canonicalPath(home))
+  if (stateDir && !fs.existsSync(storedTokenPath(stateDir, slot))) {
+    const legacy = slotForPath(home)
+    if (legacy !== slot && fs.existsSync(storedTokenPath(stateDir, legacy)))
+      return legacy
+  }
+  return slot
+}
+
+function slotForPath(home: string): string {
   return createHash('sha256').update(path.resolve(home)).digest('hex').slice(0, 16)
 }
 
@@ -159,7 +170,7 @@ function sharedSeenFile(stateDir: string, home: string): string {
 
 /** Whether this profile ever saw a shared account on this root. */
 export function sharedWasSeen(home: string, stateDir: string): boolean {
-  return fs.existsSync(sharedSeenFile(stateDir, home))
+  return fs.existsSync(sharedSeenFile(stateDir, home)) || fs.existsSync(path.join(stateDir, 'shared-account', slotForPath(home)))
 }
 
 /** Whether the plugin may make the shared account unasked: there never was one, nor a credential of its own. */

@@ -1,20 +1,8 @@
-/**
- * Which home-hosted panels exist on this machine.
- *
- * `home-hosted` is not one panel per machine: a person can install it per
- * project, or run several panels from one install with different `--home`
- * roots. This plugin drives exactly one of them — the root it resolved — so
- * discovery exists to name the others, to keep every action on the panel this
- * plugin owns, and to tell the agent that the machine has more than one.
- *
- * Discovery is bounded on purpose: the roots the plugin already knows (the
- * managed one, `$HHOSTED_HOME`, the operator's declared ones) and the
- * `~/.home-hosted*` siblings. A `--home` somewhere else on the disk is not
- * found by scanning for it; it is declared through `instanceRoots`.
- */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
+import { readJson } from '../util/fsx.js'
 import type { InstanceSource, InstanceView } from '../shared/contracts.js'
 import { expandHome } from '../util/paths.js'
 import { readConfig } from './config-file.js'
@@ -119,6 +107,27 @@ export function discoverInstances(options: InstanceDiscoveryOptions): InstanceVi
       candidates.push({ home: canonicalPath(path.join(homeDir, name)), source: 'sibling' })
   }
 
+  // Registry launch arguments are never executed. Match the current run before admitting a root.
+  const parents = new Map<string, NonNullable<InstanceView['parent']>>()
+  const registry = (options.homeDir === undefined && process.env.HHOSTED_DISCOVERY_DIR) || path.join(homeDir, '.home-hosted', 'panels')
+  for (const file of path.isAbsolute(registry) ? listDir(registry) ?? [] : []) {
+    if (!/^[1-9]\d*\.json$/.test(file))
+      continue
+    const record = readJson<{ dataRoot?: unknown, startedAt?: unknown, parent?: InstanceView['parent'] }>(path.join(registry, file))
+    if (typeof record?.dataRoot !== 'string' || !path.isAbsolute(record.dataRoot) || typeof record.startedAt !== 'number')
+      continue
+    const runtime = readRuntime(record.dataRoot)
+    if (runtime && runtime.dataRoot === record.dataRoot && runtime.startedAt === record.startedAt
+      && file === `${runtime.pid}.json` && alive(runtime.pid)) {
+      const home = canonicalPath(record.dataRoot)
+      candidates.push({ home, source: 'registry' })
+      const parent = record.parent
+      const valid = (id: unknown) => typeof id === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(id)
+      if (parent && typeof parent.home === 'string' && path.isAbsolute(parent.home) && valid(parent.workspaceId) && valid(parent.serverId))
+        parents.set(home, { home: canonicalPath(parent.home), workspaceId: parent.workspaceId, serverId: parent.serverId })
+    }
+  }
+
   const seen = new Set<string>()
   const views: InstanceView[] = []
   for (const candidate of candidates) {
@@ -130,6 +139,12 @@ export function discoverInstances(options: InstanceDiscoveryOptions): InstanceVi
     if (candidate.source !== 'managed' && !isStateRoot(candidate.home))
       continue
     views.push(viewOf(candidate, managed, envHome, hostingEntryId.length > 0, alive))
+  }
+  const live = new Set(views.filter(view => view.running).map(view => view.home))
+  for (const view of views) {
+    const parent = parents.get(view.home)
+    if (view.running && parent && parent.home !== view.home && live.has(parent.home))
+      view.parent = parent
   }
   views.sort((left, right) => (left.managed === right.managed ? left.home.localeCompare(right.home) : left.managed ? -1 : 1))
   return views
@@ -160,6 +175,7 @@ export function instancesNoticeText(instances: readonly InstanceView[]): string 
   return [
     `home-hosted: ${instances.length} panels were found on this machine, and this plugin manages only ${describeInstance(managed)}.`,
     `Other panels: ${others.map(describeInstance).join('; ')}.`,
-    'Act on the managed panel unless the user names another. For another, start home_hosted_cli\'s args with its root, e.g. ["--home","<root>","status"]; a change there asks the user first, unless this session has full access. home_hosted_api reaches only the managed panel.',
+    'home_hosted_api reaches only the managed panel. For another panel use home_hosted_cli with ["--home","<root>","status"]. Changes there require approval unless the session has full access.',
+    'To locate a service, pass its ID to home_hosted_cli, e.g. {"args":["panels","--server","web"]}. Match the home and workspace. Ask before acting if ambiguous or unavailable.',
   ].join(' ')
 }

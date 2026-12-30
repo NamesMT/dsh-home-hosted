@@ -57,12 +57,12 @@ describe('the entry editor\'s field scope', () => {
     // `EntryDraft` is what the form holds; a field the draft cannot carry cannot be
     // rendered, and one it carries but does not render would be silently dropped.
     expect([...EDITOR_FIELDS].sort()).toEqual([
-      'args', 'autostart', 'command', 'cwd', 'id', 'label', 'onPortConflict', 'port',
+      'args', 'autostart', 'command', 'cwd', 'id', 'label', 'onPortConflict', 'persistent', 'port',
     ])
   })
 
   /**
-   * Rendered, not read: a list can claim eight fields while the component shows
+   * Rendered, not read: a list can claim nine fields while the component shows
    * seven, which is exactly how a field becomes unreachable without anyone noticing.
    * `EntryDraft` is what the form holds, so the fields it carries and the fields on
    * screen must be the same set.
@@ -79,7 +79,7 @@ describe('the entry editor\'s field scope', () => {
       onCancel: () => {},
     }))
     const labels = [...markup.matchAll(/class="hh-field-label">([^<]*)</g)].map(match => match[1]!)
-    // The English labels, in render order, for the eight declared fields.
+    // The English labels, in render order, for the declared fields.
     expect(labels).toEqual([
       englishTranslator('fieldId'),
       englishTranslator('fieldCommand'),
@@ -88,6 +88,7 @@ describe('the entry editor\'s field scope', () => {
       englishTranslator('fieldLabel'),
       englishTranslator('fieldPort'),
       englishTranslator('fieldAutostart'),
+      englishTranslator('fieldPersistent'),
       englishTranslator('fieldOnPortConflict'),
     ])
     expect(labels).toHaveLength(EDITOR_FIELDS.length)

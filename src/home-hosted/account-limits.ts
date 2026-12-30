@@ -26,8 +26,11 @@ export interface CliNeed {
   workspace?: string
   /** It reaches every workspace, which a workspace limit cannot narrow. */
   spans?: boolean
+  /** It acts on every server in the workspace, which a server limit blocks. */
+  allServers?: boolean
   /** The server it names, when a server limit covers the act. */
   server?: string
+  servers?: string[]
   /** It shows what servers or jobs printed or used, which a server limit covers too. With no `server`, nobody can say whose. */
   shows?: boolean
   /** It starts the panel itself. */
@@ -136,9 +139,9 @@ export function limitRefusal(need: CliNeed, limits: AccountLimits, defaultWorksp
   }
   if (servers !== null && need.scope === 'lifecycle') {
     const only = `${who} may start, stop, restart or deploy ${servers.length === 0 ? 'no server' : `only ${servers.join(', ')}`}`
-    if (need.spans === true)
-      return `this stops every server, and ${only}. ${ask}`
-    if (need.server !== undefined && !servers.includes(need.server))
+    if (need.spans === true || need.allServers === true)
+      return `this acts on every server, and ${only}. ${ask}`
+    if (need.servers?.some(id => !servers.includes(id)) || (need.server !== undefined && !servers.includes(need.server)))
       return `${only}. ${ask}`
   }
   return null

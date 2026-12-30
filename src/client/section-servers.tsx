@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import type { EntryIntent, FreePortResult, ServerEntry, ServerEntryPatch, ServerEntryView } from '../shared/contracts.js'
 import { rpc } from './api.js'
 import type { EntryDraft } from './entry-editor.js'
@@ -98,7 +98,7 @@ function ServerActions({ handoff, t, workspace, server, run, busy, offline, onEd
       >
         {t('serversRestart')}
       </Button>
-      <Button variant="ghost" disabled={offline} onClick={onEdit}>
+      <Button variant="ghost" disabled={offline || server.status === 'unknown'} onClick={onEdit}>
         {t('serversEdit')}
       </Button>
       <Button variant="ghost" disabled={offline} onClick={onDelete}>
@@ -119,15 +119,65 @@ function ServerActions({ handoff, t, workspace, server, run, busy, offline, onEd
  * The status chip. An entry the panel gave up on is `stopped`, exactly like one switched off on
  * purpose, so `stoppedByPanel` separates them.
  */
-function StatusChip({ t, server }: { t: ServersSectionProps['t'], server: ServerEntryView }) {
+export function StatusChip({ t, server }: { t: ServersSectionProps['t'], server: ServerEntryView }) {
+  const alerts = server.snoozedUntil && server.snoozedUntil > Date.now()
+    ? <Chip tone="warn">{t(server.recoveryPaused ? 'serversMaintenance' : 'serversAlertsPaused', { until: new Date(server.snoozedUntil).toLocaleString() })}</Chip>
+    : null
   if (server.stoppedByPanel === true && server.status === 'stopped') {
     return (
       <span title={t('serversStoppedByPanel')}>
         <Chip tone="warn">{t('serversStopped')}</Chip>
+        {alerts}
       </span>
     )
   }
-  return <Chip tone={server.status === 'running' ? 'ok' : 'idle'}>{server.status}</Chip>
+  const running = server.status === 'running'
+  const unhealthy = running && server.health === 'unhealthy'
+  const warning = unhealthy || server.status === 'crashed' || server.status === 'conflict' || server.status === 'backoff'
+  return (
+    <>
+      <Chip tone={warning ? 'warn' : running ? 'ok' : 'idle'}>
+        {unhealthy ? t('serversUnhealthy') : server.status}
+      </Chip>
+      {alerts}
+      {server.restartRequired && (
+        <Chip tone="warn">
+          {t('serversPendingRestart')}{server.restartFields?.length ? ` · ${server.restartFields.join(', ')}` : ''}
+        </Chip>
+      )}
+    </>
+  )
+}
+
+function Troubleshooting({ t, server, workspace, panelUrl }: {
+  t: ServersSectionProps['t']
+  server: ServerEntryView
+  workspace: string
+  panelUrl: string | null
+}) {
+  const unhealthy = server.status === 'running' && server.health === 'unhealthy'
+  const retrying = server.status === 'backoff'
+  const conflict = server.status === 'conflict'
+  const gaveUp = server.status === 'stopped' && server.stoppedByPanel
+  if (!unhealthy && !retrying && !conflict && !gaveUp && server.status !== 'crashed')
+    return null
+  const logs = panelUrl && /^https?:\/\//i.test(panelUrl)
+    ? `${panelUrl.replace(/\/+$/, '')}/w/${encodeURIComponent(workspace)}/logs?server=${encodeURIComponent(server.id)}`
+    : null
+  const hint = unhealthy || gaveUp ? 'serverProbeHint' : conflict ? 'serverConflictHint' : 'serverCrashHint'
+  return (
+    <Note tone="warn" title={server.id}>
+      <p>{t(hint)}</p>
+      <div className="hh-btn-row">
+        {(retrying || server.status === 'crashed') && (server.exitSignal
+          ? t('serverExitSignal', { signal: server.exitSignal })
+          : server.exitCode != null && t('serverExitCode', { code: String(server.exitCode) }))}
+        {unhealthy && server.unhealthySince != null && t('serverUnhealthySince', { time: new Date(server.unhealthySince).toLocaleString() })}
+        {retrying && !server.recoveryPaused && server.nextRetryAt != null && t('serverRetryAt', { time: new Date(server.nextRetryAt).toLocaleString() })}
+        {logs && <Link href={logs}>{t('serverLogs')}</Link>}
+      </div>
+    </Note>
+  )
 }
 
 /** One machine value on a single line; the full text lives in the title. */
@@ -136,16 +186,66 @@ function OneLine({ text }: { text: string }) {
   return <span className="hh-nowrap" title={text}><Code>{text}</Code></span>
 }
 
-export function ServersSection({ t, status, run, busy, uiStyle, workspace, servers, serversError }: ServersSectionProps) {
-  const offline = !status.panel.reachable || busy !== null
+function dependencyWarning(target: ServerEntryView | undefined, t: ServersSectionProps['t']): string | null {
+  if (!target) return t('serversNotListed')
+  if (target.config.enabled === false) return t('serversDisabled')
+  if (target.status === 'stopped' && target.stoppedByPanel) return t('serversStopped')
+  if (target.status === 'running' && target.health === 'unhealthy') return t('serversUnhealthy')
+  if (['crashed', 'conflict', 'backoff'].includes(target.status)) return target.status
+  return null
+}
+
+export function ServersSection({ t, status, run, busy, uiStyle, workspace, servers: rows, serversError, refreshing }: ServersSectionProps) {
+  const servers = rows.filter(row => row.workspace === workspace)
   const unavailable = serversError !== null || (workspace === status.workspace && Boolean(status.lastError))
+  const offline = unavailable || !status.panel.reachable || busy !== null
   // The intent belongs to the managed workspace only: a same-named entry in
   // another workspace is a different server, so it must not inherit its badge.
   const intents = new Map<string, EntryIntent>(
     workspace === status.workspace
-      ? (status.entries ?? []).map(entry => [entry.intent.id, entry.intent])
+      ? (status.entries ?? []).filter(entry => entry.managed).map(entry => [entry.intent.id, entry.intent])
       : [],
   )
+  const live = !refreshing && !unavailable && status.panel.reachable
+  const names = useRef(new Map<string, HTMLSpanElement>())
+  const byId = new Map(servers.map(server => [server.id, server]))
+  const dependencies = new Map<string, string[]>()
+  const dependents = new Map<string, string[]>()
+  for (const { id, config } of byId.values()) {
+    if (!Array.isArray(config.dependsOn)) continue
+    const ids = [...new Set(config.dependsOn.filter(value => typeof value === 'string' && value !== id))]
+    dependencies.set(id, ids)
+    for (const target of ids) {
+      const callers = dependents.get(target) ?? []
+      callers.push(id)
+      dependents.set(target, callers)
+    }
+  }
+  const serverName = (id: string) => (
+    <span className="hh-item-name hh-server-target" tabIndex={-1} ref={node => {
+      if (node) names.current.set(id, node)
+      else names.current.delete(id)
+    }}>{id}</span>
+  )
+  const related = (ids: string[] | undefined, requiredBy = false) => {
+    if (!ids?.length) return null
+    const items = ids.map(id => {
+      const target = byId.get(id)
+      const warning = !unavailable && status.panel.reachable && !requiredBy ? dependencyWarning(target, t) : null
+      if (uiStyle === 'compact' && !warning) return null
+      return (
+        <span className="hh-relation" key={id}>
+          {target
+            ? <button type="button" className="hh-link hh-relation-jump" onClick={() => names.current.get(id)?.focus()}>{id}</button>
+            : <span>{id}</span>}
+          {live && warning && <Chip tone="warn">{warning}</Chip>}
+        </span>
+      )
+    })
+    return items.some(Boolean)
+      ? <Spec label={t(requiredBy ? 'serversRequiredBy' : 'serversDependsOn')}><span className="hh-relations">{items}</span></Spec>
+      : null
+  }
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<ScopedSelection<string> | null>(null)
   const [deleting, setDeleting] = useState<ScopedSelection<string> | null>(null)
@@ -270,6 +370,7 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
               title={t('serversCreateTitle')}
               initial={draftFromEntry({ id: '', command: '' })}
               submitLabel={t('serversCreate')}
+              refreshing={offline || refreshing}
               busy={busy === 'servers.create'}
               lockId={false}
               onSubmit={draft => { void submitCreate(draft) }}
@@ -287,6 +388,7 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
                 <Button onClick={() => setFreeing(null)}>{t('confirmCancel')}</Button>
                 <Button
                   variant="danger"
+                  disabled={offline}
                   busy={busy === busyKey(workspace, 'servers.freePort', freeTarget.id)}
                   onClick={() => { void freePort(freeTarget) }}
                 >
@@ -311,6 +413,10 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
                         t={t}
                         title={t('serversEditTitle', { id: server.id })}
                         initial={draftFromEntry(config)}
+                        stored={config}
+                        refreshing={refreshing || busy !== null}
+                        offline={unavailable || !status.panel.reachable || server.status === 'unknown'}
+                        managed={intents.has(server.id)}
                         submitLabel={t('serversSave')}
                         busy={busy === busyKey(workspace, 'servers.update', server.id)}
                         lockId
@@ -327,6 +433,7 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
                           <Button onClick={() => setDeleting(null)}>{t('confirmCancel')}</Button>
                           <Button
                             variant="danger"
+                            disabled={offline}
                             busy={busy === busyKey(workspace, 'servers.delete', server.id)}
                             onClick={() => { void removeEntry(server.id) }}
                           >
@@ -353,14 +460,17 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
                   />
                 )
 
+                const troubleshooting = live
+                  ? <Troubleshooting server={server} workspace={workspace} panelUrl={status.panel.url} t={t} />
+                  : null
                 if (uiStyle === 'detailed') {
                   const args = (config.args ?? []).join(' ')
                   const cwd = config.cwd ?? ''
-                  const persistent = intents.get(server.id)?.persistent
+                  const persistent = config.persistent ?? intents.get(server.id)?.persistent
                   return (
                     <article className="hh-card" key={server.id}>
                       <div className="hh-card-head">
-                        <span className="hh-item-name">{server.id}</span>
+                        {serverName(server.id)}
                         <StatusChip t={t} server={server} />
                         {persistent === true
                           ? (
@@ -375,6 +485,7 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
 
                       {/* The card face is the server's live state; its config is one
                           disclosure down, not the first thing a person reads. */}
+                      {troubleshooting}
                       <div className="hh-card-facts">
                         <Spec label={t('serversUrl')}>
                           {server.url === null ? dash(server.url) : <Link href={server.url}>{server.url}</Link>}
@@ -385,6 +496,18 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
                           {config.autostart === undefined ? EMPTY : config.autostart ? t('yes') : t('no')}
                         </Spec>
                       </div>
+
+                      {related(dependencies.get(server.id))}
+                      {related(dependents.get(server.id), true)}
+                      {server.recentEvents?.length ? (
+                        <Details label={t('serversRecentEvents')}>
+                          {server.recentEvents.map(({ ts, type, outcome, actor, via }, index) => (
+                            <Spec key={index} label={new Date(ts).toLocaleString()}>
+                              {[type, outcome, actor, via].filter(Boolean).join(' · ')}
+                            </Spec>
+                          ))}
+                        </Details>
+                      ) : null}
 
                       <Details label={t('serversConfiguration')}>
                         <Spec label={t('serversCommand')}>
@@ -418,7 +541,7 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
                   <Fragment key={server.id}>
                     <div className="hh-item">
                       <span className="hh-item-main">
-                        <span className="hh-item-name">{server.id}</span>
+                        {serverName(server.id)}
                         <StatusChip t={t} server={server} />
                         {server.url === null ? null : <Link href={server.url}>{server.url}</Link>}
                       </span>
@@ -428,6 +551,8 @@ export function ServersSection({ t, status, run, busy, uiStyle, workspace, serve
                         : <span className="hh-item-meta">{`${t('serversPid')} ${server.pid}`}</span>}
                       <span className="hh-item-actions">{actions}</span>
                     </div>
+                    {related(dependencies.get(server.id))}
+                    {troubleshooting}
                     {editor}
                     {confirmation}
                   </Fragment>

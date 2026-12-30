@@ -12,13 +12,15 @@
  * A CLI call also stays within what the shared agent account may do (`home-hosted/account-limits.ts`),
  * since the CLI runs as the owner. The call itself runs host-side, outside the session's file sandbox, against the managed root.
  */
+import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import path from 'node:path'
+import { canonicalPath } from './home-hosted/instances.js'
 import type { AgentToolName, ApprovalClass } from './shared/contracts.js'
 import { AGENT_TOOL_NAMES, isRecord } from './shared/contracts.js'
 import type { CliNeed } from './home-hosted/account-limits.js'
+import { statusPage, statusQuery, upgradeReport } from './home-hosted/status-page.js'
 import { limitRefusal, narrowStatus } from './home-hosted/account-limits.js'
 import type { HomeHostedService } from './service.js'
 import type { SettingsStore } from './settings.js'
@@ -75,10 +77,10 @@ interface Facts {
 }
 
 /** Flags that take the next word as their value, in any command. One the CLI does not know there is refused by it. */
-const VALUE_FLAGS = new Set(['--home', '--project', '--workspace', '-w', '--lines', '--search', '--stream', '--since', '--events', '--port', '-p', '--host', '--servers', '--token', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule', '--for', '--limit', '--deploy-step', '--server', '--url', '--path', '--tls', '--email', '--http-port', '--https-port', '--networks'])
+const VALUE_FLAGS = new Set(['--if-preview', '--compare', '--check-path', '--template', '--home', '--project', '--workspace', '-w', '--lines', '--search', '--stream', '--since', '--events', '--port', '-p', '--host', '--servers', '--token', '--cwd', '--target', '--dir', '--scope', '--secret-env', '--id', '--env', '--name', '--run', '--password', '--include', '--exclude', '--from', '--label', '--asset', '--repo', '--tag', '--file', '--mechanism', '--set', '--unset', '--patch', '--schedule', '--for', '--limit', '--deploy-step', '--server', '--url', '--path', '--tls', '--email', '--http-port', '--https-port', '--networks', '--cert', '--key', '--dns-account', '--staging', '--dns01', '--dns01-resolvers', '--kind', '--chat-id', '--method', '--format', '--header', '--enabled', '--use-own-settings', '--quiet-hours', '--out', '--provider', '--account', '--types', '--ttl', '--zone', '--proxied', '--ipv4', '--ipv6', '--ipv4-url', '--ipv6-url', '--interval', '--match', '--verify-version', '--offset'])
 
 /** Flags that never take a value, so a flag after one is surely a flag. */
-const BOOLEAN_FLAGS = new Set(['--json', '--yes', '-y', '--all', '--timestamps'])
+const BOOLEAN_FLAGS = new Set(['--json', '--yes', '-y', '--all', '--timestamps', '--orphan', '--with-persistent', '--files', '--clear', '--persisted', '--clear-headers', '--headers-stdin', '--stdin', '--metrics', '--upstream-skip-verify', '--no-upstream-skip-verify'])
 
 /** The words that are neither flags nor their values, as the CLI pairs them: those after `--` count too. */
 export function positionals(args: readonly string[]): string[] {
@@ -108,7 +110,7 @@ function pairWords(args: readonly string[]): { words: string[], workspace?: stri
 }
 
 /** Commands that name one server or job. Its id is the word after them, or after a group's subcommand. */
-const ID_COMMANDS = new Set(['start', 'stop', 'restart', 'free-port', 'deploy', 'show', 'edit', 'rm', 'logs', 'job', 'secret', 'usage', 'snooze', 'deploy-hook'])
+const ID_COMMANDS = new Set(['start', 'stop', 'restart', 'free-port', 'deploy', 'diagnose', 'show', 'edit', 'rm', 'logs', 'job', 'secret', 'usage', 'snooze', 'deploy-hook'])
 
 /** `<id>` or `<workspace>/<id>`, which later releases take where a command reads. */
 function entryRef(word: string): { id: string, workspace?: string } | null {
@@ -119,7 +121,9 @@ function entryRef(word: string): { id: string, workspace?: string } | null {
 }
 
 /** Commands whose next word names what they do. */
-const SUBCOMMAND_GROUPS = new Set(['job', 'workspace', 'secret', 'backup', 'skills', 'account', 'service', 'history', 'proxy'])
+const SUBCOMMAND_GROUPS = new Set(['job', 'workspace', 'secret', 'backup', 'skills', 'account', 'service', 'history', 'proxy', 'ddns', 'notify', 'settings'])
+/** Two-level nested groups whose third word names the leaf subcommand (citty drops flags placed before it). */
+const NESTED_SUBCOMMAND_GROUPS = new Set(['workspace settings', 'settings tls', 'proxy cert'])
 
 const UNDO_WARNING = 'it takes back a configuration change, which can remove or change a server or job'
 const HOOK_SECRET = 'the webhook\'s secret is shown once and this tool withholds it: ask the user to set it up on the server\'s page in the panel, or in their own terminal'
@@ -137,6 +141,10 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   const { rest, home, problem } = peelDirFlags(args)
   if (problem !== undefined)
     return refuse(`${problem}. For a server whose own arguments need it, use home_hosted_api with POST /api/servers`)
+  if (args.filter(word => word === '--home' || word.startsWith('--home=')).length > 1)
+    return refuse('select one panel home from ["panels"] and pass --home only once')
+  if (home !== undefined && !isAbsolute(home))
+    return refuse('use an absolute home from ["panels"]. Omit --home for the managed panel. A workspace is not a home.')
   if (rest.length === 0)
     return refuse('args is empty — e.g. ["ls"], ["status"], ["start", "web"]')
   const named = positionals(rest)
@@ -146,18 +154,20 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   const has = (flag: string): boolean => flags.includes(flag)
   // The CLI reads a leading flag as `up`, whatever follows it, unless it is one of these.
   if (rest[0]!.startsWith('-') && !['--help', '-h', '--version', '-v'].includes(rest[0]!))
-    return refuse('put the command first, e.g. ["ls", "--json"]')
+    return refuse('put the command before its options. Find a service with ["panels","--server","web"]. Use --home only for a panel directory.')
   if (command === undefined || onlyInforms(command, flags))
     return { verdict: { kind: 'read' } }
   // The CLI drops a flag put before a group's subcommand, or takes the subcommand as that flag's value.
   if (SUBCOMMAND_GROUPS.has(command) && rest.slice(1).some(word => word === '-' || !word.startsWith('-')) && (second === undefined || second === '-' || second !== rest[1]))
     return refuse(`put the subcommand right after "${command}"`)
+  if (second !== undefined && NESTED_SUBCOMMAND_GROUPS.has(`${command} ${second}`) && rest.slice(2).some(word => word === '-' || !word.startsWith('-')) && (named[2] === undefined || named[2] === '-' || named[2] !== rest[2]))
+    return refuse(`put the subcommand right after "${command} ${second}"`)
   if (has('-f') || flags.some(word => /^--follow(?:=|$)/.test(word)))
     return refuse('--follow never ends; read the latest lines with --lines <n> and call again')
 
-  // The CLI's parser expands `-no-json` letter by letter, ending the flags at its inner dash, and drops
-  // `--no-x` words before it pairs flags with values: neither says to it what it says here.
-  const misread = flags.find((word, at) => /^-[^-]./.test(word) || /^--no-.*=/.test(word) || (word.startsWith('--no-') && VALUE_FLAGS.has(flags[at - 1] ?? '')))
+  // The CLI's parser expands `-no-json` letter by letter, ending the flags at its inner dash, drops
+  // `--no-x` words before pairing flags with values, and accepts `--flag=value` on booleans: reject those forms.
+  const misread = flags.find((word, at) => /^-[^-]./.test(word) || /^--no-.*=/.test(word) || (word.includes('=') && BOOLEAN_FLAGS.has(word.slice(0, word.indexOf('=')))) || (word.startsWith('--no-') && VALUE_FLAGS.has(flags[at - 1] ?? '')))
   if (misread !== undefined)
     return refuse(`write "${misread}" another way: long flags take two dashes, short ones stand alone, a value starting with "-" goes in --flag=value, and --no-… takes no value`)
   if (separator > 0 && VALUE_FLAGS.has(rest[separator - 1]!))
@@ -188,7 +198,7 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   const dryRunWords = flags.filter(word => /^--?(?:no-)?dry-?run/i.test(word))
   const dryRun = dryRunWords.length === 1 && dryRunWords[0] === '--dry-run' && standsAlone(flags.indexOf('--dry-run'))
 
-  const foreign = home === undefined || path.resolve(home) === path.resolve(facts.home) ? null : home
+  const foreign = home === undefined || canonicalPath(home) === canonicalPath(facts.home) ? null : home
   // The CLI finds the id among flags, after `--` and with spaces around it, so the harness's id anywhere
   // means the harness, unless a workspace flag no other flag can have swallowed names another one.
   const elsewhere = workspace !== undefined && workspace !== 'default' && standsAlone(workspaceAt)
@@ -206,20 +216,42 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
   // The plugin runs these itself, so a word or an option here would be dropped, not obeyed.
   const wholePanel = command === 'up' || command === 'down' || (command === 'restart' && second === undefined && !harness)
   const extra = rest.slice(1).find(word => word !== '--json' && !(command === 'up' && word === '--foreground'))
+  if (command === 'restart' && flags.some(word => word === '--server' || word.startsWith('--server=')))
+    return refuse('use ["restart","<id>","--workspace","<workspace>"] for one service. Keep any selected --home prefix. A bare restart affects the whole panel.')
+  if (foreign !== null && (command === 'up' || (command === 'restart' && second === undefined)))
+    return refuse('start or restart another panel with its own launcher and project directory; restart <id> targets one server')
   if (wholePanel && foreign === null && extra !== undefined)
     return refuse(`"${command}" takes nothing else here, and "${extra}" would be ignored: call ["${command}"], or ask the user to run it in their own terminal`)
 
+  const hasHostFile = flags.some((word, at) => (word === '--file' && flags[at + 1] !== '-') || (word.startsWith('--file=') && word !== '--file=-'))
   switch (command) {
     case 'status':
     case 'ls':
     case 'usage':
-    case 'logs':
     case 'doctor':
+    case 'host':
       return read
+    case 'logs':
+      if (flags.some(word => word === '--out' || word.startsWith('--out=')))
+        return refuse('logs --out writes outside the sandbox; read the rotated log without --out, or ask the user to export it in their own terminal')
+      if (has('--clear'))
+        return change('lifecycle', has('--persisted') ? 'it deletes persisted log files on disk' : undefined)
+      return read
+    case 'settings':
+      if (second === 'show')
+        return read
+      if (second === 'tls')
+        return change('maintenance', named[2] === 'clear' ? 'it removes the panel\'s TLS certificate' : undefined)
+      if (second === 'set' || second === 'patch') {
+        if (second === 'patch' && hasHostFile)
+          return refuse('settings patch --file <path> reads outside the sandbox; pass --file - with JSON on stdin, or ask the user to run it in their own terminal')
+        return change('maintenance', 'it changes panel-wide settings (authentication, host commands, or backups)')
+      }
+      return refuse('use settings show|set|patch|tls')
     case 'up':
       if (has('--foreground'))
         return { verdict: { kind: 'refuse', reason: 'up --foreground never returns; plain ["up"] starts the panel' } }
-      return foreign === null ? { verdict: { kind: 'lifecycle' }, panel: 'start' } : change('lifecycle')
+      return { verdict: { kind: 'lifecycle' }, panel: 'start' }
     case 'down':
       return foreign === null
         ? { verdict: { kind: 'lifecycle', always: 'it stops the panel and its non-persistent servers' }, panel: 'stop' }
@@ -229,9 +261,7 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
       if (second === undefined && harness)
         return refuse('put the server id right after "restart"')
       if (second === undefined) {
-        return foreign === null
-          ? { verdict: { kind: 'lifecycle', always: 'it restarts the whole panel' }, panel: 'restart' }
-          : change('lifecycle', 'it restarts a whole panel')
+        return { verdict: { kind: 'lifecycle', always: 'it restarts the whole panel' }, panel: 'restart' }
       }
       return change('lifecycle', harness ? HARNESS_WARNING(facts.entryId) : undefined)
     case 'start':
@@ -241,6 +271,16 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'free-port':
     case 'deploy':
       return change('lifecycle', harness ? HARNESS_WARNING(facts.entryId) : undefined)
+    case 'bulk': {
+      const ids = rest[2]?.split(',') ?? []
+      if (rest[0] !== 'bulk' || !['start', 'stop', 'restart', 'maintenance', 'edit'].includes(rest[1] ?? '') || !ids.length || ids.some(id => !/^[a-z0-9][a-z0-9_-]*$/.test(id))
+        || !['-w', '--workspace'].includes(rest[3] ?? '') || workspace !== rest[4] || !workspace || !/^[a-z0-9][a-z0-9_-]*$/.test(workspace))
+        return refuse('use bulk <action> <id,id,...> --workspace <id> [--for 30m|off] [--apply] [--json]')
+      if (!rest.slice(5).every((word, i) => word === '--apply' || word === '--json' || word === '--for' || (second === 'edit' && (word === '--set' || word === '--if-preview' || (rest[i + 4] === '--set' && /^[a-z][\w.]*=/i.test(word)) || (rest[i + 4] === '--if-preview' && /^[a-z0-9][a-z0-9_-]*=[a-f0-9]{64}(?:,[a-z0-9][a-z0-9_-]*=[a-f0-9]{64})*$/.test(word)))) || (rest[i + 4] === '--for' && /^(?:off|\d+[mhd])$/.test(word))))
+        return refuse('bulk accepts only --set key=value, --if-preview <previewId>, --for <duration|off>, --apply and --json after the workspace')
+      const warning = workspace === 'default' && second !== 'start' && ids.includes(facts.entryId) ? HARNESS_WARNING(facts.entryId) : undefined
+      return has('--apply') ? change(second === 'edit' ? 'config' : 'lifecycle', warning) : read
+    }
     case 'snooze':
       return named[2] === undefined ? read : change('lifecycle')
     case 'deploy-hook':
@@ -250,17 +290,39 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'history':
       if (second === 'ls' || second === undefined)
         return read
+      if (foreign !== null)
+        return refuse('DSH cannot undo a change on another panel. Use that panel’s history page. The API tool targets the managed panel only.')
       // There it is held to the account's scopes, and looked up first.
       return refuse('undo a change with home_hosted_api: POST /api/config-history/<id>/undo with its workspace, or POST /api/settings/history/<id>/undo for a panel-wide one')
     case 'proxy':
-      return second === 'ls' || second === 'status' || second === undefined
-        ? read
-        : change('maintenance', flags.some(word => /^--open(?:=|$)/.test(word) || WIDE_NETWORK.test(word)) || (second === 'add' && !has('--sign-in') && !flags.some(word => /^--networks(?:=|$)/.test(word))) ? OPEN_WARNING : undefined)
+      if (second === 'ls' || second === 'status' || (second === 'cert' && named[2] === 'ls') || second === undefined)
+        return read
+      if (second === 'cert' && named[2] === 'rm')
+        return change('maintenance', 'it removes an uploaded TLS certificate')
+      return change('maintenance', flags.some(word => /^--open(?:=|$)/.test(word) || WIDE_NETWORK.test(word)) || (second === 'add' && !has('--sign-in') && !flags.some(word => /^--networks(?:=|$)/.test(word))) ? OPEN_WARNING : undefined)
+    case 'ddns':
+      if (second === 'status' || second === 'providers' || second === undefined)
+        return read
+      if (second === 'credentials' && !has('--stdin'))
+        return refuse('ddns credentials prompts for values: pass --stdin with JSON on stdin, or ask the user to run it in their own terminal')
+      return change('config', second === 'check' ? 'it forces live DNS updates even while scheduling is off' : second === 'rm-account' || second === 'clear-credentials' ? 'it removes DDNS credentials or an account' : undefined)
+    case 'notify':
+      if (second === 'ls' || second === 'preview' || second === undefined)
+        return read
+      if (second === 'token' && !has('--stdin') && !has('--clear'))
+        return refuse('notify token prompts for the bot token: pass --stdin with the token on stdin, or ask the user to run it in their own terminal')
+      return change('config', second === 'test' ? 'it sends a live test alert to an external destination' : second === 'rm' || (second === 'token' && has('--clear')) ? 'it removes a notification destination or its bot token' : undefined)
     case 'job':
       if (second === 'ls' || second === 'runs' || second === 'log' || (second === 'edit' && dryRun))
         return read
       return change(second === 'run' || second === 'stop' ? 'lifecycle' : 'config', second === 'rm' ? 'it removes the job' : undefined)
+    case 'activity':
+    case 'clone':
+      return refuse('use this command in the owner CLI. The shared tool does not run it')
+    case 'diagnose':
     case 'show':
+      if (rest.some(word => /^--?(?:no-)?(?:check-?path|compare)/i.test(word)))
+        return refuse('use the owner CLI for live path checks and two-server comparisons')
       return read
     case 'add':
       return change('config')
@@ -277,6 +339,17 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
     case 'workspace':
       if (second === 'ls' || second === undefined)
         return read
+      if (second === 'settings') {
+        if (named[2] === 'show')
+          return read
+        if (named[2] === 'patch' && hasHostFile)
+          return refuse('workspace settings patch --file <path> reads outside the sandbox; pass --file - with JSON on stdin, or ask the user to run it in their own terminal')
+        return change('config')
+      }
+      if (second === 'start-all')
+        return change('lifecycle')
+      if (second === 'stop-all')
+        return change('lifecycle', !elsewhere ? HARNESS_WARNING(facts.entryId) : 'it stops every server in the workspace')
       return change('config', second === 'rm' ? 'it stops every server in the workspace and deletes its config, secrets and logs' : undefined)
     case 'import':
       // It evaluates the file, in a dry run too.
@@ -292,7 +365,7 @@ export function planCli(args: readonly string[], facts: Facts): CliPlan {
         return { verdict: { kind: 'refuse', reason: 'secret set prompts for the value: pass --stdin and give the value as `stdin`, or ask the user to run it themselves' } }
       return change('config')
     case 'backup':
-      return second === 'list' || second === undefined ? read : change('maintenance', second === 'restore' ? 'a restore overwrites the panel\'s state' : undefined)
+      return second === 'list' || second === 'ls' || second === undefined ? read : change('maintenance', second === 'restore' ? 'a restore overwrites the panel\'s state' : second === 'rm' ? 'it permanently deletes a backup archive' : undefined)
     case 'skills':
       return second === 'status' || (second === 'export' && rest[2] === '-') ? read : change('maintenance')
     case 'account':
@@ -349,10 +422,18 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
     case 'usage':
       return target === null ? { scope: 'read', reads, spans: true, shows: true } : { scope: 'read', reads, workspace, server: target.id, shows: true }
     case 'doctor':
+    case 'host':
       return { scope: 'read', reads, spans: true }
+    case 'settings':
+      return { scope: reads ? 'read' : 'admin', reads, spans: true }
     case 'logs':
+      if (flags.includes('--clear'))
+        return { scope: 'lifecycle', reads: false, workspace, ...(target === null ? {} : { server: target.id }) }
+      if (flags.includes('--files'))
+        return { scope: 'logs', reads: true, workspace, shows: true }
       // With no id it is the panel's own console, which names every workspace's servers.
       return target === null || flags.some(word => /^--all(?:=|$)/.test(word)) ? { scope: 'logs', reads, spans: true, shows: true } : { scope: 'logs', reads, workspace, server: target.id, shows: true }
+    case 'diagnose':
     case 'show':
       return { scope: 'read', reads, workspace, shows: true, ...(target === null ? {} : { server: target.id }) }
     case 'up':
@@ -366,6 +447,8 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
       return target === null ? { scope: 'lifecycle', reads, spans: true } : { scope: 'lifecycle', reads, workspace, server: target.id }
     case 'free-port':
       return { scope: 'lifecycle', reads, workspace }
+    case 'bulk':
+      return { scope: reads ? 'read' : second === 'edit' ? 'config' : 'lifecycle', reads, workspace, servers: rest[2]!.split(',') }
     case 'snooze':
       return reads ? { scope: 'read', reads, workspace } : { scope: 'lifecycle', reads, workspace, ...(target === null ? {} : { server: target.id }) }
     case 'deploy-hook':
@@ -376,6 +459,9 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
     case 'proxy':
       // A route can lead to any workspace's server, or out of the panel.
       return { scope: reads ? 'read' : 'proxy', reads, spans: true }
+    case 'ddns':
+    case 'notify':
+      return { scope: reads ? 'read' : 'config', reads, workspace }
     case 'job':
       return second === 'log'
         ? { scope: 'logs', reads, workspace, shows: true }
@@ -391,6 +477,10 @@ export function cliNeed(args: readonly string[], reads: boolean): CliNeed | null
     case 'workspace':
       if (second === 'ls' || second === undefined)
         return { scope: 'read', reads, spans: true }
+      if (second === 'settings')
+        return { scope: reads ? 'read' : 'config', reads, workspace }
+      if (second === 'start-all' || second === 'stop-all')
+        return { scope: 'lifecycle', reads: false, workspace, allServers: true }
       return second === 'add' ? { scope: 'config', reads } : { scope: 'config', reads, workspace: words[2]?.trim() ?? '' }
     case 'backup':
       // An archive may carry the accounts, which the API lets no program restore.
@@ -485,12 +575,24 @@ export function planApi(method: string, apiPath: string, facts: Facts, body?: un
   const always = harness ? HARNESS_WARNING(facts.entryId)
     : verb === 'DELETE' && /^\/api\/(servers|jobs|workspaces)\/[^/]+\/?$/.test(pathname)
       ? 'it removes a server, job or workspace'
-      : pathname === '/api/backups/restore' && url.searchParams.getAll('confirm').some(value => value !== 'false' && value !== '0')
-        ? 'a restore overwrites the panel state'
-        : pathname === '/api/servers/stop-all' && (workspace === null || workspace === '' || workspace === 'default')
-          ? HARNESS_WARNING(facts.entryId)
-          : UNDO_API.test(pathname) ? UNDO_WARNING
-            : opensRoute(verb, pathname, body) ? OPEN_WARNING : undefined
+      : verb === 'DELETE' && /^\/api\/backups\/[^/]+\/?$/.test(pathname)
+        ? 'it permanently deletes a backup archive'
+        : verb === 'DELETE' && /^\/api\/logs\/[^/]+\/?$/.test(pathname)
+          ? 'it deletes persisted log files on disk'
+          : verb === 'DELETE' && (/^\/api\/settings\/tls\/?$/.test(pathname) || /^\/api\/proxy\/certificates\/[^/]+\/?$/.test(pathname))
+            ? 'it removes a TLS certificate'
+            : verb === 'DELETE' && (/^\/api\/ddns\/credentials\/[^/]+\/?$/.test(pathname) || /^\/api\/notifications\/destinations\/[^/]+\/token\/?$/.test(pathname))
+              ? 'it removes stored credentials'
+              : verb === 'POST' && /^\/api\/ddns\/check\/?$/.test(pathname)
+                ? 'it forces live DNS updates even while scheduling is off'
+                : verb === 'POST' && (/^\/api\/notifications\/destinations\/[^/]+\/test\/?$/.test(pathname) || /^\/api\/notifications\/test-webhook\/?$/.test(pathname))
+                  ? 'it sends a live test alert to an external destination'
+                  : pathname === '/api/backups/restore' && url.searchParams.getAll('confirm').some(value => value !== 'false' && value !== '0')
+                    ? 'a restore overwrites the panel state'
+                    : pathname === '/api/servers/stop-all'
+                      ? ((workspace === null || workspace === '' || workspace === 'default') ? HARNESS_WARNING(facts.entryId) : 'it stops every server in the workspace')
+                      : UNDO_API.test(pathname) ? UNDO_WARNING
+                        : opensRoute(verb, pathname, body) ? OPEN_WARNING : undefined
   const kind: ApprovalClass = LIFECYCLE_API.some(pattern => pattern.test(pathname)) && (verb === (pathname.startsWith('/api/logs/') ? 'DELETE' : 'POST') || pathname.endsWith('/snooze'))
     ? 'lifecycle'
     : CONFIG_API.some(pattern => pattern.test(pathname)) ? 'config' : 'maintenance'
@@ -535,42 +637,115 @@ function fitJson(value: unknown, max = MAX_OUTPUT): string {
 }
 
 /** What a CLI run printed, within the limit. */
-function cliOutput(result: { stdout: string, stderr: string, error: string | null }, json: boolean, view: (document: unknown) => unknown): string {
+function cliOutput(result: { stdout: string, stderr: string, error: string | null }, json: boolean, view?: (document: unknown, budget: number) => unknown): string {
   const join = (...parts: string[]): string => parts.filter(part => part.length > 0).join('\n')
   const notes = redactSecrets(join(result.stderr.trimEnd(), result.error ?? ''))
   if (json) {
     try {
       const document: unknown = JSON.parse(result.stdout)
       const said = tail(notes, 2000)
-      return join(fitJson(view(document), MAX_OUTPUT - said.length), said)
+      const budget = MAX_OUTPUT - said.length
+      if (view) {
+        const page = compact(view(document, budget))
+        return join(page.length <= budget ? page : '{"inventoryAvailable":false,"error":"Status metadata exceeds output limit"}', said)
+      }
+      return join(fitJson(document, budget), said)
     }
     catch {
+      if (view) return join('{"inventoryAvailable":false,"error":"Incomplete or invalid status JSON"}', tail(notes, 2000))
       // A refusal, or a release that prints text here.
     }
   }
   return tail(join(redactSecrets(result.stdout.trimEnd()), notes))
 }
 
+function redactHeaderMap(headers: Record<string, unknown>): Record<string, string> | null {
+  const keys = Object.keys(headers)
+  if (keys.length === 0)
+    return null
+  let changed = false
+  const next: Record<string, string> = {}
+  for (const key of keys) {
+    if (headers[key] !== '[redacted]')
+      changed = true
+    next[key] = '[redacted]'
+  }
+  return changed ? next : null
+}
+
+function redactPayload(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || typeof value !== 'object')
+    return value
+  if (Array.isArray(value)) {
+    let changed = false
+    const next = value.map((item) => {
+      const updated = redactPayload(item, depth + 1)
+      if (updated !== item)
+        changed = true
+      return updated
+    })
+    return changed ? next : value
+  }
+  const record = value as Record<string, unknown>
+  let out: Record<string, unknown> | null = null
+  const set = (key: string, nextVal: unknown): void => {
+    if (out === null)
+      out = { ...record }
+    out[key] = nextVal
+  }
+  if (isRecord(record.panel) && isRecord(record.panel.firstRunPassword) && 'password' in record.panel.firstRunPassword) {
+    const { password: _withheld, ...rest } = record.panel.firstRunPassword
+    set('panel', { ...record.panel, firstRunPassword: rest })
+  }
+  if (record.kind === 'webhook' && isRecord(record.headers)) {
+    const redacted = redactHeaderMap(record.headers)
+    if (redacted !== null)
+      set('headers', redacted)
+  }
+  if (Array.isArray(record.destinations)) {
+    let changed = false
+    const nextDestinations = record.destinations.map((entry) => {
+      if (!isRecord(entry) || !isRecord(entry.headers))
+        return entry
+      const redacted = redactHeaderMap(entry.headers)
+      if (redacted === null)
+        return entry
+      changed = true
+      return { ...entry, headers: redacted }
+    })
+    if (changed)
+      set('destinations', nextDestinations)
+  }
+  for (const [key, child] of Object.entries(record)) {
+    if (key === 'destinations' || (key === 'headers' && out !== null && 'headers' in out) || (key === 'panel' && out !== null && 'panel' in out))
+      continue
+    if (child !== null && typeof child === 'object') {
+      const updated = redactPayload(child, depth + 1)
+      if (updated !== child)
+        set(key, updated)
+    }
+  }
+  return out ?? value
+}
+
 /**
- * Strip the panel's first-run password out of anything an agent is given; the state travels, the
- * secret does not. A payload is only rewritten when it really carries the field.
+ * Strip the panel's first-run password and webhook authorization headers out of anything an agent
+ * is given; state travels, secrets do not. A payload is only rewritten when it carries them.
  */
 export function redactForAgent(result: unknown): unknown {
-  if (result === null || typeof result !== 'object')
-    return result
-  const panel = (result as { panel?: unknown }).panel
-  if (panel === null || typeof panel !== 'object')
-    return result
-  const view = (panel as { firstRunPassword?: { state?: unknown, password?: unknown } }).firstRunPassword
-  if (view === undefined || view === null)
-    return result
-  const { password: _withheld, ...rest } = view
-  return { ...(result as object), panel: { ...panel, firstRunPassword: rest } }
+  return redactPayload(result)
 }
 
 const TOOL_DESCRIPTIONS: Record<AgentToolName, string> = {
-  cli: 'Manage servers and jobs through the host, within what the shared agent account may do. Pass command words. Start with ["status"]: always JSON, and on current releases its `entries` list every service in every workspace with what is wrong. Then ["show","web"], ["logs","web","--lines","100"]; ["ls"] covers one workspace, ["ls","--all"] every one. Use the panel skill for command syntax. To hand over the current dsh session, use Manage dsh → Restart dsh in Settings.',
-  api: 'Call the managed panel\'s HTTP API, for what home_hosted_cli does not offer: panel settings, DNS, notifications. Sign-in is automatic, and a 403 names a missing scope, so look up neither. The panel skill has the common routes and bodies; GET /openapi/index.json lists every route. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
+  cli: [
+    'Pass command words. Keep the selected --home before the command and --workspace on follow-ups. Stop on refusal.',
+    'Which panel? ["panels","--server","web"] finds a service. Append "--workspace","default","--status","stopped" to narrow by workspace and state. Check matchingHomes, duplicates and unavailable panels.',
+    'Pending restart? ["status","--server","web"] returns setting names inside restartFields.',
+    'Latest failure: ["job","log","sync","--run","last-failed","--workspace","default","--json"]. For a specific run or older CLI, get the failed runId from job runs first.',
+    'Other reads: panels, status --attention, diagnose web --json, show web, logs web --lines 100. Continue pages with --offset <nextOffset>.',
+    'Hand over DSH via Manage dsh → Restart dsh in Settings.',
+  ].join('\n'),
+  api: 'Call the managed panel\'s HTTP API when home_hosted_cli does not cover the operation (such as config undo). Sign-in is automatic, and a 403 names a missing scope, so look up neither. The panel skill has the common routes and bodies; GET /openapi/index.json lists every route. For settings, DNS and reverse proxy changes, verify the result and check applyError.',
 }
 
 const TOOL_PARAMETERS: Record<AgentToolName, ParameterSchemaSpec> = {
@@ -591,7 +766,7 @@ export function toolNameFor(name: AgentToolName): string {
 }
 
 /** Ask before a change, when the setting and the session say to. `null` means go ahead. */
-async function permission(ctx: Context, exec: unknown, settings: SettingsStore, toolName: string, verdict: Verdict, what: string): Promise<string | null> {
+async function permission(ctx: Context, exec: unknown, settings: SettingsStore, toolName: string, verdict: Verdict, describe: () => string): Promise<string | null> {
   if (verdict.kind === 'read' || verdict.kind === 'refuse')
     return null
   const autoApproved = verdict.always === undefined && settings.get().agentTools.autoApprove.includes(verdict.kind)
@@ -600,13 +775,43 @@ async function permission(ctx: Context, exec: unknown, settings: SettingsStore, 
   // auto-rejecting approval channel.
   if (autoApproved || mode === 'danger-full-access')
     return null
-  const remedy = 'Set the session to Full access (danger-full-access), auto-approve this kind of change in the plugin\'s settings, or use a session where approvals can be answered.'
+  const remedy = 'No change was made. Report the refusal and stop.'
   const approval = ctx.get('approval') as ApprovalLike | undefined
   if (approval?.request === undefined)
     return `refused: this session runs in ${mode ?? 'an unknown'} sandbox and has no approval service. ${remedy}`
-  const reason = `home-hosted ${verdict.kind} change: ${what}${verdict.always === undefined ? '' : ` — ${verdict.always}`}`
+  const reason = `home-hosted ${verdict.kind} change: ${describe()}${verdict.always === undefined ? '' : ` — ${verdict.always}`}`
   const outcome = await approval.request({ agent: (exec as { agent?: unknown } | undefined)?.agent, toolName, reason })
   return outcome === 'allowed-once' ? null : `refused: approval answered "${outcome}". ${remedy}`
+}
+
+async function lookupPanels(panels: { home: string, running: boolean }[], id: string, service: HomeHostedService) {
+  type Lookup = NonNullable<Awaited<ReturnType<HomeHostedService['locateServer']>>>
+  const results: ({ home: string, state: 'unavailable' | 'stopped' | 'checked' } & Partial<Lookup>)[] =
+    panels.map(({ home, running }) => ({ home, state: running ? 'unavailable' : 'stopped' }))
+  const controller = new AbortController()
+  const { signal } = controller
+  let next = 0
+  const worker = async () => {
+    while (!signal.aborted && next < panels.length) {
+      const index = next++
+      const panel = panels[index]!
+      if (!panel.running) continue
+      const lookup = await service.locateServer(panel.home, id, signal).catch(() => null)
+      if (lookup !== null && !signal.aborted)
+        results[index] = { home: panel.home, state: 'checked', ...lookup }
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), 10_000)
+  try {
+    await Promise.race([
+      Promise.all(Array.from({ length: Math.min(4, panels.length) }, worker)),
+      new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })),
+    ])
+    return results
+  }
+  finally {
+    clearTimeout(timer)
+  }
 }
 
 async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedService, settings: SettingsStore, input: Record<string, unknown>): Promise<string> {
@@ -614,19 +819,73 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
   if (!Array.isArray(args) || args.some(word => typeof word !== 'string') || args.length > 64)
     return 'failed: args must be an array of at most 64 strings, e.g. ["ls"]'
   const stdin = typeof input.stdin === 'string' ? input.stdin : undefined
+  if (args[0] === 'panels' || args[0] === 'discover') {
+    if (!settings.get().instancesNotice)
+      return 'refused: panel inventory sharing is disabled (Tell the agent about other panels)'
+    const lookup = args[1] === '--server'
+    if (!lookup && !(args.length === 1 || (args.length === 2 && args[1] === '--json')))
+      return 'refused: use ["panels"] or ["panels","--server","web"]'
+    if (lookup && (!args[2] || !/^[a-z0-9][a-z0-9_-]*$/.test(args[2])))
+      return 'refused: give an exact server id'
+    let workspace: string | undefined
+    let status: string | undefined
+    for (let i = 3; i < args.length; i += 2) {
+      const value = args[i + 1]
+      if (args[i] === '--workspace' && !workspace && value && /^[a-z0-9][a-z0-9_-]*$/.test(value))
+        workspace = value
+      else if (args[i] === '--status' && !status && value && /^(stopped|starting|running|stopping|backoff|crashed|conflict)$/.test(value))
+        status = value
+      else
+        return 'refused: after --server <id> use --workspace <id> and --status <state> at most once each'
+    }
+    const panels = await service.instances(true)
+    // Even an uninitialized installation has a managed root.
+    if (!panels.length) return 'failed: panel discovery unavailable'
+    if (!lookup)
+      return JSON.stringify(panels.map(({ home, managed, url, running, parent }) => {
+        const row = { home, managed, url, running }
+        if (!parent) return row
+        const { limits, defaultWorkspace } = service.agentLimits(parent.home)
+        const need = { scope: 'read', reads: true, shows: true, workspace: parent.workspaceId, server: parent.serverId } as const
+        return limits.known && !limitRefusal(need, limits, defaultWorkspace) ? { ...row, parent } : row
+      }))
+    const id = args[2] as string
+    const results = await lookupPanels(panels, id, service)
+    if (workspace || status) {
+      for (const panel of results) {
+        if (workspace && panel.incompleteWorkspaces)
+          panel.incompleteWorkspaces = panel.incompleteWorkspaces.includes(workspace) ? [workspace] : undefined
+        if (panel.matches)
+          panel.matches = panel.matches.filter(row => (!workspace || row.workspaceId === workspace) && (!status || row.status === status))
+      }
+    }
+    const matchCount = results.reduce((count, panel) => count + (panel.matches?.length ?? 0), 0)
+    const partial = results.some(panel => panel.state !== 'checked' || panel.incompleteWorkspaces?.length)
+    const guidance = matchCount === 0
+      ? 'No visible service matched. Check the service ID, not the workspace name. Do not select a panel.'
+      : matchCount > 1 ? 'Match the requested home, workspace and status. Ask if still ambiguous.'
+        : partial ? 'Inventory is incomplete. Confirm the home and workspace before acting.' : undefined
+    const matchingHomes = results.filter(panel => panel.matches?.length).map(panel => panel.home)
+    const report = compact({ id, workspace, status, matchCount, matchingHomes, partial, guidance, panels: results })
+    return report.length <= MAX_OUTPUT ? report : 'failed: too many matches. Use ["panels"] then status --server on one home.'
+  }
   const facts = { home: service.panelHome(), entryId: service.harnessEntryId() }
   const plan = planCli(args as string[], facts)
   if (plan.verdict.kind === 'refuse')
     return `refused: ${plan.verdict.reason}`
   const need = cliNeed(args as string[], plan.verdict.kind === 'read')
-  const { limits, defaultWorkspace } = service.agentLimits(peelDirFlags(args as string[]).home)
+  const home = peelDirFlags(args as string[]).home
+  const { limits, defaultWorkspace } = service.agentLimits(home)
   // Defence in depth: whatever would act on the panel has a need to check.
   if (need === null && plan.verdict.kind !== 'read')
     return 'refused: this call could not be checked against the account\'s limits'
   const beyond = need === null ? null : limitRefusal(need, limits, defaultWorkspace)
   if (beyond !== null)
     return `refused: ${beyond}`
-  const denied = await permission(ctx, exec, settings, toolNameFor('cli'), plan.verdict, JSON.stringify(args))
+  const denied = await permission(ctx, exec, settings, toolNameFor('cli'), plan.verdict, () => {
+    const workspace = need?.workspace === '' ? defaultWorkspace : need?.workspace
+    return `${JSON.stringify({ home: home ?? facts.home, workspace })} ${JSON.stringify(args)}`
+  })
   if (denied !== null)
     return denied
 
@@ -649,12 +908,36 @@ async function runCliTool(ctx: Context, exec: unknown, service: HomeHostedServic
     const words = args as string[]
     const { rest, home } = peelDirFlags(words)
     const status = rest[0] === 'status'
-    const safeArgs = status ? [...(home === undefined ? [] : ['--home', home]), 'status', '--json'] : words
-    const result = await service.runCli(safeArgs, stdin)
     const separator = rest.indexOf('--')
-    const json = status || (separator < 0 ? rest : rest.slice(0, separator)).includes('--json')
-    const ended = result.timedOut ? 'timed out' : `exit ${String(result.code)}`
-    return `${ended}\n${cliOutput(result, json, document => status ? narrowStatus(document, limits) : document)}`.trimEnd()
+    const flags = separator < 0 ? rest : rest.slice(0, separator)
+    const query = status ? statusQuery(flags) : {}
+    if (typeof query === 'string') return `refused: ${query}`
+    const upgrade = status && flags.includes('--upgrade')
+    const verify = query.verifyVersion
+    const safeArgs = status ? [...(home === undefined ? [] : ['--home', home]), 'status', ...(upgrade ? ['--upgrade'] : []), ...(verify ? ['--verify-version', verify] : []), '--json'] : words
+    const result = await service.runCli(safeArgs, stdin)
+    const json = status || rest[0] === 'bulk' || flags.includes('--json')
+    const timeout = rest[0] === 'job' && rest[1] === 'run'
+      ? 'timed out waiting for the panel. The job may still be running. Check job runs in the same workspace before retrying.'
+      : 'timed out'
+    if (verify && !result.timedOut) {
+      let report: unknown
+      try { report = JSON.parse(result.stdout) }
+      catch { /* No verification evidence. */ }
+      if (!isRecord(report) || !isRecord(report.verification) || report.verification.expected !== verify
+        || (result.code === 0 && (report.verification.result !== 'verified' || report.panelVersion !== verify
+          || report.panelHealth !== 'ok' || report.inventoryAvailable !== true || !Array.isArray(report.entries) || !Array.isArray(report.problems))))
+        return 'failed: the selected CLI did not verify the requested version. Check status --help for --verify-version support.'
+    }
+    const ended = result.timedOut ? timeout : `exit ${String(result.code)}`
+    const view = status
+      ? (document: unknown, budget: number) => {
+          const scoped = narrowStatus(document, limits)
+          const report = upgrade ? upgradeReport(scoped, result.cliSource, home === undefined || canonicalPath(home) === canonicalPath(facts.home)) : scoped
+          return statusPage(report, query, budget, compact)
+        }
+      : undefined
+    return `${ended}\n${cliOutput(result, json, view)}`.trimEnd()
   }
   catch (error) {
     return `failed: ${redactSecrets(errorMessage(error))}`
@@ -672,7 +955,11 @@ async function checkedUndo(service: HomeHostedService, verdict: Verdict, apiPath
   const record = records.find(entry => entry.id === undo[2])
   if (record === undefined || !Array.isArray(record.changes))
     return { kind: 'refuse', reason: `no change "${undo[2]}" in this history` }
+  if (Array.isArray(record.changedSince) && record.changedSince.length)
+    return { kind: 'refuse', reason: 'this configuration changed again since. Review the later changes before undoing it' }
   const changes = record.changes.filter(isRecord)
+  if (changes.some(change => change.path === 'servers' || change.path === 'jobs'))
+    return { kind: 'refuse', reason: 'review a whole-list change in the panel before undoing it. It can remove entries and their secrets' }
   const workspace = url.searchParams.get('workspace') ?? ''
   const entryId = service.harnessEntryId()
   if (undo[1] === 'config-history' && (workspace === '' || workspace === 'default') && changes.some(change => change.path === `servers.${entryId}` && !('before' in change)))
@@ -692,7 +979,12 @@ async function runApiTool(ctx: Context, exec: unknown, service: HomeHostedServic
   }
   if (verdict.kind === 'refuse')
     return `refused: ${verdict.reason}`
-  const denied = await permission(ctx, exec, settings, toolNameFor('api'), verdict, `${method} ${apiPath}`)
+  const denied = await permission(ctx, exec, settings, toolNameFor('api'), verdict, () => {
+    const url = new URL(apiPath, 'http://panel')
+    const scoped = /^\/api\/(servers|jobs|logs|notifications|ddns|config-history|settings\/workspace)(?:\/|$)/.test(decodeURIComponent(url.pathname))
+    const workspace = scoped ? url.searchParams.get('workspace') || service.agentLimits().defaultWorkspace : undefined
+    return `${JSON.stringify({ home: service.panelHome(), workspace })} ${method} ${apiPath}`
+  })
   if (denied !== null)
     return denied
 

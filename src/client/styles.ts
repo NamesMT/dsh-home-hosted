@@ -565,9 +565,9 @@ export const CSS = `
 }
 
 .hh-note-icon { display: inline-flex; flex: none; margin-top: 2px; }
-.hh-note-actions { display: flex; gap: 8px; margin-top: 6px; }
+.hh-note-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .hh-note-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.hh-note-title { font-weight: 500; }
+.hh-note-title { font-weight: 500; overflow-wrap: anywhere; }
 .hh-note p { margin: 0; overflow-wrap: anywhere; }
 /*
   Multi-line CLI output inside a note. pre-wrap keeps the log's own line breaks — without it a
@@ -631,6 +631,7 @@ export const CSS = `
 
 .hh-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
   padding: 7px 0;
@@ -642,6 +643,13 @@ export const CSS = `
 
 .hh-item-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .hh-item-name { font-weight: 500; }
+.hh-server-target { scroll-margin-block: 5rem; overflow-wrap: anywhere; min-width: 0; }
+.hh-item-main .hh-chip, .hh-card-head .hh-chip { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.hh-server-target:focus { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 2px; }
+.hh-relations, .hh-relation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.hh-relation { gap: 4px; }
+.hh-relation .hh-chip { white-space: normal; }
+.hh-relation-jump { background: none; border: 0; padding: 2px 0; font: inherit; cursor: pointer; min-width: 0; text-align: start; }
 .hh-item-meta {
   color: var(--hh-faint);
   font-size: var(--hh-fs-sm);
@@ -652,7 +660,8 @@ export const CSS = `
 
 .hh-item-actions {
   display: flex;
-  flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 6px;
   opacity: 0.8;
   transition: opacity var(--hh-tap);

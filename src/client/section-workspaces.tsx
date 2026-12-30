@@ -19,7 +19,8 @@ function workspaceLabel(workspace: WorkspaceSummary): string {
 }
 
 /** Counts read as live only when the panel answered for them. */
-function countsText(workspace: WorkspaceSummary, t: TranslateFn): string {
+export function countsText(workspace: WorkspaceSummary, t: TranslateFn): string {
+  if (workspace.incomplete) return t('inventoryIncomplete')
   return workspace.source === 'file'
     ? t('workspacesCountsFile', { servers: workspace.servers })
     : t('workspacesCounts', { servers: workspace.servers, running: workspace.running })

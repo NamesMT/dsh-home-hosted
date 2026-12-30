@@ -45,7 +45,7 @@ export function readSkillVersion(content: string): string | null {
 }
 
 /** One indented `metadata.<key>` value, unquoted; `null` when absent or empty. */
-export function readSkillMetadata(content: string, key: 'version' | 'home'): string | null {
+export function readSkillMetadata(content: string, key: 'version' | 'home' | 'profile'): string | null {
   const normalised = content.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
   if (!normalised.startsWith('---\n'))
     return null
@@ -73,16 +73,24 @@ export function readSkillMetadata(content: string, key: 'version' | 'home'): str
   return trimmed.length === 0 ? null : trimmed
 }
 
+export function readInstalledProfile(file: string): string | null {
+  const content = readSkillFile(file)
+  return content === null ? null : readSkillMetadata(content, 'profile')
+}
+
+function readSkillFile(file: string): string | null {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  }
+  catch {
+    return null
+  }
+}
+
 /** One target as it stands on disk. A file that cannot be read is "not installed", not an error. */
 export function readSkillTarget(target: { id: SkillTargetId, root: string }): SkillTargetView {
   const file = path.join(target.root, SKILL_FOLDER, SKILL_FILE)
-  let content: string | null
-  try {
-    content = fs.readFileSync(file, 'utf8')
-  }
-  catch {
-    content = null
-  }
+  const content = readSkillFile(file)
   return {
     id: target.id,
     root: target.root,

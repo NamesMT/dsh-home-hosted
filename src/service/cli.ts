@@ -1,6 +1,6 @@
 /** The panel CLI this plugin runs: which copy, through which node, and the launcher a boot entry uses. */
 import process from 'node:process'
-import type { PanelControlResult } from '../shared/contracts.js'
+import type { CliSource, PanelControlResult } from '../shared/contracts.js'
 import { homeHostedEnv } from '../home-hosted/launch.js'
 import type { CliResolution } from '../home-hosted/resolve.js'
 import { EXPECTED_RANGE, MIN_SUPPORTED_VERSION, resolveCli } from '../home-hosted/resolve.js'
@@ -11,7 +11,7 @@ import { launchArgv, NO_INTERPRETER_DETAIL, nodeInterpreter } from '../home-host
 import type { NodeInterpreterSource } from '../home-hosted/node-interpreter.js'
 import { readRuntime } from '../home-hosted/runtime.js'
 import { dshHome } from '../util/paths.js'
-import { run } from '../util/exec.js'
+import { run, type RunResult } from '../util/exec.js'
 import { HomeHostedError } from './error.js'
 import type { HomeHostedServiceOptions } from './options.js'
 
@@ -69,7 +69,7 @@ export class PanelCli {
     }
   }
 
-  async exec(args: string[], env: Record<string, string | undefined>, timeoutMs = 30_000, input?: string) {
+  async exec(args: string[], env: Record<string, string | undefined>, timeoutMs = 30_000, input?: string, maxBytes?: number): Promise<RunResult & { cliSource?: CliSource }> {
     if (this.options.execCli !== undefined)
       return await this.options.execCli(args, env)
     const { resolution } = await this.resolve()
@@ -79,7 +79,8 @@ export class PanelCli {
     const argv = await launchArgv(launch, args, this.nodeSource())
     if (argv === null)
       throw new HomeHostedError(NO_INTERPRETER_DETAIL, 'NODE_NOT_FOUND')
-    return await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs, ...(input === undefined ? {} : { input }) })
+    const result = await run(argv[0] ?? '', argv.slice(1), { env, timeoutMs, ...(maxBytes === undefined ? {} : { maxBytes }), ...(input === undefined ? {} : { input }) })
+    return { ...result, cliSource: resolution.status.source }
   }
 
   /**

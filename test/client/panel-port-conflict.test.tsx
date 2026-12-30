@@ -8,7 +8,7 @@
  */
 import { createElement } from 'react'
 // @vitest-environment happy-dom
-import { createRoot } from 'react-dom/client'
+import { createRoot } from '../helpers/react-root.js'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -131,6 +131,6 @@ describe('the conflict note on the page', () => {
     expect(calls).toContain('panel.claimPort')
     // And it retries the start, so the person does not have to click twice.
     expect(calls.filter(call => call === 'panel.start')).toHaveLength(2)
-    root.unmount()
+    act(() => root.unmount())
   }, 30_000)
 })

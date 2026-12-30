@@ -197,6 +197,9 @@ export function homeHostedEnv(facts: HomeHostedFacts, launch: CliLaunch, extra: 
     PATH: pathValue,
     HOME: source.HOME ?? source.USERPROFILE ?? '',
     HHOSTED_HOME: facts.home,
+    ...(source.HHOSTED_DISCOVERY_DIR && path.isAbsolute(source.HHOSTED_DISCOVERY_DIR)
+      ? { HHOSTED_DISCOVERY_DIR: source.HHOSTED_DISCOVERY_DIR }
+      : {}),
     ...extra,
   }
   // Only when it is genuinely a *different* home: a spec that merely repeats this

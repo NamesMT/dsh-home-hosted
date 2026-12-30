@@ -12,7 +12,7 @@
  * testing-library, and the section takes plain props.
  */
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot } from '../helpers/react-root.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { englishTranslator as t } from '../../src/client/locales.js'
 import type { SectionProps } from '../../src/client/props.js'
@@ -102,7 +102,7 @@ function mount(workspace: string, servers: ServerEntryView[], manageDsh = false)
 }
 
 /** Re-render the same root with a new context — a workspace switch, not a remount. */
-function switchTo(workspace: string, servers: ServerEntryView[]): void {
+function switchTo(workspace: string, servers: ServerEntryView[], failed = false): void {
   act(() => root!.render(
     <ServersSection
       t={t}
@@ -113,7 +113,7 @@ function switchTo(workspace: string, servers: ServerEntryView[]): void {
       uiStyle="compact"
       workspace={workspace}
       servers={servers}
-      serversError={null}
+      serversError={failed ? { code: 'offline', message: 'offline' } : null}
     />,
   ))
 }
@@ -194,4 +194,23 @@ describe('managed dsh takeover', () => {
     expect(button(page, t('serversRestart')).disabled).toBe(!expected)
     expect([...page.querySelectorAll('button')].some(node => node.textContent === t('serversStart'))).toBe(!expected)
   })
+})
+
+it('preserves the draft while disabling writes on a failed workspace read', () => {
+  const rows = [server('edge', 'node')]
+  const page = mount('edge', rows)
+  act(() => button(page, t('serversEdit')).click())
+  const select = page.querySelector<HTMLSelectElement>(`select[aria-label="${t('fieldPersistent')}"]`)!
+  act(() => {
+    select.value = 'on'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(button(page, t('serversSave')).disabled).toBe(false)
+  switchTo('edge', rows, true)
+  expect(button(page, t('serversSave')).disabled).toBe(true)
+  expect(button(page, t('serversRestart')).disabled).toBe(true)
+  switchTo('edge', rows)
+  expect(select.isConnected).toBe(true)
+  expect(select.value).toBe('on')
+  expect(button(page, t('serversSave')).disabled).toBe(false)
 })

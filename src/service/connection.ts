@@ -92,7 +92,7 @@ export class PanelConnection {
     const runtime = readRuntime(home)
     if (!runtime?.url)
       return null
-    const slot = tokenSlot(home)
+    const slot = tokenSlot(home, this.options.stateDir)
     const held = heldTokens(home, this.options.stateDir, slot)
     // One credential needs no separate proof: the read itself is one.
     const only = held.length === 1 && !this.tokenRefused(home, runtime, held[0]!) && await answersForHome(home, runtime) ? held[0]! : null
@@ -109,7 +109,7 @@ export class PanelConnection {
     const runtime = readRuntime(home)
     if (runtime === null || runtime.url.length === 0 || !(await answersForHome(home, runtime)))
       throw new HomeHostedError(`no panel is running at ${home}, so its API cannot be used`, 'PANEL_UNAVAILABLE')
-    const accepted = await this.acceptedToken(home, runtime, tokenSlot(home))
+    const accepted = await this.acceptedToken(home, runtime, tokenSlot(home, this.options.stateDir))
     if (accepted.probe === 'unreachable')
       throw new HomeHostedError(`the panel at ${home} did not say whether it accepts this credential`, 'PANEL_UNAVAILABLE')
     let { token } = accepted

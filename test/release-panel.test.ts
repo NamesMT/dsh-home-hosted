@@ -15,7 +15,10 @@ beforeEach(() => {
 })
 afterEach(() => scratch.cleanup())
 
-const HAS = 'if (process.argv.includes(\'shared\')) console.log(JSON.stringify({ id: \'agents\', state: \'none\' }))'
+const HAS = `
+if (process.argv.includes('shared')) console.log(JSON.stringify({ id: 'agents', state: 'none' }))
+else if (process.argv.includes('--help')) console.log('home-hosted ' + process.argv[process.argv.indexOf('--help') - 1])
+`
 const LACKS = 'console.error("Unknown option \'--json\'"); process.exit(1)'
 
 /** A checkout holding the real script, a pin, and an installed panel that runs `body`. */

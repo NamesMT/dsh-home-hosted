@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { controlNoteFor, PanelSection, stopNoteFor } from '../../src/client/section-panel.js'
+import { controlNoteFor, PanelImpact, PanelSection, stopNoteFor } from '../../src/client/section-panel.js'
 import { en, englishTranslator } from '../../src/client/locales.js'
 import { sectionProps } from '../helpers/section-props.js'
 import type { Envelope, HomeHostedStatus } from '../../src/shared/contracts.js'
@@ -151,4 +151,17 @@ describe('the panel root this instance drives', () => {
     const markup = panelMarkup(status(true, { panelRoot: '/home/mt/.home-hosted', panelRootSource: 'legacy' }))
     expect(markup).toContain(en.panelRootLegacy)
   })
+})
+
+it('scopes shutdown impact to the managed workspace and leaves older runs unknown', () => {
+  const servers = [
+    { id: 'web', pid: 1, panelStopAction: 'stop' },
+    { id: 'db', pid: 2, panelStopAction: 'leave-running' },
+    { id: 'legacy', pid: 3 },
+    { id: 'idle', pid: null },
+  ] as HomeHostedStatus['servers']
+  const html = renderToStaticMarkup(createElement(PanelImpact, { status: status(true, { servers }), t: englishTranslator }))
+  expect(html).toContain('Workspace default only')
+  expect(html).toMatch(/Stops with panel.*web.*Stays running.*db.*Impact unknown.*legacy/)
+  expect(html).not.toContain('idle')
 })

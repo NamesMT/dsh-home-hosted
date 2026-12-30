@@ -40,6 +40,9 @@ Open **Settings → Home Hosted** and add your servers — or just ask the agent
 
 > add a Gitea on 3000, and a Jellyfin on 8096
 
+- Ask the agent to preview a restart with `["bulk","restart","web,api","-w","default"]`. Add `"--apply"` to execute. Use `maintenance` with `"--for","30m"` to pause alerts, crash retries and health restarts. The shared account must allow every target for changes.
+- `["status","--upgrade"]` compares the selected CLI and panel versions and shows restart impact. A workspace-limited account sees only its workspaces.
+- **Servers** in detailed view shows direct dependencies, dependent services and the five latest events per server, newest first. Stop and replacement confirmations list the managed workspace only. Check `hh status --json` against the same panel for all workspaces.
 - **Panel → Details** holds the port and state directory. **Refresh** rescans for panels immediately.
 - **Autostart** lets you choose a method before enabling it. On Windows the launcher supports npm’s `.cmd` file.
 - **Manage dsh** adds this web session to the panel. If the port is occupied by this dsh,
@@ -113,7 +116,7 @@ the server management, not the thing this plugin is.
 | 🤖 **Agent tools** | Two thin tools plus the home-hosted skill; reads run at once, changes ask unless you auto-approve their kind. |
 | 🚀 **Boot autostart** | *Highlight:* installs, verifies and removes the OS entry, so the panel starts at boot. Opt in per machine. |
 | 🧭 **One account for every agent** | The page uses the panel's shared agent account, says when it is missing or refused, and sets it up in one click. |
-| 🪟 **Knows the other panels** | Several panels on one machine? The agent is told which one this plugin manages, and which changes need approval. Pick the managed panel's state directory in **Panel → Details**. |
+| 🪟 **Knows the other panels** | Agents can [find a service by ID](docs/AGENT-TOOLS.md#finding-a-panel) across connected panels in one call when inventory sharing is on. Pick the managed panel's state directory in **Panel → Details**. |
 
 ## 🤖 Agent tools
 
@@ -122,11 +125,12 @@ Two small tools, and a skill that says what to do with them:
 | Tool | Does |
 |---|---|
 | `home_hosted_cli` | Runs a home-hosted CLI command against the managed panel: `["status"]` (every service), `["ls","--all"]`, `["start","web"]`, `["logs","web","--lines","100"]` |
-| `home_hosted_api` | Calls the managed panel's HTTP API as the shared agent account, for what the CLI does not offer (settings, DDNS, notifications, the proxy) |
+| `home_hosted_api` | Calls the managed panel's HTTP API as the shared agent account, for operations not covered by the CLI (such as config undo and panel-wide settings without `admin` CLI access) |
 
 The plugin installs the home-hosted [Agent Skills](https://agentskills.io) folder into dsh's own
-skills root (`$DSH_HOME/skills`) when it starts, so a dsh session already knows the commands; the
-tools carry no instructions of their own and cost a few lines of context.
+skills root (`$DSH_HOME/skills`) on startup. Current panel builds supply a compact guide to the
+two tools. Older installations switch on the next plugin startup after a profile-aware panel
+refresh. Other agents keep the full CLI guide.
 
 **Agent tools** controls three kinds of changes. Reads need no approval. In a restricted session,
 ticking a category lets the agent make those changes without asking. Actions that stop this

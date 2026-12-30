@@ -252,6 +252,18 @@ describe('the cli cache', () => {
 })
 
 /** The panel inventory's cache, whose window is likewise a promise about a count. */
+it('retains account removal when discovery resolves a symlinked managed home', async () => {
+  const { service, home } = await harness()
+  const real = path.join(path.dirname(home), 'project')
+  fs.renameSync(home, real)
+  fs.symlinkSync(real, home, 'junction')
+  writeJsonFile(secretsFile(home), { accounts: [{ id: 'agents', scopes: ['read'] }] })
+  expect(service.agentLimits().limits).toMatchObject({ known: true })
+  writeJsonFile(secretsFile(home), { accounts: [] })
+  const [managed] = await service.instances(true)
+  expect(service.agentLimits(managed!.home).limits).toMatchObject({ known: false, why: expect.stringContaining('removed') })
+})
+
 describe('the instances cache', () => {
   it('serves the panel inventory from cache inside the window, and re-reads past it', async () => {
     // The inventory is read by every status poll and by the prompt provider at every assembly,
@@ -342,11 +354,13 @@ describe('home-hosted service', () => {
     // turn a fresh measure into a per-step disk scan.
     expect(service.instancesNow().map(instance => instance.home)).toEqual([home])
 
-    // Expired: the synchronous path a prompt provider takes re-measures in place,
-    // so a panel started while this dsh runs reaches the next model step.
+    // Expiry schedules a refresh without scanning during prompt assembly.
     vi.useFakeTimers()
     try {
       vi.setSystemTime(Date.now() + 11_000)
+      expect(service.instancesNow().map(instance => instance.home)).toEqual([home])
+      expect(service.instancesNow().map(instance => instance.home)).toEqual([home])
+      await vi.advanceTimersByTimeAsync(0)
       expect(service.instancesNow().map(instance => instance.home)).toEqual([home, other])
     }
     finally {
@@ -534,6 +548,32 @@ describe('home-hosted service', () => {
     expect(cliCalls).toHaveLength(0)
   })
 
+  it('locates a server on another panel only when already connected', async () => {
+    const panel = await withPanel()
+    const { service, home, cliCalls, shared } = await harness({ otherPanels: ['other-panel'] })
+    const other = path.join(path.dirname(home), 'other-panel')
+    panel.home = homeFingerprint(other)
+    writeJsonFile(runFile(other), { version: '0.6.6', pid: process.pid, url: panel.url, port: 1234 })
+    panel.servers.push({ id: 'web', status: 'running', pid: 7, config: { id: 'web', command: 'sleep' } })
+    expect(await service.locateServer(other, 'web')).toBeNull()
+    expect(apiPaths(panel)).toEqual([])
+    shared.provision(other)
+    expect(await service.locateServer(other, 'web')).toMatchObject({ matches: [{ workspaceId: 'default', status: 'running' }] })
+    expect(apiPaths(panel)).toEqual(['/api/state'])
+    expect(cliCalls).toHaveLength(0)
+  })
+
+  it('reports unreadable project files instead of claiming an empty panel', async () => {
+    const { service, home } = await harness({ otherPanels: ['other-panel'] })
+    const other = path.join(path.dirname(home), 'other-panel')
+    for (const file of [serversFile(other, 'default'), path.join(hhDir(other), 'workspaces.json')]) {
+      const original = fs.readFileSync(file)
+      fs.writeFileSync(file, '{')
+      await expect(service.call('workspaces.list', { home: other })).rejects.toMatchObject({ code: 'CONFIG_UNREADABLE' })
+      fs.writeFileSync(file, original)
+    }
+  })
+
   it('reads another panel through a token it already holds, minting nothing', async () => {
     const panel = await startStubPanel({ token: 'foreign-stub-token' })
     panels.push(panel)
@@ -549,7 +589,10 @@ describe('home-hosted service', () => {
     expect(listed.map(entry => [entry.id, entry.status])).toEqual([['web', 'running']])
     expect(apiPaths(panel)).toEqual(['/api/servers'])
     panel.requests.length = 0
-    expect(await service.call('workspaces.list', { home: other })).toMatchObject([{ source: 'api', running: 1 }])
+    panel.workspaces.push({ id: 'default', configError: 'private diagnostic' })
+    const summaries = await service.call('workspaces.list', { home: other })
+    expect(summaries).toMatchObject([{ source: 'api', running: 1, incomplete: true }])
+    expect(JSON.stringify(summaries)).not.toContain('private diagnostic')
     expect(apiPaths(panel)).toEqual(['/api/workspaces'])
     panel.requests.length = 0
     expect(await service.call('workspaces.list', { home: other, via: 'file' })).toMatchObject([{ source: 'file' }])
@@ -1338,6 +1381,16 @@ console.error('the panel state root is unreadable'); process.exit(1)
     await service.ensureDshSkill()
     expect(cliCalls).toEqual([])
 
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('metadata:', 'metadata:\n  profile: cli'))
+    cliCalls.length = 0
+    await service.ensureDshSkill()
+    expect(cliCalls[0]?.args).toEqual(install)
+
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('profile: cli', 'profile: dsh'))
+    cliCalls.length = 0
+    await service.ensureDshSkill()
+    expect(cliCalls).toEqual([])
+
     settings.update({ dshSkill: false })
     await service.ensureDshSkill()
     expect(cliCalls.map(call => call.args).find(args => args.includes('skills'))).toEqual(expect.arrayContaining(['uninstall', '--dir', path.join(homeDir, '.dsh', 'skills')]))
@@ -1500,6 +1553,14 @@ process.exit(0)
     process.env.HHOSTED_SERVER_ID = 'dsh'
     // `down` stops every non-persistent entry, so this session would not survive to
     // see the swap finish — a different question from "is an entry adopted".
+    await expect(service.takeoverPanel()).rejects.toMatchObject({ code: 'TAKEOVER_UNSAFE' })
+  })
+
+  it.each([{ panelStopAction: 'stop' }, { restartRequired: true }])('refuses takeover with pending persistence %o', async (impact) => {
+    const panel = await withPanel()
+    const { service } = await harness({ panel })
+    panel.servers.push({ id: 'dsh', pid: 42, config: { id: 'dsh', autostart: true, persistent: true }, ...impact })
+    process.env.HHOSTED_SERVER_ID = 'dsh'
     await expect(service.takeoverPanel()).rejects.toMatchObject({ code: 'TAKEOVER_UNSAFE' })
   })
 

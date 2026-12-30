@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       home-hosted:
-        specifier: ^0.30.4
-        version: 0.30.4(zod@4.6.6)
+        specifier: ^0.30.5
+        version: 0.30.5(zod@4.6.6)
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.3.0
@@ -39,6 +39,9 @@ importers:
       '@types/react':
         specifier: ~19.3.4
         version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.3.0
+        version: 19.3.0(@types/react@19.3.4)
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -579,6 +582,11 @@ packages:
   '@types/node@22.20.4':
     resolution: {integrity: sha512-zJRE40jpHtKqE/C4fgHrAKQLJuSpzEnP9ff9Y7YtoR3Wd2pwqzlekDeEuUQXjRd+QCYnVnNwuJYmhdk9XV8gvA==}
 
+  '@types/react-dom@19.3.0':
+    resolution: {integrity: sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q==}
+    peerDependencies:
+      '@types/react': ^19.3.0
+
   '@types/react@19.3.4':
     resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
 
@@ -803,8 +811,8 @@ packages:
     resolution: {integrity: sha512-tFm+GaLBgo6o0awHnvHaNoraVo27qJ+2tZEtZ+cIa08hXbeitrxAJajLI05hsUy/2/YTKcUjQYzHe5mCcraLBw==}
     engines: {node: '>=20.0.0'}
 
-  home-hosted@0.30.4:
-    resolution: {integrity: sha512-luKzdRZe38iCBQujGZxEikAqyGYJFt7U6To5BF2rqp8brIqBD/NWv9sXhWH1pz3BdOnxchPgDvL9K/gCu/6LgQ==}
+  home-hosted@0.30.5:
+    resolution: {integrity: sha512-b675Usxih5Sisa3lq+VQgKJP9CutIubsF4LKuGy2a1t6u451X0kr2trZzUz9xWlDnq5TTs441jUkk48x2U57zw==}
     engines: {node: '>=24.0.0'}
     hasBin: true
 
@@ -1430,6 +1438,10 @@ snapshots:
     dependencies:
       undici-types: 6.21.0
 
+  '@types/react-dom@19.3.0(@types/react@19.3.4)':
+    dependencies:
+      '@types/react': 19.3.4
+
   '@types/react@19.3.4':
     dependencies:
       csstype: 3.2.3
@@ -1595,7 +1607,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  home-hosted@0.30.4(zod@4.6.6):
+  home-hosted@0.30.5(zod@4.6.6):
     dependencies:
       '@namesmt/utils': 0.5.23
       '@zip.js/zip.js': 2.28.1

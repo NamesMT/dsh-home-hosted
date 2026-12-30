@@ -14,7 +14,8 @@ import { errorMessage } from '../util/error.js'
  * What `GET /api/servers*` answers with: a live *view*, which nests the entry
  * under `config` and names the workspace `workspaceId`.
  */
-interface ApiServerView extends Omit<ServerEntryView, 'workspace'> {
+interface ApiServerView extends Omit<ServerEntryView, 'workspace' | 'recentEvents'> {
+  history?: { events?: ServerEntryView['recentEvents'] }
   workspaceId?: string
 }
 
@@ -75,8 +76,20 @@ export class PanelClient {
    * `workspace`. One mapping, so a caller never has to know both spellings.
    */
   private view(raw: ApiServerView, workspace?: string | null): ServerEntryView {
-    const { workspaceId, ...rest } = raw
-    return { ...rest, workspace: workspaceId ?? workspace ?? this.workspace ?? '' }
+    const { workspaceId, history, ...rest } = raw
+    // Launch details can contain arguments. Keep only the event timeline.
+    const recentEvents = Array.isArray(history?.events)
+      ? history.events.slice(-5).reverse().map(({ ts, type, outcome, actor, via }) => ({
+          ts, type, outcome,
+          actor: actor && ['policy', 'user', 'agent', 'boot'].includes(actor) ? actor : undefined,
+          via: via && ['ui', 'api', 'cli', 'mcp', 'open', 'file', 'hook'].includes(via) ? via : undefined,
+        }))
+      : []
+    return {
+      ...rest,
+      workspace: workspaceId ?? workspace ?? this.workspace ?? '',
+      ...(recentEvents.length ? { recentEvents } : {}),
+    }
   }
 
   /**
@@ -109,7 +122,7 @@ export class PanelClient {
     return `${path}${path.includes('?') ? '&' : '?'}workspace=${encodeURIComponent(id)}`
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs, signal?: AbortSignal): Promise<T> {
     let response: Response
     try {
       response = await fetch(`${this.baseUrl}${path}`, {
@@ -123,7 +136,7 @@ export class PanelClient {
         body: body === undefined ? undefined : JSON.stringify(body),
         // The panel's API never redirects; following one would carry the credential along.
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       })
     }
     catch (error) {
@@ -174,8 +187,39 @@ export class PanelClient {
     return await this.request<unknown>(method, path, body, CALL_TIMEOUT_MS)
   }
 
+  /** A single account-filtered snapshot. Never return the config or history to discovery. */
+  async findServer(id: string, allowed: readonly string[] | null, signal?: AbortSignal) {
+    const state = await this.request<unknown>('GET', '/api/state', undefined, 5000, signal)
+    if (!isRecord(state) || !Array.isArray(state.workspaces))
+      throw new Error('Missing workspace inventory')
+    const matches = []
+    const incompleteWorkspaces: string[] = []
+    for (const workspace of state.workspaces) {
+      if (!isRecord(workspace) || typeof workspace.id !== 'string' || !workspace.id.trim() || !Array.isArray(workspace.servers))
+        throw new Error('Incomplete workspace inventory')
+      if (allowed !== null && !allowed.includes(workspace.id))
+        continue
+      if (workspace.configError) incompleteWorkspaces.push(workspace.id)
+      for (const server of workspace.servers) {
+        if (!isRecord(server) || typeof server.id !== 'string' || !server.id.trim())
+          throw new Error('Incomplete server inventory')
+        if (server.id === id) {
+          matches.push({
+            workspaceId: workspace.id,
+            status: typeof server.status === 'string' ? server.status : 'unknown',
+            health: typeof server.health === 'string' ? server.health : undefined,
+            restartRequired: server.restartRequired === true || undefined,
+          })
+        }
+      }
+    }
+    return { matches, incompleteWorkspaces: incompleteWorkspaces.length ? incompleteWorkspaces : undefined }
+  }
+
   async listServers(workspace?: string): Promise<ServerEntryView[]> {
-    const answer = await this.request<{ servers: ApiServerView[] }>('GET', this.ws('/api/servers', workspace))
+    const answer = await this.request<{ servers: ApiServerView[], fileError?: string }>('GET', this.ws('/api/servers', workspace))
+    if (answer.fileError && !answer.servers.length)
+      throw new PanelError(answer.fileError, 'CONFIG_UNREADABLE', 200)
     return answer.servers.map(server => this.view(server, workspace))
   }
 
@@ -203,8 +247,8 @@ export class PanelClient {
   }
 
   /** The workspaces this panel serves, as its registry reports them. */
-  async listWorkspaces(): Promise<{ id: string, label: string, serverCount: number, runningCount: number, crashedCount: number }[]> {
-    const answer = await this.request<{ workspaces: Array<{ id: string, label: string, serverCount: number, runningCount: number, crashedCount: number }> }>('GET', '/api/workspaces')
+  async listWorkspaces() {
+    const answer = await this.request<{ workspaces: Array<{ id: string, label: string, serverCount: number, runningCount: number, configError?: string | null }> }>('GET', '/api/workspaces')
     return answer.workspaces
   }
 

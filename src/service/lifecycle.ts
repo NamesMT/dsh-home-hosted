@@ -284,9 +284,12 @@ export class PanelLifecycle {
       // whether this session outlives the swap.
       const selfId = selfEntryId()
       const self = selfId === null ? null : live.get(selfId) ?? null
-      if (selfId !== null && (self?.config.persistent ?? false) !== true) {
+      const survives = self?.view.panelStopAction === undefined
+        ? self?.config.persistent === true && self.view.pid != null && !self.view.restartRequired
+        : self.view.panelStopAction === 'leave-running'
+      if (selfId !== null && !survives) {
         throw new HomeHostedError(
-          `this session runs as the panel's "${selfId}" server and is not persistent, so replacing the panel would stop it: make that entry persistent first, or pass force`,
+          `this session runs as the panel's "${selfId}" server and may stop during replacement. Restart that entry with persistence enabled first, or pass force`,
           'TAKEOVER_UNSAFE',
         )
       }

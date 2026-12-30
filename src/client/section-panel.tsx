@@ -4,6 +4,7 @@ import { rpc } from './api.js'
 import type { TranslateFn } from './context.js'
 import { CLI_SOURCE_KEYS, dash, effectiveCandidates, TOKEN_KEYS, WRITE_VIA_KEYS } from './format.js'
 import { IconPanel, IconWarning } from './icons.js'
+import { CombinedInventory, PanelInspector } from './panel-inspector.js'
 import type { SectionProps } from './props.js'
 import { Button, Chip, Code, CommandBox, Details, Hint, Link, Note, Option, OutputNote, Section, Spec, Tag } from './ui.js'
 
@@ -192,6 +193,22 @@ function PortField({ value, label, hint, invalidLabel, placeholder, disabled, on
         />
       </div>
       <Hint>{invalid ? invalidLabel : hint}</Hint>
+    </div>
+  )
+}
+
+export function PanelImpact({ status, t }: Pick<SectionProps, 'status' | 't'>) {
+  const live = status.servers.filter(server => server.pid != null)
+  if (!status.panel.reachable || !live.length)
+    return null
+  return (
+    <div>
+      <p>{t('panelImpactScope', { workspace: status.workspace })}</p>
+      {(['stop', 'leave-running', undefined] as const).map((action) => {
+        const ids = live.filter(server => server.panelStopAction === action).map(server => server.id)
+        const label = action === 'stop' ? 'panelImpactStops' : action === 'leave-running' ? 'panelImpactStays' : 'panelImpactUnknown'
+        return ids.length ? <p key={label}><strong>{t(label)}</strong> · {ids.join(', ')}</p> : null
+      })}
     </div>
   )
 }
@@ -448,17 +465,25 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
         ? null
         : (
             <Details label={t('panelInstances', { count: instances.length })} open={uiStyle === 'detailed'}>
+              <CombinedInventory
+                key={JSON.stringify(instances.map(({ home, pid, running }) => [home, pid, running]))}
+                instances={instances}
+                t={t}
+              />
               {instances.map(instance => (
-                <Spec
-                  key={instance.home}
-                  label={instance.managed ? t('panelInstanceManaged') : t('panelInstanceOther')}
-                >
-                  <Code>{instance.home}</Code>
-                  {instance.url === null ? null : <>{' · '}<Link href={instance.url}>{instance.url}</Link></>}
-                  {` · ${instance.running ? t('stateAnswering') : t('stateNotAnswering')}`}
-                  {instance.version === null ? null : ` · ${instance.version}`}
-                  {instance.hosting ? ` · ${t('panelInstanceHosts')}` : null}
-                </Spec>
+                <div key={instance.home}>
+                  <Spec
+                    label={instance.managed ? t('panelInstanceManaged') : t('panelInstanceOther')}
+                  >
+                    <Code>{instance.home}</Code>
+                    {instance.url === null ? null : <>{' · '}<Link href={instance.url}>{instance.url}</Link></>}
+                    {` · ${instance.running ? t('panelProcessRunning') : t('panelNoProcess')}`}
+                    {instance.version === null ? null : ` · ${instance.version}`}
+                    {instance.parent && <>{' · '}{t('panelInstanceParent')} <Code>{instance.parent.home}</Code> · <Code>{instance.parent.workspaceId}/{instance.parent.serverId}</Code></>}
+                    {instance.hosting ? ` · ${t('panelInstanceHosts')}` : null}
+                  </Spec>
+                  {!instance.managed && <PanelInspector instance={instance} t={t} />}
+                </div>
               ))}
               <Hint>{t('panelInstancesHint')}</Hint>
             </Details>
@@ -572,6 +597,7 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
               <div className="hh-note-body">
                 <strong>{t('panelStopTitle')}</strong>
                 <p>{t('panelStopBody')}</p>
+                <PanelImpact status={status} t={t} />
                 <div className="hh-note-actions">
                   <Button onClick={() => setConfirmingStop(false)}>{t('confirmCancel')}</Button>
                   <Button
@@ -593,6 +619,7 @@ export function PanelSection({ t, status, run, updateSettings, busy, uiStyle }: 
               <div className="hh-note-body">
                 <strong>{t('panelTakeoverTitle')}</strong>
                 <p>{t('panelTakeoverBody', { id: status.defaultEntryId ?? 'dsh' })}</p>
+                <PanelImpact status={status} t={t} />
                 <div className="hh-note-actions">
                   <Button onClick={() => setConfirming(false)}>{t('confirmCancel')}</Button>
                   <Button

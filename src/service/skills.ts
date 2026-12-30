@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { SkillsAction, SkillsResult, SkillTargetView } from '../shared/contracts.js'
 import { hhDir } from '../home-hosted/layout.js'
-import { readSkillTarget, skillTargets } from '../home-hosted/agent-skill-state.js'
+import { readInstalledProfile, readSkillTarget, skillTargets } from '../home-hosted/agent-skill-state.js'
 import { dshHome } from '../util/paths.js'
 import { errorMessage } from '../util/error.js'
 import { failureOutput } from '../util/exec.js'
@@ -100,7 +100,8 @@ export class AgentSkills {
     const target = this.readSkills().find(entry => entry.id === 'dsh')
     if (!target) return
     const pointsHere = target.installedHome != null && path.resolve(target.installedHome) === path.resolve(this.options.home)
-    if (want && pointsHere) {
+    // A profile-aware panel marks portable copies on refresh. Older CLIs cannot migrate them.
+    if (want && pointsHere && readInstalledProfile(target.file) !== 'cli') {
       // Older installs used a named target. Register that existing directory once so
       // the panel refreshes it on upgrade, even when launched outside this profile.
       const tracked = readJson<{ dirs?: unknown }>(path.join(hhDir(this.options.home), 'agent-skills.json'))

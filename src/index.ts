@@ -81,9 +81,6 @@ export function apply(ctx: Context, config?: ConfigShape): void {
     }, 250)
   }), 'dsh-home-hosted: reload on a new panel root')
   registerAgentTools(ctx, service, settings)
-  // Read per assembly, so the setting takes effect without re-registering —
-  // and re-measured there, so a panel started while this dsh runs is noticed
-  // even when nobody has the settings page open.
   registerInstancesNotice(ctx, {
     instances: () => service.instancesNow(),
     enabled: () => settings.get().instancesNotice,

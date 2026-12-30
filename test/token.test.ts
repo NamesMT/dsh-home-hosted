@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { forgetStoredToken, heldTokens, mayWriteEntries, readSharedToken, readStoredToken, setUpSharedAccount, sharedAccount, storedTokenPath, tokenSlot } from '../src/home-hosted/token.js'
+import { sharedWasSeen, forgetStoredToken, heldTokens, mayWriteEntries, readSharedToken, readStoredToken, setUpSharedAccount, sharedAccount, storedTokenPath, tokenSlot } from '../src/home-hosted/token.js'
 import { secretsFile, sharedCredentialFile } from '../src/home-hosted/layout.js'
 import { fakeShared } from './helpers/shared-account.js'
 import { tempDir, writeJsonFile } from './helpers/temp.js'
@@ -196,4 +197,18 @@ describe('whether a credential may change entries', () => {
   it('leaves an earlier release\'s own admin account as it was', () => {
     expect(may({ scopes: ['read'] }, 'dsh-home-hosted:x')).toBe(true)
   })
+})
+
+it('keeps legacy account markers and token slots when a panel has an alias', () => {
+  const { home, state } = dirs()
+  const alias = path.join(state, 'alias')
+  fs.symlinkSync(home, alias, 'junction')
+  expect(tokenSlot(alias)).toBe(tokenSlot(home))
+  const old = createHash('sha256').update(alias).digest('hex').slice(0, 16)
+  fs.mkdirSync(path.join(state, 'shared-account'))
+  fs.writeFileSync(path.join(state, 'shared-account', old), '')
+  expect(sharedWasSeen(alias, state)).toBe(true)
+  fs.mkdirSync(path.dirname(storedTokenPath(state, old)))
+  fs.writeFileSync(storedTokenPath(state, old), 'test')
+  expect(tokenSlot(alias, state)).toBe(old)
 })

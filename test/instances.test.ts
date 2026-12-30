@@ -45,6 +45,43 @@ function fixture(): Fixture {
 const dead = (): boolean => false
 
 describe('instance discovery', () => {
+  it('finds registered project panels only while the same run lives, preferring explicit roots', () => {
+    const f = fixture()
+    const home = f.make('projects/panel')
+    const registry = path.join(f.root, '.home-hosted', 'panels')
+    fs.mkdirSync(registry, { recursive: true })
+    makeHhHome(home, { running: { dataRoot: home, startedAt: 42, pid: 123, url: 'http://localhost:4999' } })
+    const record = (startedAt: number) => fs.writeFileSync(path.join(registry, '123.json'), JSON.stringify({ dataRoot: home, startedAt }))
+    const options = { managedHome: f.managed, homeDir: f.root, alive: (pid: number) => pid === 123 }
+    record(41)
+    expect(discoverInstances(options)).toHaveLength(1)
+    record(42)
+    expect(discoverInstances({ ...options, alive: dead })).toHaveLength(1)
+    expect(discoverInstances(options).map(row => row.source)).toEqual(['managed', 'registry'])
+    expect(discoverInstances({ ...options, extraRoots: [home] }).map(row => row.source)).toEqual(['managed', 'configured'])
+  })
+
+  it('resolves a parent alias without admitting an unknown, stopped or stale launch target', () => {
+    const f = fixture()
+    const child = f.make('project')
+    const alias = path.join(f.root, 'alias')
+    fs.symlinkSync(f.managed, alias, 'junction')
+    makeHhHome(f.managed, { running: { dataRoot: f.managed, startedAt: 10, pid: 111, url: 'http://localhost:3999' } })
+    makeHhHome(child, { running: { dataRoot: child, startedAt: 20, pid: 222, url: 'http://localhost:4999' } })
+    const registry = path.join(f.root, '.home-hosted', 'panels')
+    fs.mkdirSync(registry, { recursive: true })
+    const lookup = (home: string, startedAt = 20, alive = true) => {
+      const parent = { home, workspaceId: 'media', serverId: 'web', ignored: 'private' }
+      fs.writeFileSync(path.join(registry, '222.json'), JSON.stringify({ dataRoot: child, startedAt, parent }))
+      return discoverInstances({ managedHome: f.managed, extraRoots: [child], homeDir: f.root, alive: pid => alive || pid === 222 })[1]?.parent
+    }
+    expect(lookup(alias)).toEqual({ home: canonicalPath(f.managed), workspaceId: 'media', serverId: 'web' })
+    expect(lookup(child)).toBeUndefined()
+    expect(lookup('relative')).toBeUndefined()
+    expect(lookup(alias, 21)).toBeUndefined()
+    expect(lookup(alias, 20, false)).toBeUndefined()
+  })
+
   it('always lists the managed panel first, even before its first start', () => {
     const f = fixture()
     const found = discoverInstances({ managedHome: f.managed, homeDir: f.root, listDir: () => [], alive: dead })
@@ -175,9 +212,11 @@ describe('instance wording', () => {
   it('shows a call the CLI tool accepts for another panel', () => {
     const text = instancesNoticeText([instance({ home: '/a', managed: true }), instance({ home: '/b' })]) ?? ''
     const args = JSON.parse(/\[.*?\]/.exec(text)?.[0] ?? '[]') as string[]
-    const plan = planCli(args, { home: '/a', entryId: 'dsh' })
+    const plan = planCli(args.map(word => word === '<root>' ? '/b' : word), { home: '/a', entryId: 'dsh' })
     expect(plan.verdict).toEqual({ kind: 'read' })
     expect(peelDirFlags(args).home).toBe('<root>')
+    const lookup = JSON.parse(/\{"args":.*?\}/.exec(text)?.[0] ?? '{}')
+    expect(lookup.args).toEqual(['panels', '--server', 'web'])
     // Neither tool has an `instance` parameter.
     expect(text).not.toContain('"instance"')
   })

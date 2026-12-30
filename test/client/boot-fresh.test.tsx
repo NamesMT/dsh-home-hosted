@@ -6,7 +6,7 @@
  * gate is actually applied, rather than trusting the helper's shape.
  */
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot } from '../helpers/react-root.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { englishTranslator as t } from '../../src/client/locales.js'
 import type { SectionProps } from '../../src/client/props.js'
