@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.18.2
+
+[compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.18.1...v0.18.2)
+
+### 🚀 Enhancements
+
+- **tools,ui:** Require home-hosted 0.30.5, harden CLI/API gates, and improve multi-panel inspection ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
+
+### ❤️ Contributors
+
+- NamesMT ([@NamesMT](https://github.com/NamesMT))
+
 ## v0.18.1
 
 [compare changes](https://github.com/NamesMT/dsh-home-hosted/compare/v0.18.0...v0.18.1)
