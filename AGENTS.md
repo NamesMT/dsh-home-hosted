@@ -1,163 +1,88 @@
 # AGENTS.md
 
-`dsh-home-hosted` is a DeepSeek Harness (dsh) plugin: it sets up and manages the servers in a
-`home-hosted` panel, from the page or by prompt, using the pinned copy of the panel it ships. Managing
-the `dsh` entry and the OS boot entry is the highlight on top of that, not the point of the plugin.
+`dsh-home-hosted` is a DeepSeek Harness (dsh) plugin connecting dsh (Settings page + agent tools) to
+a pinned `home-hosted` panel (`package.json#dependencies['home-hosted']` / `EXPECTED_RANGE`).
+`home-hosted` owns operational logic; this plugin owns dsh integration, discovery, permission gating,
+OS boot autostart, and UI.
 
-One package, two halves (host `src/**`, browser `src/client/**`) sharing one wire contract,
-`src/shared/contracts.ts`. Both bundles are committed (`lib/index.js`, `lib/client.js`): a change to
-either half **must** be followed by its build, since a stale `lib/` is what users install. Never move
-the build behind a `prepare` script (a local install runs none, a git-hosted one is refused).
+One package, two halves (host `src/**`, browser `src/client/**`) sharing one zero-import contract
+(`src/shared/contracts.ts`). **Both bundles are committed** (`lib/index.js`, `lib/client.js`): always
+rebuild after changing `src/`, since local/git installs run no `prepare` script.
 
-## Docs
+## Reference docs
 
-| where | what it holds |
+| File | Read when… |
 | --- | --- |
-| [`.agentDocs/ARCHITECTURE.md`](.agentDocs/ARCHITECTURE.md) | what each part owns and why |
-| [`.agentDocs/GOTCHAS.md`](.agentDocs/GOTCHAS.md) | index of the traps already paid for: read only the topic you touch |
-| [`.agentDocs/COMPATIBILITY.md`](.agentDocs/COMPATIBILITY.md) | the version pin, `engines.dsh`, settings migrations, page compatibility |
-| `README.md`, [`docs/`](docs/DESIGN.md) | for a person; `docs/` ships, `.agentDocs/` does not |
+| [`.agentDocs/ARCHITECTURE.md`](.agentDocs/ARCHITECTURE.md) | you need the module map, service dependencies, or extension points |
+| [`.agentDocs/COMPATIBILITY.md`](.agentDocs/COMPATIBILITY.md) | you bump `home-hosted` or `dsh`, change settings/schemas, or edit release gates |
+| [`.agentDocs/BOOT.md`](.agentDocs/BOOT.md) | you touch boot providers, launchers, process control, takeover, Node resolution, or Desktop |
+| [`.agentDocs/GOTCHAS.md`](.agentDocs/GOTCHAS.md) | you touch validators, I/O, contracts, redaction, client state, or tests |
+| [`README.md`](README.md), [`docs/`](docs/PANEL.md) | user-facing behavior (`docs/` ships; `AGENTS.md` and `.agentDocs/` do not) |
 
-One home per fact: the rule goes here, its reasoning in `.agentDocs/`, user-facing behaviour in `docs/`,
-in the same commit as the change. Delete what is stale, history included.
+## What a change also touches
+
+| You change… | Also update |
+| --- | --- |
+| an RPC endpoint | `src/shared/contracts.ts` → `src/service.ts` dispatch → `src/client/api.ts` |
+| a `home-hosted` CLI/API command | `planCli`/`planApi` + `cliNeed` + `VALUE_FLAGS`/`BOOLEAN_FLAGS` in `src/tools.ts`, `test/tools.test.ts`, `test/account-limits.test.ts`, `docs/AGENT-TOOLS.md` |
+| a required `home-hosted` command | `NEEDED` in `scripts/check-panel-commands.mjs`, `test/release-panel.test.ts` |
+| panel discovery or foreign-panel access | `src/home-hosted/instances.ts` → `service.instances()` → `instances-notice.ts`, `docs/WORKSPACES.md` |
+| the `home-hosted` pin or floor | `package.json#dependencies`, `EXPECTED_RANGE` / `MIN_SUPPORTED_VERSION` in `src/home-hosted/resolve.ts`, `pnpm-lock.yaml`, `pnpm build`, `.agentDocs/COMPATIBILITY.md` |
+| `dsh` compatibility | `engines.dsh`, `peerDependencies`, devDependencies, `evaluatePluginCompatibility` check (`.agentDocs/COMPATIBILITY.md`) |
+| a persisted setting | `src/settings.ts` (read migration), `SETTINGS_VERSION` in `src/shared/contracts.ts` only when needed, `test/settings.test.ts` |
+| a boot provider or launcher | `src/boot/<provider>.ts` → `src/boot/ladder.ts` → `test/boot/` → `docs/BOOT.md` & `.agentDocs/BOOT.md` |
+| a client UI string or view | both `en` and `zh` in `src/client/locales.ts`, `pnpm build:client`; run `pnpm media` if a GIF scene/caption changed |
+| published package files or artwork | `package.json#files`, `package.json#icon` (`./icon.svg`), `test/docs.test.ts`, `test/resolve.test.ts` |
 
 ## Commands
 
 ```sh
-pnpm typecheck && pnpm test && pnpm build   # what Linux CI runs
-pnpm exec vitest run test/client -t <name>  # focused run
-pnpm build:host | pnpm build:client         # one half at a time
-pnpm media                                  # regenerate assets/settings.gif and its scene manifest
-gh workflow run platform-gate.yml           # Windows and macOS, or one with -f os=windows|macos
-gh workflow run next-panel.yml              # the suite against home-hosted's main, or -f ref=<ref>
-HOME_HOSTED_SMOKE_CLI=<built cli.mjs> pnpm exec vitest run test/panel-smoke.test.ts  # a real panel, throwaway home
+pnpm typecheck && pnpm test && pnpm build        # Linux CI gate
+pnpm exec vitest run test/client -t <name>       # focused run
+pnpm build:host                                  # rebuild lib/index.js only
+pnpm build:client                                # rebuild lib/client.js only
+node scripts/check-panel-commands.mjs            # verify pinned home-hosted commands
+node scripts/check-release-version.mjs <ver>     # verify next release version
+pnpm media                                       # regenerate assets/settings.gif (CI checks freshness)
+gh workflow run platform-gate.yml                # Windows & macOS suites (-f os=windows|macos)
+gh workflow run next-panel.yml                   # suite against home-hosted main (-f ref=<ref>)
+HOME_HOSTED_SMOKE_CLI=<cli.mjs> pnpm exec vitest run test/panel-smoke.test.ts  # real disposable panel
 ```
 
-- `pnpm-workspace.yaml` is load-bearing: without `allowBuilds: esbuild`, `pnpm install` fails, and
-  `minimumReleaseAge: 0` is deliberate.
-- The README's GIF is generated from the plugin's own shapes; CI fails when it is stale. Change a scene
-  or caption and re-run `pnpm media` in the same commit. It is an illustration, never call it a screenshot.
-- Test the page against a throwaway profile (`dsh plugin --profile scratch add .`): **never** install a
-  real boot entry, run a real service manager, or restart the harness you are running in.
+- Keep `pnpm-workspace.yaml` intact (`allowBuilds: esbuild`, `minimumReleaseAge: 0`).
+- Test UI manually only in a throwaway profile (`dsh plugin --profile scratch add .`). Never install
+  real boot entries, invoke real service managers, touch `~/.home-hosted` / port `3999`, or restart
+  the running harness.
 
-## Structure
+## Core rules
 
-- `src/index.ts` (plugin entry) · `src/config.ts` (the Cordis row config).
-- `src/service.ts` (status and endpoint dispatch) over `src/service/**` (CLI, connection and shared
-  account, managed entries, boot entry, lifecycle, skills, UI) · `src/rpc.ts` (`POST /api/home-hosted`).
-- `src/tools.ts` (the two agent tools) · `src/settings.ts` (the versioned settings file).
-- `src/home-hosted/**` (resolution, launchers, panel API and control, token, config file, the `dsh`
-  entry, the 401 notice) · `src/boot/**` (the ladder, one provider per mechanism) · `src/util/**`.
-- `src/client/**` (the settings page) · `src/shared/contracts.ts` (**keep it import-free**: both
-  bundles inline it) · `scripts/` (build and release helpers).
+### Entries, roots, and config
+- **Root precedence (`src/util/paths.ts`):** `$HHOSTED_HOME` → explicit `panel.home` → existing `<stateDir>/panel` → eligible existing `~/.home-hosted` (established installs only) → new `<stateDir>/panel`. Changing `panel.home` reloads the plugin and leaves the previous panel running.
+- **Managed-entry ownership:** policy reconciliation owns `autostart`, `onPortConflict`, `persistent`, and `stop.killPortHolders`. Snapshot before adopting — `{ id }` alone marks a plugin-created entry, so record absent keys at schema defaults so restore-vs-delete works. Toggling off pauses a plugin-created entry hosting this session instead of deleting it. Launcher repair may also update command/args/cwd on plugin-created entries.
+- **Bare `dsh` & pinning:** use bare `dsh` when the project's local shim resolves to the pinned dsh image, or as fallback when no launcher applies (PATH-only or unresolved launches). Only the running image may establish a new pin (`repin`, including a project-declared `dsh`); a newer unrelated PATH copy never displaces it.
+- **Write paths:** ordinary managed-panel server create/edit/delete RPCs require a writable panel client (no silent file fallback). Managed-entry reconciliation uses `/api` first and falls back to atomic `.hh/<workspace>/servers.config.json` writes (two-phase add when panel is live). Foreign-panel `via: 'file'` is explicit.
+- **Schema & migrations:** stamp `meta.schema` from the pinned release (`panel-schema.ts`) on created files; refuse writes when on-disk `meta.schema` mismatches (carry a wire `code`), keeping discovery reads permissive. Only `home-hosted migrate` lifts schemas (`MIGRATION_STEP_ANCHOR` on `migrate --dry-run` untrimmed output; cancel retry on stop). Refuse pre-0.7 roots (`isLegacyRoot`).
+- **Workspace keying:** key every read, write, and UI selection by `(workspace, id)`; omitted workspace means `default` (the only reconciled workspace).
+- **Settings migrations:** migrate strictly on **read** (`src/settings.ts`), never in `update()`. Preserve `PRE_MERGE_SETTINGS_VERSION` and never migrate legacy `allow` into `autoApprove`.
 
-## Rules that matter
+### Credentials, agent tools, and other panels
+- **Shared account (`agents`):** created once automatically per profile and panel (`mayCreateUnasked`); only `panel.reclaimToken` rotates it, and explicit foreign `via: 'api'` creates an absent one without rotating. Polls, browsing, and agent tools never create or rotate credentials. Never write `.shared-credential` directly.
+- **Thin gates & scope parity:** `planCli`/`planApi` classify calls (`read`, `lifecycle`, `config`, `maintenance`, `refuse`). Because CLI runs as the local owner, `cliNeed` holds every CLI command to the shared account's scopes and workspace/server limits before prompting (including under Full access). `settings` CLI writes require `admin` scope (`settings set|patch` and `settings tls clear` also set `always`; `settings tls set` follows ordinary maintenance approval); refuse out-of-sandbox file I/O (`logs --out`, `patch --file <path>` except `-`). Never add per-operation tools.
+- **No `/_hh` bypasses or open `/api` routes, explicit redaction:** never read `run.json`'s local control token into plugin HTTP calls, and never open an unauthenticated `/api` route. Pass agent tool outputs through `redactSecrets` and `redactForAgent` (`firstRunPassword.password` + webhook `headers`), and test redaction through registered tool execution — not helper-only unit tests.
+- **Password reset target:** `panel.resetPassword` must always name the user's default/admin account ID explicitly (never bare `account reset`, which can overwrite the plugin's account).
 
-### Entries and config
+### Boot, processes, and client
+- **Read [`.agentDocs/BOOT.md`](.agentDocs/BOOT.md)** before changing boot providers, launchers, `panel.start`/`stop`/`takeover`, Node interpreter resolution, or Desktop handling.
+- **Harness handoff (`Restart dsh`):** requires a managed web entry in the selected workspace, a live port conflict, and a listener owned by this process; never substitute a blanket port kill.
+- **Client bundle & resilience:** CJS with only `react`, `react-dom`, `react/jsx-runtime` external (never import `@deepseek-ai/*` into `src/client/**`). Every visible string needs `en` and `zh`. Read `ok: false` inside successful RPC envelopes; treat new response fields as optional values.
 
-- **The plugin owns exactly** `autostart`, `onPortConflict`, `persistent` and `stop.killPortHolders`;
-  a patch never carries anything else from a person's entry.
-- **Snapshot before adopting.** `{ id }` alone marks an entry this plugin created, so an owned key that
-  was absent is recorded as the schema's default, never omitted: restore-versus-delete depends on it.
-- **Write through the panel API when it answers and the credential may write**, otherwise straight to
-  `.hh/<workspace>/servers.config.json`. The panel's `control` lives in `.hh/settings.json`.
-- **`writeConfig` keeps the panel's `meta`** and stamps `meta.schema`, read from the pinned release, on a
-  file it **creates**. An existing file must declare exactly that schema, or the write is refused
-  (`schemaRefusal`, which `status` reports too). Read the stamp from the **file**, never the caller's
-  object, and give a refused write a wire `code`.
-- **Only the panel's own `migrate` lifts a config.** After a failed start, `repairPanelMigration` asks
-  `migrate --dry-run`, applies `--yes` when it names a pending step, and retries once, in `startPanel`
-  and in the generated launcher alike. Decide from the printed plan (`^migrating `), never from the
-  failure text or exit code. A stop during the migration never becomes a start.
-- **A server id is only unique inside a workspace.** Every read and write names one, and anything keyed
-  by id alone, **local UI state included**, must key on the pair. A missing workspace means `default`,
-  the only one the plugin *manages* (reconcile, the `dsh` entry, snapshots).
-- **A pre-0.7 root is never read or written**, only recognised (`isLegacyRoot`) and reported.
-- **The settings file is versioned** (`SETTINGS_VERSION`): migrate on **read**, never in `update()`.
-- **The `dsh` entry stays a bare `dsh`** when the project declares dsh: home-hosted resolves it through
-  `node_modules/.bin`. The launcher is only for an image a bare name cannot reach.
+## Working and releasing
 
-### Credentials, agents and other panels
-
-- **The shared account is made once by itself, and only a person replaces it.** `ensureSharedAccount`
-  makes it after this root's panel starts, when there never was one (`mayCreateUnasked`).
-  `panel.reclaimToken` creates or rotates; an RPC that names `via: 'api'` for another panel creates but
-  never rotates. A poll, a write and an agent tool only use what `heldTokens` finds. The panel's
-  `account shared` owns the file; never write it here.
-- **The agent tools are gates, not features.** They classify a call (`planCli`/`planApi`: read, or a
-  change in `lifecycle`/`config`/`maintenance`) and run it. A change asks unless its class is in
-  `agentTools.autoApprove` or the session is `danger-full-access`, and fails closed without an approval
-  service. In restricted sessions, stopping the harness entry or the whole panel, removing something, or
-  naming another panel's `--home` asks regardless of the class.
-- **The CLI runs as the owner**, so `cliNeed` also holds each call to the shared account's scopes and
-  limits before any prompt: a new command needs a row there too. Never add a per-operation tool: teach
-  it in the panel's skill instead.
-- **A panel is a state root**, and the plugin drives exactly one: `$HHOSTED_HOME`, else `panel.home`,
-  else resolved. Changing `panel.home` reloads the plugin, because every module holds the root it started
-  with. `FOREIGN_MECHANISMS` lists how each endpoint reaches another panel, least invasive first.
-- **Invent no capability over `/_hh`, and open no unauthenticated `/api` route**: the panel's control
-  route is token-plus-loopback and belongs to its CLI.
-- **The page may see a secret the model may not**: agent results go through `redactForAgent`.
-
-### Boot and processes
-
-Read [boot-platforms](.agentDocs/gotchas/boot-platforms.md) before touching any of these.
-
-- **Boot entries point at a generated stable launcher**, never at a pnpm path. The marker proves
-  ownership: an artifact without it is never removed or commanded.
-- **The interpreter is resolved, never assumed.** `process.execPath` is Electron under Desktop, so every
-  spec, helper, preflight and version probe goes through `node-interpreter.ts` (`launchArgv`). A missing
-  node is `NODE_NOT_FOUND`, never "no CLI".
-- **A Windows logon entry goes through the generated `.vbs` and `wscript.exe`**; the task's `Hidden`
-  flag, `windowsHide` and `conhost --headless` all fail. Keep the wrapper pure ASCII, with `//B` *and*
-  its own `Err` guards.
-- **Whoever supervises the panel may change its state**: `panel.start`, `panel.stop` and
-  `panel.takeover` go through the installed entry, and use the CLI only when nothing is installed. The
-  start verb follows the entry's own state, never the health probe alone.
-- **A mechanism stays selectable without privilege**: stage the file and return the exact commands. One
-  that works but is worse is opt-in (`OPT_IN_ONLY`, `windows-boot`), never picked by Automatic.
-- **Restarting the current harness** needs a managed web entry in the selected workspace, a live conflict
-  and a listener owned by this process. Never substitute a blanket port kill.
-- **Desktop is a second surface**: the harness entry is refused there (`DESKTOP_ENTRY_UNSUPPORTED`);
-  everything else works as on web.
-
-### Page and compatibility
-
-- **The client bundle is CJS with only** `react`, `react-dom`, `react/jsx-runtime` external: never import
-  `@deepseek-ai/*` into it. Every visible string needs an `en` and a `zh` entry.
-- **A refused mutation is `ok: false` inside a successful envelope**: read the payload, and surface it.
-- **A new response field is optional and read as a value**: an older host may be answering the page.
-- **Keep the pin in sync**: dependency range, `EXPECTED_RANGE`, minimum version, lockfile and bundles.
-  An upgraded plugin can still meet the previous panel process, so check the running version separately.
-
-## How to work here
-
-- **Fix the class, not the instance**: a copied helper or a guard a second path bypasses is one problem.
-- **Break the thing a test guards and watch it fail**; a passing test proves nothing by itself. Where a
-  stub cannot answer the question, drive the real thing.
-- Quote a hash, path or version from the source, never from memory. Say what you could not verify.
-- Comments: only non-obvious intent, short. History belongs in the commit message. Never drop a caveat to
-  save a line.
-
-## Releasing
-
-Commits are conventional; `scripts/check-release-version.mjs` refuses a patch while a `!` or
-`BREAKING CHANGE:` commit is pending. Below 1.0 the minor means "read the notes and act"; anything else
-is a patch. Versions are dispatched, never hand-edited:
+- **Audit sibling paths and add a failing regression case:** when fixing a guard, check sibling paths (`planCli` vs. `planApi`, managed vs. foreign, web vs. Desktop), break the guard to confirm the test fails, and drive real implementations where stubs cannot prove the behavior.
+- **Update behavior docs in the same change** (`README.md`, `docs/`, `.agentDocs/`). Quote hashes, paths, and versions from source; state what was not verified.
+- **Conventional commits:** `changelogen` generates `CHANGELOG.md` and release notes from commit subjects — split distinct features/fixes into separate commits before releasing. Below 1.0, **minor** = breaking change (`!` or `BREAKING CHANGE:`); **patch** = fixes and non-breaking features. Never hand-edit `package.json#version` or `CHANGELOG.md`.
+- **Release order:** release `home-hosted` first, raise the pin here, rebuild `lib/`, pass `check-panel-commands.mjs`, then dispatch:
 
 ```sh
-gh workflow run release.yml -f version=0.4.0        # -f dry-run=true to rehearse
+gh workflow run release.yml -f version=<version>   # -f dry-run=true to rehearse
 ```
-
-It gates on the macOS and Windows suites and on home-hosted's `main`, and refuses while the pinned
-home-hosted lacks a command this plugin needs: **release home-hosted first, then raise the pin**.
-changelogen then bumps, commits and tags, and npm trusted publishing publishes.
-
-## Where to extend
-
-- **Endpoint**: `contracts.ts` (endpoint and payload) → `service.ts` dispatch → a call from the page.
-- **What an agent may do**: a row in `planCli`/`planApi` and `cliNeed`, with `test/tools.test.ts` and
-  `test/account-limits.test.ts`.
-- **Panel inventory**: `src/home-hosted/instances.ts` → `service.instances()` → `instances-notice.ts`.
-- **Boot mechanism**: a provider in `src/boot/` → the list in `ladder.ts` → `test/boot`.
-- **Page**: a `src/client/section-*.tsx` → `page.tsx` → locales (both languages).

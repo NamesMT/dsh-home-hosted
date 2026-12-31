@@ -2,23 +2,17 @@
 
 # 📌 dsh-home-hosted
 
-**Prompt your servers into existence — keep them running and manage them via dsh / `home-hosted` panel UI.**
+**Manage your self-hosted services from DeepSeek Harness.**
 
-<sub>Your whole home stack, up after every reboot — your `dsh` web included.</sub>
-
-A [DeepSeek Harness](https://github.com/deepseek-ai/dsh) plugin for
-[home-hosted](https://github.com/NamesMT/home-hosted), the panel that supervises your services.
-Ask for a Gitea, a Jellyfin, an FTP server; `dsh-home-hosted` sets up the entries and manages them
-— panel, ports, restarts and boot autostart included.
-<sub>Nothing is installed or started until you say so.</sub>
+<sub>Ask dsh to add a server, diagnose a failed start, or preview a restart — the Home Hosted page and your agents share the same panel, so any session can pick up where you left off.</sub>
 
 [![npm](https://img.shields.io/npm/v/dsh-home-hosted?label=npm&color=blue)](https://www.npmjs.com/package/dsh-home-hosted)
 [![CI](https://github.com/NamesMT/dsh-home-hosted/actions/workflows/ci.yml/badge.svg)](https://github.com/NamesMT/dsh-home-hosted/actions/workflows/ci.yml)
 [![license](https://img.shields.io/npm/l/dsh-home-hosted?color=green)](./LICENSE)
-[![node](https://img.shields.io/badge/node-%3E%3D24.22.3-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![node](https://img.shields.io/node/v/dsh-home-hosted?color=339933&logo=node.js&logoColor=white)](https://nodejs.org)
 [![dsh](https://img.shields.io/badge/dsh-0.2.x%20%7C%7C%200.3.x%20%7C%7C%200.4.x-5b21b6)](https://github.com/deepseek-ai/dsh)
 
-[🚀 Quick start](#-quick-start) · [🎛️ What the plugin does](#-what-the-plugin-does) · [🤖 Agent tools](#-agent-tools) · [🧩 Depth](#-depth)
+[Quick start](#-quick-start) · [Agent tools](#-agent-tools) · [Multi-panel](#-multi-panel-and-workspaces) · [Autostart](#-boot-autostart) · [Docs](#-documentation)
 
 </div>
 
@@ -30,58 +24,46 @@ Ask for a Gitea, a Jellyfin, an FTP server; `dsh-home-hosted` sets up the entrie
 
 ---
 
+<a name="-quick-start"></a>
+
 ## 🚀 Quick start
 
 ```sh
 dsh plugin --profile web add dsh-home-hosted
 ```
 
-Open **Settings → Home Hosted** and add your servers — or just ask the agent:
+Open **Settings → Home Hosted** to view the panel, or prompt an agent directly:
 
-> add a Gitea on 3000, and a Jellyfin on 8096
+> Show me which servers need attention. Explain any failures before changing anything.
 
-- Ask the agent to preview a restart with `["bulk","restart","web,api","-w","default"]`. Add `"--apply"` to execute. Use `maintenance` with `"--for","30m"` to pause alerts, crash retries and health restarts. The shared account must allow every target for changes.
-- `["status","--upgrade"]` compares the selected CLI and panel versions and shows restart impact. A workspace-limited account sees only its workspaces.
-- **Servers** in detailed view shows direct dependencies, dependent services and the five latest events per server, newest first. Stop and replacement confirmations list the managed workspace only. Check `hh status --json` against the same panel for all workspaces.
-- **Panel → Details** holds the port and state directory. **Refresh** rescans for panels immediately.
-- **Autostart** lets you choose a method before enabling it. On Windows the launcher supports npm’s `.cmd` file.
-- **Manage dsh** adds this web session to the panel. If the port is occupied by this dsh,
-  choose **Restart dsh** and reconnect after the panel starts it.
+Or register a command you already run:
 
-### Remote access
+> Add my Gitea server (`gitea web`) on port 3000 with autostart enabled, and show me the preview before saving.
 
-Under **Manage dsh → Remote access**, choose **Local only**, **LAN (automatic)** or a local
-IPv4 address. **Custom** suggests the first non-internal IPv4 on the dsh host. Check the interface if you use a VPN. Enter trusted hosts one per line, then save and restart dsh.
+**What happens by default:** the plugin starts its managed [home-hosted](https://github.com/NamesMT/home-hosted)
+panel when dsh launches, installs the compact `home-hosted` skill into dsh, enables both agent
+tools, shares discovered panel locations with the agent, and creates the panel's shared `agents`
+account on first start. **Supervising `dsh` itself** and **installing an OS boot entry** are both
+off by default and require explicit opt-in.
 
-For a same-machine [HTTPS reverse proxy](https://github.com/NamesMT/home-hosted/blob/main/docs/REVERSE_PROXY.md),
-keep dsh local and trust the domain clients use, such as `dsh.example.com`. Include a nonstandard
-port if needed. Configure the proxy separately in home-hosted and connect from **Remote connection**
-in dsh. Keep authentication enabled. Trusted hosts alone do not restrict who can connect.
+---
 
-On Linux, the web plugin skips network lookups in Node diagnostic reports while loaded.
-This prevents slow reverse DNS from freezing dsh when it opens a workspace. It leaves
-ordinary DNS, server bindings and child process settings unchanged.
+<a name="-why"></a>
+<a name="-what-the-plugin-does"></a>
 
-### After an upgrade
+## ✨ Why use it?
 
-Check the running panel version under **Panel → Details**. If the LAN dialog still mentions a
-12-character minimum, select the pinned copy and restart the panel. Use **Global settings →
-Accounts** to replace the first-run secret. Choose a long, unique one.
+- **Shared memory across sessions and clients** — every service lives in `home-hosted`, so a fresh dsh session (or Claude Code / Codex / Cursor) asks the panel what is running instead of rediscovering your machine.
+- **Full `home-hosted` stack** — [workspaces](https://github.com/NamesMT/home-hosted#-workspaces), [reverse proxy](https://github.com/NamesMT/home-hosted/blob/main/docs/REVERSE_PROXY.md) with automatic HTTPS, [DDNS](https://github.com/NamesMT/home-hosted/blob/main/docs/DDNS.md), [notifications](https://github.com/NamesMT/home-hosted/blob/main/docs/NOTIFICATIONS.md), [backups](https://github.com/NamesMT/home-hosted#-backups), jobs, live logs, and [BYOU](https://github.com/NamesMT/home-hosted#-bring-your-own-ui-byou) UIs.
+- **Safer agent control** — reads run immediately; changes prompt by category (`lifecycle`, `config`, `maintenance`) and stay within the shared account's scopes and workspace/server limits.
+- **Multi-panel awareness** — inspect and search services across multiple panels on the same machine with direct links to each panel and log view.
+- **Optional OS startup & `dsh` supervision** — install a platform startup entry for the panel and optionally keep `dsh` web supervised across panel restarts.
 
-If **Restart dsh** cannot verify the listener, it leaves the process running. Check the entry's
-port and workspace before retrying.
-
-## 🤔 Why
-
-Ever tried setting up a media server, a Gitea and a few more yourself — then keeping them all
-managed?
-
-`dsh-home-hosted` uses [home-hosted](https://github.com/NamesMT/home-hosted) to do it: prompt for
-the servers you want, let it write and configure the entries, and manage them all from dsh or the
-panel — ports, health, restarts and autostart included.
+<details>
+<summary><b>How dsh, the plugin and home-hosted fit together</b></summary>
 
 ```text
-   you ──▶ "add a Gitea, a Jellyfin, a cache…"
+   you ──▶ "check why jellyfin crashed, or add my gitea server on :3000"
              │
              ▼
    dsh-home-hosted ──▶ home-hosted panel ──▶ ┌──────────────┐
@@ -90,186 +72,148 @@ panel — ports, health, restarts and autostart included.
                                ├──────────▶ ┌──────────────┐
                                │             │ jellyfin     │
                                │             │ :8096        │
-                               │             └──────────────┘
-                               └──────────▶ ┌──────────────┐
+                               └──────────▶ └──────────────┘
+                                             ┌──────────────┐
                                              │ postgres     │
                                              │ :5432        │
                                              └──────────────┘
 
-   ★ OS boot entry ──▶ the panel comes back, and so does everything in it
-     systemd · launchd · XDG · Run key
+   ★ Optional OS startup entry ──▶ starts the panel after login or boot
+     (configured autostart entries come back with it)
 ```
 
-**`dsh` is one entry in the panel, not the whole product.** The panel is the supervisor: it starts
-each entry, watches it, restarts what dies and reclaims its port. Add your Gitea, your Jellyfin,
-your compose stack, your database — manage them from the page, or hand the entry ids to an agent.
+</details>
 
-Managing `dsh` itself is the bonus: the entry that keeps your harness up is a highlight on top of
-the server management, not the thing this plugin is.
+<details>
+<summary><b>Supervising dsh itself &amp; remote access (web only)</b></summary>
 
-## 🎛️ What the plugin does
+Turn on **Manage dsh** under **Settings → Home Hosted** to register your `dsh` web session as a
+`persistent: true` entry in `default`, so restarting the panel keeps active sessions running (once
+the persistent process is active). If the port is already occupied by this dsh process, click
+**Restart dsh** and reconnect once the panel takes over.
 
-| | |
-|---|---|
-| 🖥️ **Servers, set up by prompt** | Add, edit, start, stop and restart entries — Gitea, Jellyfin, FTP, a compose stack. Written through the panel's API, so nothing restarts behind your back. |
-| 🏠 **The whole home-hosted panel** | Not just servers: [BYOU](https://github.com/NamesMT/home-hosted#-bring-your-own-ui-byou) custom UIs, [workspaces](https://github.com/NamesMT/home-hosted#-workspaces), a [reverse proxy](https://github.com/NamesMT/home-hosted/blob/main/docs/REVERSE_PROXY.md) with automatic HTTPS, [backups](https://github.com/NamesMT/home-hosted#-backups) (zip or AES-256), [notifications](https://github.com/NamesMT/home-hosted/blob/main/docs/NOTIFICATIONS.md), [dynamic DNS](https://github.com/NamesMT/home-hosted/blob/main/docs/DDNS.md), health probes, live logs and host vitals. |
-| 🤖 **Agent tools** | Two thin tools plus the home-hosted skill; reads run at once, changes ask unless you auto-approve their kind. |
-| 🚀 **Boot autostart** | *Highlight:* installs, verifies and removes the OS entry, so the panel starts at boot. Opt in per machine. |
-| 🧭 **One account for every agent** | The page uses the panel's shared agent account, says when it is missing or refused, and sets it up in one click. |
-| 🪟 **Knows the other panels** | Agents can [find a service by ID](docs/AGENT-TOOLS.md#finding-a-panel) across connected panels in one call when inventory sharing is on. Pick the managed panel's state directory in **Panel → Details**. |
+Under **Manage dsh → Remote access**, pick **Local only**, **LAN (automatic)**, or a **Custom**
+local IPv4 address, list trusted hosts one per line, then save and restart dsh. For a same-machine
+[HTTPS reverse proxy](https://github.com/NamesMT/home-hosted/blob/main/docs/REVERSE_PROXY.md), keep
+dsh on **Local**, add your public domain to trusted hosts, configure the proxy route in
+`home-hosted`, and keep authentication enabled. Trusted hosts alone do not restrict who can connect.
+
+</details>
+
+<details>
+<summary><b>Agents outside dsh (Claude Code, Codex, Cursor, Gemini CLI)</b></summary>
+
+While **Teach dsh sessions** is on, the plugin keeps the compact `home-hosted` skill installed in
+`$DSH_HOME/skills`. To install the portable CLI skill for other coding agents (`~/.agents/skills` and
+`~/.claude/skills`), click **Settings → Home Hosted → Agent skill → Install for other agents** (the
+same as `home-hosted skills`). `home-hosted` refreshes every installed copy on upgrade.
+
+</details>
+
+---
+
+<a name="-agent-tools"></a>
 
 ## 🤖 Agent tools
 
-Two small tools, and a skill that says what to do with them:
+The plugin exposes two tools to dsh agents; the installed `home-hosted` skill teaches what commands
+and routes to call:
 
-| Tool | Does |
-|---|---|
-| `home_hosted_cli` | Runs a home-hosted CLI command against the managed panel: `["status"]` (every service), `["ls","--all"]`, `["start","web"]`, `["logs","web","--lines","100"]` |
-| `home_hosted_api` | Calls the managed panel's HTTP API as the shared agent account, for operations not covered by the CLI (such as config undo and panel-wide settings without `admin` CLI access) |
+| Tool | Purpose |
+| --- | --- |
+| `home_hosted_cli` | Runs `home-hosted` CLI commands (`["status"]`, `["diagnose","web","--json"]`, `["bulk","restart","web,api","-w","default"]`, `["ddns","status"]`, `["panels","--server","web"]`) |
+| `home_hosted_api` | Calls the managed panel's `/api` as the shared `agents` account for operations outside the CLI (such as config undo, or ordinary panel settings when `agents` lacks CLI `admin` scope) |
 
-The plugin installs the home-hosted [Agent Skills](https://agentskills.io) folder into dsh's own
-skills root (`$DSH_HOME/skills`) on startup. Current panel builds supply a compact guide to the
-two tools. Older installations switch on the next plugin startup after a profile-aware panel
-refresh. Other agents keep the full CLI guide.
+Reads run immediately. Changes ask for confirmation unless you auto-approve their category
+(`lifecycle`, `config`, `maintenance`). High-impact actions — such as stopping `dsh` or the panel,
+removing servers/backups/certs/credentials, CLI panel settings, live DNS/alert triggers, open proxy
+routes, config undo, or changes targeting another panel via `--home` — still ask in restricted
+sessions.
 
-**Agent tools** controls three kinds of changes. Reads need no approval. In a restricted session,
-ticking a category lets the agent make those changes without asking. Actions that stop this
-harness or the whole panel, and changes to another panel, still require approval.
-
-**Full access** skips these prompts. Both tools run on the host outside the session's file sandbox.
-
-<sub>A tool never creates or replaces a credential; it tells you when one is needed — see **the shared agent account** below.</sub>
-
-## 🔌 Agents outside dsh
-
-An agent in Claude Code, Codex, Cursor, Copilot or Gemini CLI finds nothing about the panel unless
-its own skills root holds the skill. **Settings → Home Hosted → Agent skill → Install for other
-agents** writes it to `~/.agents/skills` and `~/.claude/skills` through the panel CLI (the same as
-`home-hosted skills`); that choice reaches beyond dsh, so it is never made for you. The panel keeps
-every installed copy current after an upgrade.
-
-That is what makes the panel the shared memory between sessions: a fresh agent, from any client,
-asks the panel what servers exist and what state they are in, instead of rediscovering the machine.
-
-## 🧩 Depth
+> [!IMPORTANT]
+> **Full access** skips approval prompts, and both tools execute on the host outside the session's
+> file sandbox. By default, the shared `agents` account receives `config` (can run commands) and
+> `proxy` (can expose services). A shell-capable agent can also invoke `home-hosted` directly; the
+> plugin tools act as guardrails within their own paths and withhold `hh_…`/`hhk_…` tokens,
+> first-run passwords, and structured webhook headers.
 
 <details>
-<summary><b>Boot autostart, per platform</b></summary>
+<summary><b>Narrowing the shared <code>agents</code> account</b></summary>
 
-| Platform | Mechanism | Starts |
-|---|---|---|
-| Linux | `systemd-user`, `systemd-system`, XDG autostart | login, or boot with a system unit / `loginctl enable-linger` |
-| macOS | `launchd-agent`, `launchd-daemon` | login, or boot with the daemon (one-time `sudo`) |
-| Windows | Run key, Task Scheduler | login, or boot as `SYSTEM` with the opt-in `windows-boot` |
+To restrict what agents can change on a specific panel, edit its `agents` account scopes (always
+pass `--home` so you edit the right panel):
 
-When the process cannot elevate, the page prints the exact commands instead — including the
-`launchd-daemon` that starts a Mac **before** login.
-
-`Automatic` only chooses from mechanisms this platform has; when the host reports its candidates, a
-stored choice from another platform is treated as `Automatic` on the page rather than offered as a
-broken option.
-
-A boot entry runs the panel as the person who installed it: the account comes from the login that
-elevated (`SUDO_UID`) or from the panel root's owner, not from `$USER`.
-<sub>An entry with no account to name runs the panel as root — that is the default, and the page
-says so rather than hiding it. A `User=` systemd cannot resolve is refused too, because it makes
-the unit fail to start. Moving an install from root to a user later needs
-`chown -R <user> <home>`.</sub>
-
-</details>
-
-<details>
-<summary><b>Which home-hosted runs</b></summary>
-
-The pinned dependency by default; the page can switch to a global install, or install the pinned
-range globally for you. Boot entries run a small stable launcher the plugin writes, so a
-`node_modules` path that moves never breaks boot.
-
-</details>
-
-<details>
-<summary><b>dsh from a local clone</b></summary>
-
-A `dsh` you cloned and built yourself is supported: the managed entry starts a stable launcher that
-re-finds your build at boot, so a rebuild, a moved checkout or a fresh profile does not strand it.
-<sub>Falls back to whatever `dsh` is on PATH, and fails with the reason when it finds neither.</sub>
-
-</details>
-
-<details>
-<summary><b>dsh Desktop</b></summary>
-
-The Desktop client is supported, with one exception. Everything server-side works as it does in the
-browser: the page, the agent tools, workspaces, the panel, and boot autostart.
-
-**Manage dsh** is web-only and shown disabled there, because Desktop starts its own reserved profile
-in Electron — it is never one of the panel's server entries. (`dsh --profile desktop` is refused by
-the CLI, so a row for it could only crash-loop.) Server entries of every other kind are unaffected.
-
-Autostarting Desktop itself from the panel is out of scope: Desktop has no headless mode (its only
-argv flag is `--updated`, the window is shown on startup, and a second launch just focuses the running
-one), and its port is random, so there is no background process and no URL to check. Windows autostart
-entries of the **panel** still work from Desktop — including `windows-boot`.
-
-</details>
-
-<details>
-<summary><b>Read more</b></summary>
-
-Topic docs, one per area — written for whoever has to touch it next:
-
-[Boot autostart](docs/BOOT.md) · [the panel](docs/PANEL.md) · [server entries](docs/ENTRIES.md) ·
-[workspaces and several panels](docs/WORKSPACES.md) · [agent tools](docs/AGENT-TOOLS.md)
-
-</details>
-
-<details>
-<summary><b>Managed entry and port policy</b></summary>
-
-One entry (`dsh`), one toggle: the panel keeps it alive, restarts it and reclaims its port. A
-detached restart is recognised on macOS and Linux (`follow`); Windows cannot prove identity through
-a `.cmd` shim, so it uses `onPortConflict: kill`.
-<sub>Web only — see **dsh Desktop** above.</sub>
-
-</details>
-
-<details>
-<summary><b>The shared agent account</b></summary>
-
-The page and `home_hosted_api` sign in as `agents`, one account shared by every agent and tool you run
-on this machine. home-hosted keeps its credential in the panel's state directory, readable only by you.
-
-The plugin creates it the first time the panel runs, so there is nothing to set up. It gets every scope
-but `admin`, so agents can install a server and publish it. `config` can run any command and `proxy` can put a
-service on the internet, so give it less if your agents should not:
-`home-hosted account edit agents --scope read,logs,lifecycle`. Remove or disable it and it stays that way.
-`home_hosted_cli` keeps to the same limits, as a guardrail: an agent with a shell can still run the CLI.
-If it stops working, the page says so and offers **Set up shared account**.
-[What it grants, and upgrading from the plugin's own account](docs/PANEL.md#credentials).
-
-</details>
-
-<details>
-<summary><b>Operator config</b></summary>
-
-The Cordis row config is for operator overrides only:
-
-```yaml
-- id: dsh-home-hosted
-  name: 'dsh-home-hosted'
-  config:
-    stateDir: /custom/state/dir        # default: $DSH_HOME/dsh-home-hosted
-    homeHostedCommand: /usr/bin/home-hosted
-    defaultEntryId: dsh
+```sh
+home-hosted --home "<panel-home>" account edit agents --scope read,logs,lifecycle
 ```
 
-Everything a person toggles lives in `<stateDir>/settings.json`.
-
-Each install drives its own panel root — `<stateDir>/panel`, or `$HHOSTED_HOME` when set — and names
-its own boot entry, so two dsh installs no longer share one panel. An existing `~/.home-hosted`
-panel is adopted as-is, and the page shows which root this install owns.
+Removed or disabled accounts are never recreated automatically. See
+[Credentials](docs/PANEL.md#credentials) for account setup/recovery and
+[Agent tools](docs/AGENT-TOOLS.md#what-the-shared-account-may-not-do) for full scope and approval rules.
 
 </details>
+
+<details>
+<summary><b>Common agent workflows (multi-panel lookup, bulk ops, upgrades)</b></summary>
+
+- **Locate a service across panels:** `["panels","--server","web","--workspace","default","--status","stopped"]`. See [Finding a panel](docs/AGENT-TOOLS.md#finding-a-panel).
+- **Preview before acting:** `["bulk","restart","web,api","-w","default"]` shows dependency order; append `"--apply"` to run. Use `maintenance` with `"--for","30m"` to pause alerts and recovery.
+- **Check &amp; verify upgrades:** `["status","--upgrade"]` compares CLI vs. panel versions and shutdown impact; `["status","--upgrade","--verify-version","X.Y.Z"]` confirms an upgrade landed.
+
+</details>
+
+---
+
+## 🪟 Multi-panel and workspaces
+
+- **Workspaces:** manage and edit servers across every workspace in the panel (`default` holds the optional managed `dsh` entry). **Servers** displays dependency links, pending restart fields, and the five latest events per service.
+- **Other panels:** under **Panel → panels found**, browse another panel's workspaces on demand or open **Show all discovered servers** to search across panels by path, workspace, service ID, or port with direct links to each panel and log view. See [Workspaces and several panels](docs/WORKSPACES.md).
+
+---
+
+## 🚀 Boot autostart
+
+Opt in per machine under **Autostart** to start the panel after login or boot. The plugin writes a
+stable launcher in `<stateDir>/bin/` so package updates or moved `node_modules` paths do not break
+startup.
+
+<details>
+<summary><b>Supported mechanisms per platform</b></summary>
+
+| Platform | Mechanism | Starts | Needs |
+| --- | --- | --- | --- |
+| Linux | `systemd-user`, `systemd-system`, `xdg-autostart` | login, or boot (`systemd-system` / `loginctl enable-linger`) | root for system unit |
+| macOS | `launchd-agent`, `launchd-daemon` | login, or boot (`launchd-daemon`) | one-time `sudo` for daemon |
+| Windows | `windows-run`, `windows-task`, `windows-boot` (opt-in) | login, or boot as `SYSTEM` (session 0) | admin for tasks |
+
+When elevation is unavailable, install stages the files and prints the exact commands to run.
+`Automatic` picks only from mechanisms available on the current host and never picks `windows-boot`.
+Check the reported account before enabling a system-level unit — if no verified user resolves, a
+system unit can run as root, and moving off root later requires `chown -R <user> <home>`. See
+[Boot autostart](docs/BOOT.md).
+
+</details>
+
+<details>
+<summary><b>dsh Desktop, local clones &amp; pinned vs. global CLI</b></summary>
+
+- **dsh Desktop:** servers, workspaces, agent tools, and panel autostart (including `windows-boot`) all work. **Manage dsh** is web-only and disabled in Desktop because Electron runs a reserved profile without a headless server port.
+- **Which `home-hosted` runs:** uses the pinned dependency by default; switch to a global install or install the pinned range under **Panel**.
+- **Local `dsh` clone:** the generated `dsh` launcher re-locates your pinned local build before falling back to `PATH`.
+
+</details>
+
+---
+
+<a name="-depth"></a>
+
+## 📚 Documentation
+
+- [The panel](docs/PANEL.md) — panel directory selection, CLI resolution, migrations, credentials, first-run password, lifecycle, and Cordis config
+- [Server entries](docs/ENTRIES.md) — editing servers, managing `dsh`, Desktop support, persistence, and troubleshooting
+- [Workspaces &amp; several panels](docs/WORKSPACES.md) — workspace isolation, discovery, browsing, and foreign-panel RPC
+- [Boot autostart](docs/BOOT.md) — platform mechanisms, account selection, handover sequence, and logs
+- [Agent tools](docs/AGENT-TOOLS.md) — panel lookup, approvals, shared-account limits, output paging, and benchmarks
 
 <details>
 <summary><b>Development</b></summary>
@@ -279,9 +223,9 @@ pnpm install
 pnpm typecheck && pnpm test && pnpm build
 ```
 
-Use Node 24+ and pnpm. Pushes to `main` and pull requests run Linux CI.
-Releases and dry runs also check Windows and macOS. To run those checks manually,
-use `gh workflow run platform-gate.yml`. Add `-f os=windows` or `-f os=macos` to run just one.
+Requires Node `^24.22.3 || >=26.13.1` and pnpm. Linux CI runs on pushes to `main` and pull requests;
+releases and `gh workflow run platform-gate.yml` (`-f os=windows|macos`) also run Windows and macOS
+suites.
 
 </details>
 

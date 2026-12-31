@@ -1,352 +1,134 @@
 # The panel
 
-Which `home-hosted` runs, which state root this install owns, and how it is driven.
+Panel selection, CLI resolution, upgrades and migrations, credentials, first-run password recovery,
+lifecycle control, and operator config.
 
-Related: [boot autostart](BOOT.md) · [server entries](ENTRIES.md) · [workspaces](WORKSPACES.md)
+Related: [server entries](ENTRIES.md) · [workspaces and several panels](WORKSPACES.md) · [boot autostart](BOOT.md) · [agent tools](AGENT-TOOLS.md)
 
-The settings page polls every five seconds while visible. Returning to a hidden tab refreshes
-the status. **Refresh** also rescans for local panels. The plugin rechecks its CLI once a minute
-while polling and leaves unchanged launcher records on disk. A refresh asks the panel's `/healthz` once
-(a LAN panel once per address it records, and again when nothing answered); no action uses that answer.
+## Panel directory selection
 
-## Which home-hosted runs
+Each dsh install drives one managed panel directory, resolved in this order:
 
-The plugin depends on `home-hosted` at a pinned range and prefers it by default, so the panel is the
-version the plugin was built against. A global install is a supported choice (the **Panel** section),
-and the page shows both candidates with their versions and can install the pin
-globally. An operator's `homeHostedCommand` always wins — that is an instruction, not a preference.
+1. `$HHOSTED_HOME`
+2. Explicit `panel.home` in `<stateDir>/settings.json`
+3. Existing `<stateDir>/panel`
+4. Eligible existing `~/.home-hosted` (adopted only for an established install, never a fresh scratch `DSH_HOME`)
+5. New `<stateDir>/panel`
 
-**Upgrading from 0.7 or earlier? Run the latest 0.7.x once first** — that release moves the state into
-`.hh/` — then install 0.8 or later, which refuses an old root rather than reading it as an empty panel.
+Changing `panel.home` in **Panel → Details** reloads the plugin and leaves the previous panel running.
+When running manual `home-hosted` CLI commands against a specific panel, always pass `--home "<panel-home>"`.
 
-A file that does not declare **the** schema the pinned panel reads is refused in both directions:
-below it needs `home-hosted migrate`, above it came from a newer release. Stamping over either would
-claim a migration that never ran, so lifting a config is always the panel's own job. The page reports
-an un-bootable config as the panel's error before a write is attempted, and still lists the entries —
-the file is readable, it is only un-bootable.
+## CLI resolution and version support
+
+Resolution order:
+
+1. **`homeHostedCommand`** (Cordis config) — explicit instruction; if missing or unrecognized, reported rather than silently replaced.
+2. **Preferred copy** — pinned dependency (default) or global install on `PATH`.
+3. **Fallback copy** — the other of pinned vs. global.
+
+**Version distinctions:**
+
+- **Tested pin (`package.json` / `EXPECTED_RANGE`):** ships with the plugin and carries every command the plugin recommends.
+- **Supported floor (`0.22.3`):** oldest version considered supported for global/override installs. An identifiable older CLI can still be selected and flagged unsupported; commands added after the floor may be unavailable.
+- **Selected CLI vs. running panel vs. boot launcher:** an upgraded plugin can still meet an older running panel process or launcher — run `["status","--upgrade"]` to compare CLI and running panel versions, and check **Panel → Details** for launcher status.
+
+PATH candidates must answer `--version` (entries in `%SystemRoot%`/`%WINDIR%` are skipped first so Windows' `C:\Windows\hh.exe` is never run). Boot entries invoke a stable generated launcher (`<stateDir>/bin/home-hosted.mjs`) that re-locates the pinned copy across pnpm/profile updates and falls back to `PATH` (`.exe`/`.cmd` on Windows).
+
+The Settings page polls every 5 s while visible, rechecks the CLI once per minute, and rescans local panels on **Refresh**.
+
+## Config schemas and migrations
+
+- **Pre-0.7 roots** (flat layout without `.hh/`) are flagged as `legacyRoot` and refused on writes without modification: run the latest `home-hosted` `0.7.x` once to move state into `.hh/`, then upgrade.
+- **Missing or older `meta.schema`:** needs `home-hosted migrate`.
+- **Newer `meta.schema`:** written by a newer `home-hosted` release than the pinned copy — upgrade the plugin/CLI to match.
+
+Schema mismatches block writes and surface as the panel error, while reads remain permissive so discovery still shows entries.
 
 ### Upgrading an existing state root
 
-home-hosted refuses to boot a root on an older config schema, such as one a 0.8-era panel wrote.
-
-**This plugin lifts the panel it manages for you.** Both start paths — the page's Start button and the
-generated launcher a boot entry runs — ask the panel's own `migrate --dry-run` after a failed start, and
-when it reports a pending migration they apply `migrate --yes` and retry once. So an upgrade that raised
-the schema heals itself: at boot, with no page open, and without you running anything.
+When starting the **managed** panel fails (from the page or the boot launcher), the plugin automatically runs:
 
 ```sh
-# what runs for you, in order
-home-hosted migrate --dry-run   # the question: is a migration pending?
-home-hosted migrate --yes       # only if it is; keeps a .bak beside each rewritten file
+home-hosted --home "<panel-home>" migrate --dry-run
+home-hosted --home "<panel-home>" migrate --yes   # only if a schema-transition line is printed; keeps .bak files
 ```
 
-The decision is the panel's own printed plan, never the failure text, so a start that failed for another
-reason is left alone and a reworded refusal cannot disable the repair. Nothing here implements a
-migration step: `migrate` keeps the backups, validates its output, and refuses a config it cannot lift —
-that refusal is reported verbatim.
+If a migration ran (matched by `MIGRATION_STEP_ANCHOR`), startup retries once (in the boot launcher, a stop arriving mid-migration cancels the retry). External/unmanaged panels are never migrated automatically — run the two commands manually.
 
-**A root that is not the one this plugin manages is not touched.** Run the two commands by hand against
-it, exactly as above. The same applies when the panel refuses for a reason `migrate` cannot fix (a file
-from a *newer* release, an unreadable config): the start's own error is what you get, with the migration's
-refusal appended.
+## First-run password and lockout recovery
 
-Two panel behaviours are visible on this page, so they are worth naming:
+Fresh `home-hosted` homes generate a random first-run secret stored in `.hh/.control-secrets.json` (omitted from `GET /api/auth/session`). Because a managed panel has no visible terminal, **Panel** reads it from disk and displays it beside the account ID (`accounts[].id`, fallback `default`) until replaced:
 
-- **A crashed server answers `/healthz` with 503**, not only an `autostart` one. `probePanel` asks
-  whether the panel answered at all, so this changes no verdict here.
-- **An entry the panel gave up on reads "Stopped by the panel"** on a warn tone, while an
-  operator's own stop stays a plain `stopped`. Both are `stopped`; the optional `stoppedByPanel`
-  flag tells them apart, so an older panel renders the plain chip.
+- **`recorded`** — displays the initial secret (including legacy `hh` hashes) with a copy button.
+- **`unrecorded`** — the secret text is missing (for example, after restoring `global:secrets`). Click **Set a new password** (`panel.resetPassword`), which generates a 16-character secret via `HHOSTED_SECRET` for the user's default/admin account (never `agents` or `dsh-home-hosted`), applies immediately, signs out existing browser sessions, and shows the new secret **once**.
 
-The pinned copy resolves to a pnpm path carrying a version and a peer hash, which moves on the next
-install and disappears when the profile is rebuilt. A boot entry that baked it in would fail exactly
-when it matters. So the entry runs a generated launcher in the plugin state dir
-(`bin/home-hosted.mjs`, updated when its contents change). At boot the launcher finds the pinned copy again —
-recorded path, then `$DSH_HOME/profiles/*` node_modules (flat or pnpm), then PATH — and forwards its
-argv, so the entry survives plugin upgrades and profile reinstalls. On Windows the PATH lookup uses
-`home-hosted.exe` or `home-hosted.cmd`, avoiding the Unix shell script npm installs alongside it.
-The plugin preflights the launcher
-the way the unit invokes it and shows the version it answers.
+Agent responses drop `firstRunPassword.password` via `redactForAgent`, keeping only `state`.
 
-## One panel root per state root
+## Starting, stopping, and takeover
 
-Two dsh installs share `~/.dsh` far more often than they should, and each one installing this plugin
-would otherwise mean two plugins editing one panel's state and one autostart unit.
+- **Start with dsh (`autostartWithDsh`, on by default):** starts the managed panel asynchronously 2.5 s after dsh boots if not already answering. Installs no OS boot entry, and stays paused for the rest of the session if you click **Stop**.
+- **Supervision rule:** `panel.start` and `panel.stop` drive the installed OS boot entry when one exists, falling back to CLI `up`/`down` when unmanaged (or if an installed entry was not supervising the answering panel):
 
-A panel root is derived per instance: an explicit `$HHOSTED_HOME` wins, and a panel already living at
-`~/.home-hosted` is adopted rather than abandoned (an upgrade must never make every server look like
-it vanished), but otherwise the root is the instance's own `<stateDir>/panel`. A root counts when it is
-a 0.7 one (`.hh/workspaces.json` or `.hh/settings.json`), a pre-0.7 one with a `servers.config.json`,
-or when a `run.json` in either layout has a live pid — a killed panel leaves a runtime file behind, and
-adopting on that would point a fresh install at somebody's dead root. Adoption is limited to an
-instance that already exists (the machine's harness home, or a state dir that already holds settings):
-a scratch `DSH_HOME` must not reach over and drive the panel some other install owns.
-
-## The sign-in page points at the log
-
-dsh web's unauthenticated 401 is a plain-text line written by the in-box connection plugin; it has no
-config and no event. The plugin wraps that one internal writer (`connection.browserAuth.writeUnauthorized`)
-and appends where the tokenised URL is — `<panel url>/logs?server=<entry>`. It rewrites **only** the
-exact stock body, guards every assignment, and replaces the response's `end` for the single call, so an
-authentication plugin's own page (or an exotic response) is passed through untouched rather than fought
-over. `authNotice` turns it off; `{url}` is read per 401.
-
-## The first-run password is shown on the page
-
-home-hosted does not ship a guessable default. A fresh home generates a **random** first-run
-password, prints it once when the panel starts, and keeps its text in `.hh/.control-secrets.json`
-(0600) so `home-hosted status` can report it until one is set. Its API will not tell you: in
-`GET /api/auth/session`, `usingDefaultPassword` is `true` while `defaultPassword` is **`null` on
-purpose** — the text is meant to stay on the machine that started the panel.
-
-That promise breaks on Desktop. This plugin starts the panel as a managed entry, so the one printed
-line goes into `.hh/.logs/home-hosted.log`, which no window shows — and the person meets a login
-screen with no way to pass it. So `PanelStatus.firstRunPassword` reads the same file the panel's own
-`status` command reads, and the panel section shows the password with a copy button. It needs no
-session, no token and no answering panel, which is the point: a locked-out person is exactly when
-none of those are available.
-
-**The account id is shown beside it, because a password alone is not a way in.** The panel signs
-in with `{ id, secret }`, and one home holds several credentials at once — the shared `agents` account,
-or the `dsh-home-hosted` one an earlier release of this plugin made — so a password alone leaves a person to
-guess the id. The id comes from the
-credential record itself (`accounts[].id`), falling back to `default` for the pre-0.15 top-level
-`password` shape that carries no id, since `migrateLegacyAccounts` files that one under `default`
-too. The id is not a secret — `account ls` prints it — so it is shown to the user *and* survives
-agent redaction, which withholds only the text.
-
-Two states, because the advice differs and only one is a password:
-
-- **`recorded`** — the text is on disk; the page shows it and says to change it under Global
-  settings → Authentication. This covers a generated password **and the legacy `hh`**: a pre-0.12
-  home holds only a hash of that shared constant with no text, so the reader verifies against it
-  exactly as the panel's own `initialPassword` does. Reading for text alone reported "nobody can
-  read it back" for a password that is `hh`.
-- **`unrecorded`** — the generated password is still in use but its text is **gone**, and it is not
-  the legacy value. A restore of `global:secrets` carries the hash and the flag, not always the
-  text. Nothing can read it back, so the page offers a **button** — see below — rather than stating
-  a fact and leaving the person stuck.
-
-**A lockout gets a button, not a command**, because a Desktop user has no terminal in front of them.
-So `panel.resetPassword` runs the CLI for them: it generates the secret
-with the panel's own alphabet, passes it through `HHOSTED_SECRET` (never argv, which is visible in a
-process list), and returns it once for the page to show with a copy button. The panel's own output
-says a running panel picks a new secret up immediately and signs every browser session out, so no
-restart is involved, and nothing on either side stores the value — a reload is what "shown once"
-means.
-
-**It always names the account, and that is not a detail.** home-hosted 0.20.0's `account reset` with
-no id picks `recoveryTarget`: the highest-ranked account holding `admin`, ranked enabled-first and
-all-workspaces-first. The account earlier releases of this plugin made is exactly that shape — enabled,
-`admin`, every workspace — so an unnamed reset would have replaced *the plugin's* credential, reported success, and
-left both the person and the plugin locked out of a panel that still ran. `defaultAccountId` therefore
-resolves the person's account first, never `agents` or `dsh-home-hosted`: the one the panel flags `isDefault` (the boot-generated
-credential), or `default` for a pre-0.15 home whose `password` record migrates to that id. A generated
-secret is 16 symbols, past the panel's 12-character exposure bar, so a reset can never leave a
-non-loopback panel unable to bind.
-
-**An agent never receives the text.** The page and the model are different audiences with different
-blast radii: the person's own machine and own panel, versus something that may summarise a payload
-into a transcript, a log or another tool call. The `status` endpoint answers the whole status object,
-so its result is passed through `redactForAgent`, which drops `firstRunPassword.password` and keeps
-`state` — an agent advising a locked-out user still has to tell "the page shows it" apart from "the
-page offers a reset". This is the same posture as the panel's API token, which every status surface
-reports as a word (`enrolled`/`present`/`stale`) and never as the value.
-
-Absent once the person sets their own password (`isDefault` goes false), so the usual case renders
-nothing. `test/first-run-password.test.ts` pins all four states against the real secrets-file shape,
-and `test/client/panel-first-run-password.test.ts` pins what the page does with the two that matter.
-
-## Starting and stopping the panel
-
-### Starting it because dsh started
-
-`PluginSettings.autostartWithDsh` (Plugin settings → "Start the panel when dsh starts", **on by
-default**) starts the panel when dsh launches and the panel is not already answering.
-
-It is **not** the Autostart toggle, and the two are deliberately separate. Autostart installs a
-machine-level boot entry: it can need elevation, it changes what the machine does outside dsh, and it
-is off by default. This one only acts while dsh runs, installs nothing, and is on by default.
-
-`startPanelWithDsh()` calls `startPanelNow()` rather than spawning `up` itself, so it inherits every
-rule that path already has: it probes before spawning, defers to an installed entry, and applies the
-configured port. Three properties it adds:
-
-- **Non-blocking.** The startup effect fires 2.5 s after dsh starts and is never awaited, so a cold
-  CLI cannot delay a dsh launch. Reading status never starts anything.
-- **It never installs a boot entry.** Autostart stays an explicit act.
-- **A stop wins.** `panel.stop` records the person's intent in memory for the session, and the
-  automatic start refuses while it is set; `panel.start` clears it again. A panel that reappears
-  after Stop is the behaviour that makes people distrust an automatic start, and the fix is to
-  remember the intent rather than to shorten a delay. The flag is deliberately not persisted — a
-  fresh dsh start is a fresh decision.
-
-### Who may start and stop it
-
-`panel.start` and `panel.stop` ask the *installed* autostart entry first. They fall back to the CLI's
-`up`/`down` only when nothing supervises the panel — the out-of-the-box path, where the CLI is the
-only thing that can start one.
-
-**Whoever supervises the panel is who may change its state.** An entry with a restart policy reads a
-CLI `down` as an unexpected death and starts the panel again seconds later, so "Stop the panel" comes
-back on its own. The mirror is just as wrong: a CLI `up` starts a panel the entry cannot then stop or
-observe.
-
-So the verbs follow the mechanism and the entry's own state, read before acting:
-
-| mechanism | start | stop |
+| Mechanism | Start | Stop |
 | --- | --- | --- |
-| `systemd-user`, `systemd-system` | `systemctl start` (not running) or `restart` (active) | `systemctl stop` |
-| `launchd-agent`, `launchd-daemon` | `kickstart` or `kickstart -k` | `kill` |
-| `windows-task` | `schtasks /Run` | CLI `down` |
-| `.desktop`, `Run` value, container | CLI `up` | CLI `down` |
+| `systemd-user`, `systemd-system` | `systemctl start` (inactive) / `restart` (active) | `systemctl stop` |
+| `launchd-agent`, `launchd-daemon` | `kickstart -k` (loaded job); CLI fallback if unloaded or domain unavailable | `launchctl kill SIGTERM` |
+| `windows-task`, `windows-boot` | `schtasks /Run` (no graceful restart on a wedged panel) | CLI `down` |
+| `xdg-autostart`, `windows-run`, container, none | CLI `up` | CLI `down` |
 
-`start` versus `restart` is decided by probing, and that trigger is a 2 s health probe: a merely slow
-panel must not be restarted, and restarting it would stop the servers it supervises.
+Actions poll `/healthz` up to 20 s on start and 5 s on stop.
 
-Once the entry's command returns, the call polls `/healthz` — a `Type=exec` unit counts as started
-before it binds its port — and stops as soon as the panel answers, about a second in practice. The 20 s
-is only the ceiling for a panel that never answers. A stop follows the same rule with a 5 s ceiling: if
-the entry's stop ran but the panel still answers, it was not the panel that entry supervises, and the
-CLI's `down` finishes the job.
+- **Takeover (`panel.takeover`):** replaces an answering panel with the preferred CLI copy via a detached helper (`bin/panel-takeover.log`). Uses the installed supervisor when it provides both stop and start controls, otherwise falls back to CLI `down`/`up` (and falls back to CLI `down` if the recorded PID survives). Takeover ordinarily requires a managed autostart entry and checks whether a panel-hosted session can survive.
+- **Stop and replacement impact:** stopping or replacing the panel affects **all workspaces**, even though the confirmation dialog lists services from the managed workspace only. Check `home-hosted --home "<panel-home>" status --json` for all workspaces. Only entries that are currently running with `persistent: true` active (and still enabled) survive a panel stop; a pending persistence edit needs a restart first.
+- **401 sign-in notice:** when `authNotice` is on, appends `<panel url>/w/<workspace>/logs?server=<entry>` to dsh web's stock plain-text 401 response without altering custom auth pages.
+- **Status indicators:** a crashed server makes `/healthz` return 503 (the panel still counts as answering); entries halted by the panel display **Stopped by the panel** (`stoppedByPanel`).
 
-<details>
-<summary><b>Why each mechanism is shaped that way</b></summary>
+## Console log and local control
 
-A Windows scheduled task is the one place Start may not recover a wedged panel. Measured on Windows 11:
-`/End` asks the task to shut down in no form a program can observe (a PowerShell `trap` never ran)
-and, while reporting success, leaves child processes alive. The task is registered
-`MultipleInstancesPolicy=IgnoreNew`, so `/Run` on a running instance does nothing, and `schtasks` has
-no graceful restart — so Start on a wedged Windows panel reports that it did not answer instead of
-recovering it.
+- **Disk-based console (`panel.console`):** reads `<home>/.hh/.logs/home-hosted.log` and one rotation (`.1`) directly from disk with no API or token required. Grows its read window backwards by newline bytes (UTF-8 safe, joining `.1` + live as raw text) to match `home-hosted logs`.
 
-Mechanisms that start the panel from outside their own control — a `.desktop` file, a `Run` value, a
-container restart policy — have no stop to offer at all.
+### What `/_hh` does not offer, deliberately
 
-</details>
-
-`panel.takeover` replaces an answering panel with the preferred copy. Stopping the old panel also stops
-the non-persistent servers it supervises — this dsh only if it is one, which an entry this plugin
-manages is not: it is written `persistent: true`, so it survives the panel and the session stays up.
-A detached helper does the work and logs to `bin/panel-takeover.log`.
-
-**The guard has two questions, and they are not the same one.** *Would a panel come back?* Only an
-`autostart` entry starts one, and the entry that does it is the **managed** one — so that is what is
-asked. *Would this session survive?*
-`down` stops every non-persistent server, so a session the panel spawned without `persistent` would
-not be there to see the new panel; that is only a fact when the panel really spawned us, which is
-where `selfEntryId()` belongs.
-
-**It stops and starts through the installed entry, never the CLI.** `Restart=always` and `KeepAlive`
-treat the CLI's `down` as a death the entry did not cause, so the panel comes back behind the swap —
-and the CLI's `up` then starts one the entry does not supervise. The unit's own run never started the
-answering process, so it reports `enabled-failing` while a panel is healthy, and keeps reporting it.
-`bootControl('stop')` and `bootControl('start')` supply the steps and the helper carries them.
-
-**An installed entry can still be supervising nothing.** If the panel was started by something else —
-a hand-run `up`, a distro unit, another supervisor — the entry's stop returns 0 having stopped
-nothing, because there is nothing it started to stop. The helper therefore waits for the recorded pid
-to go, and falls back to the CLI's `down` when it does not: starting over a live panel is what leaves
-the entry failed while the old process keeps the port. The CLI remains the path when nothing is
-installed, and now also when what is installed does not own the process.
-
-`panel.start`, `panel.takeover` and `cli.installGlobal` answer a *successful* envelope whose payload
-can still carry `ok: false` — the page reads the payload's `detail`/`output` rather than trusting
-`envelope.ok`, so a refused control action says why instead of looking like a no-op.
-
-## The console is readable when nothing else is
-
-A panel that is up but misbehaving is exactly when its API is hardest to reach: the token may be
-stale, `writeVia` may be `file`, and the thing that explains the symptom is what the panel printed
-while starting. So `panel.console` reads `<root>/.hh/.logs/home-hosted.log` off disk — no session, no
-API token, no CLI, and no dependence on the panel answering — and `home_hosted_cli` with `["logs"]` exposes
-it. It reads one rotation too (`<log>.1`), because the end of the file that just rotated away is
-usually where a crash is, and it matches `home-hosted logs` line for line (verified against a real
-panel at every count).
-
-The read **grows its window** rather than sizing one from the count. A line's length is unbounded —
-a stack trace, a JSON dump or a verbose error is one line and can be kilobytes — so a window sized
-per *line* silently returns fewer lines than asked for: on 500 lines of ~2 KB, `lines: 100` returned
-50. The window instead grows backwards until `limit` lines are present or the file start is reached,
-so a bounded request never reads an unbounded file and a short line still stops after one block
-(20 lines of a 37.9 MB log reads 64 KiB). Home-hosted's own `readTail` grows for the same reason.
-
-The rotation is joined the way **concatenating the files** joins it, not by gluing two line arrays.
-A panel killed mid-write leaves `.1`'s last line unterminated, and concatenation makes that line and
-the live file's first line one line (`rot2-partial` + `live1` → `rot2-partiallive1`); array-joining
-invents a line break the log never had, and then "the last 2 lines" is one short. Sufficiency is
-therefore counted in **separators** (`limit + 1`), the same test `logs` makes — counting lines stops
-one early for exactly that reason.
-
-A missing log is an empty one, not an error: a panel that has just started has nothing to say.
-
-## What `/_hh` does not offer, deliberately
-
-The home-hosted CLI uses `/_hh` for local control, including server and job operations, usage
-and backups. The panel checks the loopback peer and the token in `run.json`. These internal
-routes are excluded from the public OpenAPI document.
-
-The plugin invokes the CLI for local control. Its HTTP client uses a separate account for
-`/api` requests, including proxy, TLS and notification settings. It never reads the CLI token.
-For other panels, see [Workspaces and several panels](WORKSPACES.md).
-
-## Two RPC endpoints have no caller, and that is fine
-
-Neither the page nor an agent tool calls `servers.get` or `entries.restore`. Both are redundant rather
-than missing capability: `servers.list` returns the same view for every entry, and `entries.remove`
-restores an entry this plugin only adopted. They stay, because removing one is a wire change for no gain.
+`/_hh` is `home-hosted`'s loopback-plus-`run.json` control channel for its own CLI and is excluded from OpenAPI. This plugin never reads the CLI's control token or bypasses panel authentication: CLI actions run through the CLI binary, and HTTP calls use `/api` with the shared agent account.
 
 ## Credentials
 
-The plugin signs in to the panel as the machine's **shared agent account**, `agents`: the one every
-agent and tool you run here uses. The panel's own command, `home-hosted account shared`, creates it and
-keeps its credential in `<panel home>/.hh/.shared-credential`, readable only by you. The plugin reads
-that file on each use. It does not copy, render or log the credential, or put it in a unit file. This
-needs a home-hosted release that has the command; with an older one the page says so, and entries are
-written to the config file.
+The plugin signs in to `/api` as the machine's shared local account, **`agents`**, managed by `home-hosted account shared` in `<panel-home>/.hh/.shared-credential` (mode `0600`). The plugin reads it on demand and never copies, logs, or embeds it in boot units.
 
-**The plugin creates it once**, after this panel first runs with dsh or you start it from the page. It
-does not if this dsh profile has ever seen the account, so one you removed or disabled stays that way
-(another profile on the same panel may still make its own first), or while an
-earlier release's own credential is kept. **Only you replace its secret.** Opening the page, a status
-poll, an entry write and an agent's tool call never create or replace it. When something is wrong, the
-**Panel** page says what, and **Set up shared account**:
+- **Auto-created once per profile and panel:** after the managed panel first starts, if this dsh profile has not previously seen a shared account on that panel and no legacy `dsh-home-hosted` credential is active. Another dsh profile on the same panel may still create the account if none exists yet.
+- **Never auto-recreated or auto-rotated:** if you disable, remove, or rotate it, **Panel** reports why (`stale` on 401/403 vs. `unknown` when the panel did not answer) and offers **Set up shared account**:
 
-| State | What the button does |
+| Account state | Button action |
 | --- | --- |
-| No shared account | Creates it with `read`, `logs`, `lifecycle`, `config` and `proxy` |
-| It exists, but its working secret is not on this machine | Replaces the secret; anything holding the old one stops working. Refused if the account has `admin` or is the only one that can sign in, as it may be yours |
-| It works | Uses it as it is |
-| You disabled it | Nothing; enable it under Global settings → Accounts |
+| Missing | Creates `agents` with `read, logs, lifecycle, config, proxy` (never `admin`) |
+| Exists, secret missing on disk | Rotates secret (refused if account has `admin` or is the sole login account) |
+| Working | Uses as-is |
+| Disabled | No-op — re-enable under **Global settings → Accounts** |
 
-`config` lets this page manage entries, and **an entry can run any command**, so every agent that uses
-the account can too. `proxy` lets them publish a service through the panel's reverse proxy. To allow
-less, narrow it with `home-hosted account edit agents --scope read,logs,lifecycle`, or create it yourself
-before the plugin's first start (`home-hosted account shared --create --scope read,logs,lifecycle`).
-The plugin never widens an existing account; to let an older one publish services, edit it to
-`--scope read,logs,lifecycle,config,proxy`. Without `config`, the plugin writes entries to the config file instead, and other changes are refused with the panel's reason.
-[The agent's CLI tool keeps to the same limits](AGENT-TOOLS.md#what-the-shared-account-may-not-do).
+Because `config` can execute commands and `proxy` can publish routes, narrow the account if needed:
 
-Upgrading from 0.12 or earlier: the plugin's own `dsh-home-hosted` account keeps working and is used
-first. If the panel refuses it, or you set up the shared account, the plugin forgets it. To retire it,
-set up the shared account, then run `home-hosted account revoke dsh-home-hosted`.
+```sh
+home-hosted --home "<panel-home>" account edit agents --scope read,logs,lifecycle
+```
 
-The credential goes only to this panel. Before each use the plugin checks that the process in `run.json`
-is alive and that the listener names the same state directory, and it uses the panel's loopback address.
+Removing `config` prevents `/api` server edits while keeping `lifecycle` actions if that scope remains; managed-entry reconciliation can fall back to the workspace config file when needed, whereas ordinary server create/edit/delete RPCs require a writable panel client. See [Shared account limits](AGENT-TOOLS.md#what-the-shared-account-may-not-do).
 
-The state the page shows is measured: the plugin asks the panel who the credential signs in as. A refusal
-is `stale`, and a panel that never answered is `unknown`, because a timeout is not a refusal. After a
-refusal the plugin asks again ever more rarely, because each one counts towards the panel's sign-in
-lockout for this machine. **Refresh**, or a change to the account, asks at once.
+Before sending credentials, the plugin verifies the `run.json` PID is alive and the listener matches the panel directory (on loopback, or via uptime matching on older `<=0.24` LAN-only panels). Rejected credentials back off between probes until **Refresh** or an account update.
 
-Setting it up does not need the panel to be answering, only to have been started once: a refused
-credential is a common reason it cannot be reached. The page then says it is not proved yet.
+**Upgrading from v0.12 or earlier:** the legacy `dsh-home-hosted` account continues working until rejected or replaced; after setting up `agents`, revoke it with `home-hosted --home "<panel-home>" account revoke dsh-home-hosted`.
 
-## The panel's UI is changed by the panel's own CLI
+## Panel UI management and operator config
 
-`ui.manage` shells out to `ui-switch` / `ui-update` / `ui-revert` rather than downloading a release and
-installing a file. An official UI is named by its release asset (`--asset noc-console`, plus
-`--repo`/`--tag` when it lives somewhere else), and the panel then picks the release matching its own
-version, matches the asset name and verifies the archive — the version logic stays in one place instead
-of being reimplemented against the GitHub API here. `--file` stays for a local build, which is the case
-the CLI cannot cover.
+- **Panel UI (`ui.manage`):** delegates to `home-hosted ui-switch`, `ui-update`, and `ui-revert` (`--asset`, `--repo`/`--tag`, or local `--file`).
+- **Operator Cordis config:** machine-level overrides live in Cordis config; user preferences live in `<stateDir>/settings.json`:
+
+```yaml
+- id: dsh-home-hosted
+  name: 'dsh-home-hosted'
+  config:
+    stateDir: /custom/state/dir        # default: $DSH_HOME/dsh-home-hosted
+    homeHostedCommand: /usr/bin/home-hosted
+    defaultEntryId: dsh
+    instanceRoots:                     # optional extra/stopped panel directories to discover
+      - /srv/other-panel
+```

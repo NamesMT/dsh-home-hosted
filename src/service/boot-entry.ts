@@ -390,7 +390,7 @@ export class BootEntry {
    * The installed entry's own start or stop; null when nothing installed can do it.
    *
    * Whoever supervises the panel may change its state; the reason the CLI is wrong
-   * in both directions is in `.agentDocs/gotchas/boot-platforms.md`.
+   * in both directions is in `.agentDocs/BOOT.md`.
    */
   async bootControl(action: 'start' | 'stop'): Promise<BootControlResult | null> {
     const artifact = await this.bootArtifact()

@@ -1,101 +1,41 @@
 # Workspaces and several panels
 
-A workspace is the ownership boundary; a panel is one state root. Both are plural on a real machine.
+Workspace boundaries inside one panel versus discovering, browsing, and operating multiple panels.
 
-Related: [the panel](PANEL.md) · [server entries](ENTRIES.md)
+Related: [the panel](PANEL.md) · [server entries](ENTRIES.md) · [agent tools](AGENT-TOOLS.md)
 
-## Workspaces: one managed, all reachable
+## Workspaces inside a panel
 
-home-hosted 0.7 made a workspace the ownership boundary: each has its own `servers.config.json`,
-settings, secrets, logs and nanny state under `.hh/<workspace>/`, while the listener, auth, TLS, host
-vitals, backups, UI and `run.json` stay at `.hh/`. A server id is therefore only unique *inside* a
-workspace, and every call has to say which one it means.
+Each workspace owns its own `servers.config.json`, `jobs.config.json`, settings, secrets, logs, and nanny state under `.hh/<workspace>/`. Server IDs are unique only within a workspace; omitting a workspace defaults to `default` on the managed panel (or a foreign panel's `default`/first workspace when `default` is absent).
 
-The same rule reaches the page: an editor or a confirmation opened on workspace A's `web` belongs to A,
-and is dropped when you view workspace B.
+- **Managed vs. reachable:** the plugin reconciles only `default` (the optional `dsh` entry and snapshots), while the UI and agent tools inspect, edit, and control servers across every workspace.
+- **UI scoping:** open editors and confirmations are stamped with `(workspace, serverId)` and reset when switching workspaces. **Depends on** / **Required by** links jump within the selected workspace (missing targets appear as **not listed**).
+- **Resilience:** the selected workspace refreshes every 5 s while visible; a failed refresh preserves your open draft and disables writes until the list recovers. Workspaces with config errors stay flagged in the combined inventory even on a search miss.
+- **Legacy pre-0.7 roots** (no `.hh/` layout) are reported as `legacyRoot` and refused on writes; run `home-hosted` `0.7.x` once before upgrading.
 
-The plugin manages exactly one workspace — **the panel's `default`**, fixed — because its intent (the
-`dsh` entry, snapshots, reconcile) is a promise about one entry in one place. Only `default` is
-*reconciled*; another workspace is managed the way a person would manage it.
+## Multiple panels on one machine
 
-The page and the agent tools are not limited to it. They list every workspace the panel serves
-(`workspaces.list`, `/api/workspaces` when it answers, the registry plus workspace files when it does
-not), and act on any of them by naming it: `workspace` on the payload, `?workspace=` on the API,
-`.hh/<workspace>/…` on disk.
+This plugin drives one managed panel directory, while discovering others without scanning the filesystem:
 
-A workspace with a configuration error can show stale or missing services. The combined inventory keeps that warning visible during searches. Refresh the panel after repairing the configuration.
+- **Discovery sources:** the managed panel (always included), `$HHOSTED_HOME`, Cordis `instanceRoots`, `~/.home-hosted*` siblings, and project panels registered in `~/.home-hosted/panels` (override with an absolute `HHOSTED_DISCOVERY_DIR`, forwarded into new boot entries).
+- **Liveness:** registry entries must match the root, PID, and start time in `run.json` (PID alone is never trusted). Add stopped project panels to `instanceRoots` if you want them visible offline.
+- **Agent context:** while **Tell the agent about other panels** (`instancesNotice`) is on and multiple panels exist, a cached context line lists them (refreshing asynchronously after 10 s without blocking prompt assembly). Turning it off disables the notice and `["panels"]` lookup, not filesystem/shell access.
 
-In **Servers**, **Depends on** and **Required by** jump to related services in the selected
-workspace. Detailed mode shows direct relationships. Compact mode flags only dependency
-problems. A missing target is marked **not listed** and has no link.
+## Browsing vs. operating another panel
 
-While the page is visible, the selected workspace refreshes every five seconds. A failed list
-refresh preserves the current draft and disables writes until the list loads again.
+**Read-only browsing (never creates or rotates credentials):**
 
-An RPC call or CLI command that names no workspace means `default`.
+- **Panel → panels found → Browse workspaces:** expands another panel's workspaces and services on demand. Uses an existing credential for live status if present, otherwise reads saved config files.
+- **Panel → Show all discovered servers:** loads up to four panels concurrently with search by path, workspace, service ID, or port, direct panel and log links, nested child-panel badges, and per-workspace retry without discarding sibling results.
 
-A pre-0.7 root is not read or written at all. It is recognised (`legacyRoot` on the status), refused on
-every write, and the refusal names the one remedy: run the latest 0.7.x once — its first run moves the
-state into `.hh/` — before installing 0.8. Nothing is changed or deleted by the refusal.
+**Operating another panel via RPC (`home` + optional `via`):**
 
-## Several panels on one machine
+Endpoints default to their least-invasive mechanism when `via` is omitted (reads silently upgrade to `api` only if a credential already exists on disk):
 
-`home-hosted` can be installed per project, and one install can run several panels from different
-`--home` roots. This plugin drives exactly one — the state root it resolved.
+| `via` | Mechanism | Notes |
+| --- | --- | --- |
+| `file` | Edits `.hh/<workspace>/servers.config.json` directly | No credential needed; no live status; uses two-phase add for new `autostart` entries |
+| `cli` | Runs `home-hosted --home <root> …` | Runtime actions (`start`, `stop`, `restart <id>`) |
+| `api` | Calls that panel's `/api` using its own shared account | Live status; explicit `via: "api"` creates an absent shared account, never rotates an existing secret |
 
-Under **Panel → panels found**, choose **Browse workspaces** on another panel, then select
-a workspace to see its servers. These snapshots refresh on demand. The plugin uses an existing
-credential when available and otherwise shows saved configuration. Browsing creates no account
-and leaves the managed target unchanged.
-
-Discovery is bounded, never a scan of the disk: the managed root (always listed, even before its first
-start), `$HHOSTED_HOME`, the operator's `instanceRoots`, the `~/.home-hosted*` siblings and project panels registered in
-`~/.home-hosted/panels` (override with an absolute `HHOSTED_DISCOVERY_DIR` path). DSH includes this override
-in new boot entries. Registry entries must match the
-root, PID and start time in the runtime file. A live PID alone cannot prove the panel answers or exclude PID reuse. Declare stopped project panels in `instanceRoots`. Another
-root counts only when it holds a 0.7 `.hh`, a pre-0.7 `servers.config.json`, or a `run.json` with a
-live pid. Prompts use the last snapshot. After ten seconds the next prompt schedules a refresh
-and still uses the previous list. Use Refresh or the plugin tool below for an immediate scan.
-
-The agent is told rather than left to guess: with more than one panel found, `instancesNotice` adds one
-runtime-context line naming the managed panel and the others (`ctx.systemPrompt.context`). The agent
-tools act on the managed panel; `home_hosted_cli` reaches another one when its words carry that
-panel's `--home`, and such a change always asks first, whatever is auto-approved
-([agent tools](AGENT-TOOLS.md)).
-
-An RPC caller names another panel with `home` on the payload, and picks how to reach it with `via`.
-Every way an endpoint has, least invasive first:
-
-- `file` edits that panel's workspace config file
-  (`.hh/<workspace>/servers.config.json`, its default workspace unless the call names another) — no
-  credential, but no live status either, and a running panel applies a changed definition at that
-  entry's next start;
-- `cli` runs the CLI against its state root — the only runtime path the panel itself offers.
-  `start`/`stop` act on one entry, and a restart is the CLI's own `restart <id>`, which is what the
-  panel's UI does and leaves no window in which the entry is down;
-- `api` uses that panel's HTTP API as its shared agent account — the only way to get live status. It
-  creates the account when there is none, and never replaces a secret this machine does not hold.
-
-The endpoint's first mechanism is the default when a caller names none, so a host that cannot reach a
-person still does the least invasive thing. A read is the one silent upgrade: with a credential
-already kept for that panel it uses the API, because that carries live status and creates nothing. Every
-such result ends by naming the panel and the mechanism it used.
-
-For a discovered panel, `workspaces.list` accepts its `home` and uses an existing credential
-for live counts. With `via: "file"`, or if the API is unavailable, it reads the files. Neither
-this lookup nor an automatic `servers.list` creates or rotates credentials.
-
-A config edit reaches a running panel through its file watcher, so a newly added `autostart` entry is
-written disabled and then flipped — the same two-phase add the managed path uses. The credential for
-another panel is that panel's own shared account, kept in its state root and never used for a different
-panel. One an earlier release minted (`panel-tokens/<slot>.token`) is used while that panel accepts it.
-
-Machine-wide and self-referential endpoints are the exception: `status` describes the panel
-this plugin manages (its payload already lists the others), and the OS boot entry is one entry for that
-same panel. Those refuse a `home` rather than ignoring it, so a caller is never left believing it aimed
-a boot entry at a panel it did not.
-
-In **Panel → Show all discovered servers**, search by panel path, workspace, service id
-or port. Up to four panels load at once. A panel can finish while another is still
-loading. Errors stay visible during search. Retrying a workspace preserves the other
-results. Refresh to take a new snapshot.
+Machine-wide endpoints (`status`, boot autostart) refuse a foreign `home`. For agent tool rules when targeting another panel via `--home`, see [Agent tools](AGENT-TOOLS.md#finding-a-panel).
