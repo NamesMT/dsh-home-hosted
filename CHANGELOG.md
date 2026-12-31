@@ -7,7 +7,16 @@
 
 ### 🚀 Enhancements
 
-- **tools,ui:** Require home-hosted 0.30.5, harden CLI/API gates, and improve multi-panel inspection ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
+- **deps:** Raise pinned `home-hosted` dependency to `^0.30.5` and verify required commands (`account shared`, `diagnose`, `bulk`, `host`, `settings`, `ddns`, `notify`) in `scripts/check-panel-commands.mjs` ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
+- **tools:** Add multi-panel `["panels","--server",...]` lookup with `--workspace`/`--status` filters, partial-inventory warnings, non-blocking cached prompt assembly, paged `status` / `status --upgrade --verify-version`, and classification/scoping for all new `0.30.5` CLI commands ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
+- **ui:** Add multi-panel workspace inspector and combined cross-panel server search with direct panel & log links, nested child-panel badges, and per-workspace retry ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
+- **ui:** Add persistence controls, edit previews, stale-edit protection, disconnect draft preservation, unhealthy badges, pending `restartFields`, dependency links, and latest 5 events in the Servers view ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
+- **bench:** Add offline DSH session trace metrics (`scripts/benchmark-trace.mjs`), optional reduced-catalog headless patch, and 13 real-panel smoke tests ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
+
+### 🩹 Fixes
+
+- **security:** Require `admin` scope and always-ask confirmation for CLI `settings set|patch`, restrict `logs --out` and `patch --file <path>` outside the sandbox, add always-ask parity on destructive/live API routes and `proxy cert rm`, and redact webhook authorization headers in `redactForAgent` ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
+- **tools,ui:** Enforce nested subcommand flag order and reject boolean `=value` bypasses, include panel home and workspace in approval prompts, keep incomplete-workspace warnings visible during searches, and clear `CombinedInventory` retry state on abort ([01f50a4](https://github.com/NamesMT/dsh-home-hosted/commit/01f50a4))
 
 ### ❤️ Contributors
 
